@@ -38,7 +38,9 @@ struct Counter: Equatable {
 final class Journal {
     let root: URL, history: History, file: FileHandle
     var index: LedgerIndex
+    private static let window = 256 * 1024
     private var map: Data
+    private var recent = Data()
     private var extra = [Int]()
     private var indexedEnd: UInt64
     private var indexedAt: Date?
@@ -47,7 +49,7 @@ final class Journal {
         guard let indexedAt else { return .distantPast }
         let tail = index.logEnd - indexedEnd
         guard tail > 0 else { return nil }
-        return tail >= 256 * 1024 ? .distantPast : indexedAt.addingTimeInterval(15 * 60)
+        return tail >= Self.window ? .distantPast : indexedAt.addingTimeInterval(15 * 60)
     }
 
     init(_ root: URL, verifying:Bool = false, baseline: (() throws -> Data) = History.build) throws {
@@ -65,15 +67,16 @@ final class Journal {
         index = try idx.exists ? LedgerIndex.read(Data(contentsOf:idx,options:.alwaysMapped)) : LedgerIndex(days:history.days)
         indexedEnd = index.logEnd
         if idx.exists { indexedAt = try idx.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate }
-        try replay()
+        try replay(map)
         if index.logEnd < map.count {
+            map = map.prefix(Int(index.logEnd))
             try file.truncate(atOffset:index.logEnd)
             print("Recovered incomplete final batch at \(index.logEnd)")
         }
     }
 
     private func key(_ offset: Int) throws -> (String,String) {
-        var b = Bytes(data:map,pos:offset)
+        var b = offset < map.count ? Bytes(data: map, pos: offset) : Bytes(data: recent, pos: offset - map.count)
         return try (b.string(),b.string())
     }
     private func contains<C: RandomAccessCollection>(_ f: Fact, in list:C) throws -> Bool where C.Element == Int, C.Index == Int {
@@ -116,12 +119,19 @@ final class Journal {
         try file.write(contentsOf:frame)
         // Write every complete frame immediately, coalesce only the forced device flush.
         if syncDeadline == nil { syncDeadline = Date().addingTimeInterval(12) }
-        map = try Data(contentsOf:root.appending(path:"usage.log"),options:.alwaysMapped)
-        try replay()
+        // Reuse the bytes just written. Identity offsets remain absolute across both windows.
+        if recent.count + frame.count >= Self.window {
+            map = try Data(contentsOf: root.appending(path: "usage.log"), options: .alwaysMapped)
+            recent = Data()
+            try replay(map)
+        } else {
+            recent.append(frame)
+            try replay(recent, base: map.count)
+        }
     }
-    private func replay() throws {
+    private func replay(_ data: Data, base: Int = 0) throws {
         var incoming = [(key:(String,String),off:Int)]()
-        try index.replay(map) { incoming.append(($0.key,$1)) }
+        try index.replay(data, base: base) { incoming.append(($0.key,$1)) }
         if !incoming.isEmpty {
             incoming.sort { $0.key < $1.key }
             extra = try merge(extra, incoming)

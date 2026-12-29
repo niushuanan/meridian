@@ -1,6 +1,6 @@
 import Foundation
 
-package struct FileStamp: Equatable, Sendable {
+package struct FileStamp: Codable, Equatable, Sendable {
     package let device: dev_t, inode: ino_t, size: Int64, seconds: Int, nanos: Int
     package init?(_ url: URL) {
         var s = stat()

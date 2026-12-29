@@ -26,7 +26,7 @@ package struct TokenSnapshot: Sendable {
 // the log cursor; the disk report is decoded again on file replacement or modification.
 package actor TokenSource {
     package static let clients = ["codex", "claude", "opencode", "workbuddy", "zcode", "dsh", "antigravity-cli", "antigravity-extension"]
-    private let folder: URL
+    private let folder, cache: URL
     private let clientTotalsOnly: Bool
     private let fetch: @Sendable () async -> TokenStatus?
     private var lastFetch = Date.distantPast
@@ -44,6 +44,7 @@ package actor TokenSource {
                  fetch: @Sendable @escaping () async -> TokenStatus? = TokenStatus.read) {
         self.clientTotalsOnly = clientTotalsOnly
         folder = base.appending(path: ".dsh/token-overview")
+        cache = base.ledgerCache
         self.fetch = fetch
     }
 
@@ -102,7 +103,7 @@ package actor TokenSource {
         let url = root.appending(path: "usage.log")
         let start = UInt64((day * 86400 - 28800) * 1000)
         let earliest = days.map(\.observedThrough).min() ?? start - 1
-        try log.update(url, after: earliest)
+        try log.update(url, after: earliest, checkpoint: cache.appending(path: "responses.json"))
         return TokenSnapshot(names: names, days: days, forecast: forecast, lockedThrough: lock,
                              log: log, today: today)
     }

@@ -105,7 +105,8 @@ package struct DayTotal: Equatable {
 
 package struct History {
     package let days: [DayTotal], cutoff: UInt64, receiptCount: Int, lockedThrough: String
-    package let image:Data, offsets:[Int]
+    package let image: Data
+    private let receipts: [String: [Int]]
     package let details:Range<Int>
     private let file:URL?
 
@@ -184,17 +185,19 @@ package struct History {
         details = b.pos..<(b.pos+length)
         b.pos += length
         receiptCount = try b.count()
-        var offsets = [Int]()
-        offsets.reserveCapacity(receiptCount)
+        // Receipts are ordered by thread, then response. New threads never need a second mapping.
+        var receipts = [String: [Int]]()
         for _ in 0..<receiptCount {
-            offsets.append(b.pos)
-            for _ in 0..<6 { let n = try b.count(); b.pos += n }
+            let thread = try b.string()
+            receipts[thread, default: []].append(b.pos)
+            for _ in 0..<5 { let n = try b.count(); b.pos += n }
             b.pos += 40
         }
-        self.offsets = offsets
+        self.receipts = receipts
         try require(b.pos == header.end, "Invalid receipt range")
     }
     func received(_ thread: String, _ id: String, in batch:inout Data?) throws -> Bool {
+        guard let offsets = receipts[thread] else { return false }
         if batch == nil {
             batch = try file.map { try Data(contentsOf:$0,options:.alwaysMapped) } ?? image
         }
@@ -203,9 +206,9 @@ package struct History {
         while lo < hi {
             let m = (lo+hi)/2
             var b = Bytes(data:batch,pos:offsets[m])
-            let key = try (b.string(),b.string())
-            if key == (thread,id) { return true }
-            if key < (thread,id) { lo = m+1 } else { hi = m }
+            let response = try b.string()
+            if response == id { return true }
+            if response < id { lo = m+1 } else { hi = m }
         }
         return false
     }
