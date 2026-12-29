@@ -122,12 +122,42 @@ package struct FactorySnapshot: Sendable {
     package let tasks: [WorkItem]
     package let projects: [String]
     package let feed: [WorkEvent]
+    private var file: FileStamp?
+    private var sequence: Int64 = 0
+    // Keep the original project spellings for future aliases. Unchanged arrays share WorkItem storage.
+    private var records = [String: [WorkEvent]]()
 
-    package init(_ histories: [[WorkEvent]] = []) {
+    package func refreshed(from ledger: FactoryLedger) throws -> Self {
+        guard let stamp = FileStamp(ledger.file), stamp.size > 0 else { return Self() }
+        let same = file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
+        var groups = try ledger.histories(afterSeq: same ? sequence : nil)
+        if same && groups.isEmpty && file == stamp { return self }
+        let append = same && !groups.isEmpty
+        if same && !append { groups = try ledger.histories() }
+        var histories = append ? records : [:]
+        var last = append ? sequence : 0
+        for group in groups {
+            guard let end = group.last else { continue }
+            histories[end.taskID, default: []].append(contentsOf: group)
+            last = max(last, end.id)
+        }
+        let prior = append ? Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) }) : [:]
+        var next = Self(Array(histories.values), reusing: prior)
+        next.records = histories
+        next.sequence = last
+        next.file = stamp
+        return next
+    }
+
+    package init(_ histories: [[WorkEvent]] = [], reusing prior: [String: WorkItem] = [:]) {
         var names = WorkProject.Names()
         for event in histories.joined() { names.include(event.project) }
-        tasks = histories.compactMap { WorkItem($0, names: names) }
-            .sorted { WorkEvent.attention($0.latest, $1.latest) }
+        tasks = histories.compactMap { history -> WorkItem? in
+            guard let first = history.first, let last = history.last else { return nil }
+            if let item = prior[last.taskID], item.latest.id == last.id,
+               item.project == names.displayName(for: first.project) { return item }
+            return WorkItem(history, names: names)
+        }.sorted { WorkEvent.attention($0.latest, $1.latest) }
         feed = tasks.flatMap(\.events).sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
         projects = tasks.reduce(into: [String]()) { list, task in
             if !list.contains(task.project) { list.append(task.project) }

@@ -55,7 +55,7 @@ package struct WorkProject: Sendable {
             }
         }
 
-        func displayName(for spelling: String) -> String {
+        package func displayName(for spelling: String) -> String {
             if let group = groups.first(where: { $0.aliases.contains(spelling) }) { return group.best.displayName }
             let incoming = WorkProject(spelling)
             if let best = groups.first(where: { $0.best.key == incoming.key })?.best, best.preference >= incoming.preference {

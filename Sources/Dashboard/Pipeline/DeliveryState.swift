@@ -112,9 +112,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         subscriptions = []
     }
 
-    nonisolated private static func read(_ ledger: FactoryLedger, _ skills: SkillInstallation?) async throws
+    nonisolated private static func read(_ ledger: FactoryLedger, _ skills: SkillInstallation?, since previous: FactorySnapshot) async throws
         -> (FactorySnapshot, [WorkClient]) {
-        let snapshot = try FactorySnapshot(ledger.histories())
+        let snapshot = try previous.refreshed(from: ledger)
         let ready = [WorkClient.antigravity, .codex].filter { skills?.ready($0) == true }
         return (snapshot, ready)
     }
@@ -123,7 +123,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         guard let ledger else { return }
         loading = true
         do {
-            let (snapshot, ready) = try await Self.read(ledger, skills)
+            let (snapshot, ready) = try await Self.read(ledger, skills, since: data)
             guard !Task.isCancelled else { return }
             // A digest can show a working step from a task completed on a later day.
             func justFinished(_ id: String) -> Bool {

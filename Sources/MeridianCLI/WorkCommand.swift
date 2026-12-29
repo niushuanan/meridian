@@ -37,8 +37,8 @@ extension Meridian {
             result["text"] = "\(saved.taskID) · \(saved.state.label) · \(saved.headline)"
             return result
         case "list":
-            let items = try workList(FactorySnapshot(ledger.histories()), project: project,
-                                     state: args["state"], stage: args["stage"])
+            let groups = try args["state"] == WorkState.done.rawValue ? ledger.histories() : ledger.activeHistories()
+            let items = try workList(FactorySnapshot(groups), project: project, state: args["state"], stage: args["stage"])
             return ["tasks": items.map { task($0) }, "count": items.count,
                     "text": items.isEmpty ? "还没有匹配的任务。" : items.map {
                         "\($0.id)  \($0.project) · \($0.title)  \($0.latest.stage.label) · \($0.state.label) \($0.latest.progress)%  \($0.latest.headline)"
