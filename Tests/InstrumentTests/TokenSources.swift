@@ -40,8 +40,24 @@ extension Core {
         let prices = Pricing.read(folder)
         equal(prices.find(model)?.input, 8)
         equal(prices.find("runtime")?.input, 2)
+        // A light hit must not read either fallback. Add routes after the light table was loaded.
+        let routes = ["openai/runtime": 7.0, "cloud/variant": 8.0, "google/variant": 5.0,
+                      "gemini/gemini-4-neon": 3.0, "free": 0.0]
+        let entries = routes.mapValues { ["input_cost_per_token": $0 / 1e6, "output_cost_per_token": 15e-6] }
+        try save(".config/tokscale/cache/pricing-litellm.json", ["data": entries])
+        prices.prepare(["openai/runtime", "variant-tiered-low", "free", "missing"])
+        equal(prices.find("openai/runtime")?.input, 7)
+        equal(prices.find("variant-tiered-low")?.matchedKey, "google/variant")
+        equal(prices.find("free")?.input, 0)
+        equal(prices.find("missing") == nil, true)
         equal(prices.find("gemini-4-neon")?.input, 3)
         equal(prices.find("gemini-4-hydrogen-tiered-high")?.input, 1.5)
+        let reloaded = Pricing.read(folder)
+        equal(reloaded.find("variant-tiered-low")?.matchedKey, "google/variant")
+        var updated = entries
+        updated["google/variant"] = ["input_cost_per_token": 9e-6, "output_cost_per_token": 15e-6]
+        try save(".config/tokscale/cache/pricing-litellm.json", ["data": updated])
+        equal(Pricing.read(folder).find("variant-tiered-low")?.input, 9)
         let series = #"{"inputTokens":[1,100],"cacheReadTokens":[0,8],"cacheWriteTokens":[0,12],"calls":[1,2],"cost":[0,3]}"#
         let reportURL = folder.appending(path: dsh + "a/dashboard.data.json")
         let reportData = """

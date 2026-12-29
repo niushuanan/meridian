@@ -11,6 +11,16 @@ private struct HistoryStat {
     }
 }
 
+private struct HistoryLine {
+    let day, client: Int
+    let name, provider: String
+    let usage: Usage
+    let calls: UInt64
+    let cost: Double
+    var partial = false
+    var hours = [UInt64]()
+}
+
 struct ModelDay:Sendable {
     let day, model:Int
     var sum:Amount
@@ -25,12 +35,11 @@ package struct LedgerAnalytics:Sendable {
     package internal(set) var stamp = 0
     package var today:Int { stamp/86400 }
     package var time:String { String(format:"%02d:%02d",stamp/3600%24,stamp/60%60) }
-    private var prices:Pricing
+    let prices: Pricing
     var first = 0
     private var cutoff: UInt64 = 0
     private var tail = ResponseTail()
     package internal(set) var forecast: Forecast?
-    package internal(set) var hourlyHistory = [String: [String: [Hourly.Stat]]]()
     var lockedThrough = ""
     var excludedDays = [Int]()
     package var sources = [String: String]()
@@ -76,6 +85,7 @@ package struct LedgerAnalytics:Sendable {
         cutoff = history.cutoff
         var b = Bytes(data:history.image,pos:history.details.lowerBound)
         var last = "", day = 0
+        var lines = [HistoryLine]()
         for d in history.days {
             if last != d.date {
                 day = try Self.number(d.date)
@@ -85,36 +95,34 @@ package struct LedgerAnalytics:Sendable {
                 if d.estimated { excludedDays.append(day) }
             }
             let c = client(d.client)
-            let from = rows.count
+            let from = lines.count
             for _ in 0..<(try b.count()) {
                 let name = try b.string(), provider = try b.string(), u = try Usage(from:&b)
                 let calls:UInt64 = try b.read(), cost = Double(bitPattern:try b.read())
                 if u.processed == 0 && calls == 0 { continue }
-                let id = model(c,name,provider)
-                rows.append(ModelDay(day:day,model:id,sum:Amount(u,calls,Decimal(cost),models[id].rate),hours:[]))
+                lines.append(HistoryLine(day: day, client: c, name: name, provider: provider,
+                                         usage: u, calls: calls, cost: cost))
             }
             let sum = try HistoryStat(&b)
             let hours = try (0..<(try b.count())).map { _ in try HistoryStat(&b) }
             guard d.tokens > 0 || d.calls > 0 else { continue }
-            if from == rows.count {
-                let id = model(c, "", "")
+            if from == lines.count {
                 let cache = min(d.tokens,sum.cache ?? d.cached)
                 let output = min(d.tokens-cache,sum.output ?? hours.reduce(0){ $0+($1.output ?? 0) })
                 let u = Usage(d.tokens-cache-output,output,cache)
                 let recorded = sum.cost > 0 ? sum.cost : hours.reduce(0){$0+$1.cost}
-                var a = Amount(u,d.calls,Decimal(recorded),models[id].rate)
-                a.partial = d.tokens
-                rows.append(ModelDay(day:day,model:id,sum:a,hours:[]))
+                lines.append(HistoryLine(day: day, client: c, name: "", provider: "",
+                                         usage: u, calls: d.calls, cost: recorded, partial: true))
             }
-            let total = rows[from...].reduce(UInt64(0)) { $0+$1.sum.tokens }
-            try require(total == d.tokens && rows[from...].reduce(UInt64(0)) { $0+$1.sum.calls } == d.calls,
+            let total = lines[from...].reduce(UInt64(0)) { $0+$1.usage.processed }
+            try require(total == d.tokens && lines[from...].reduce(UInt64(0)) { $0+$1.calls } == d.calls,
                         "Ledger breakdown · \(d.date) · \(d.client)")
             let weight = hours.reduce(UInt64(0)) { $0+$1.tokens }
             // Model-by-hour history is absent. Distribute only for seasonal weights, never for billing.
-            for i in from..<rows.count {
+            for i in from..<lines.count {
                 var previous:UInt64 = 0, accum:UInt64 = 0
-                let volume = rows[i].sum.tokens
-                rows[i].hours = hours.map { slot in
+                let volume = lines[i].usage.processed
+                lines[i].hours = hours.map { slot in
                     accum += slot.tokens
                     let next = weight == 0 ? 0 : UInt64((Double(volume)*Double(accum)/Double(weight)).rounded())
                     defer { previous = next }
@@ -123,6 +131,14 @@ package struct LedgerAnalytics:Sendable {
             }
         }
         try require(b.pos == history.details.upperBound,"Ledger detail length")
+        pricing.prepare(lines.map(\.name))
+        rows.reserveCapacity(lines.count)
+        for line in lines {
+            let id = model(line.client, line.name, line.provider)
+            var amount = Amount(line.usage, line.calls, Decimal(line.cost), models[id].rate)
+            if line.partial { amount.partial = amount.tokens }
+            rows.append(ModelDay(day: line.day, model: id, sum: amount, hours: line.hours))
+        }
         rows.sort { ($0.day,$0.model) < ($1.day,$1.model) }
     }
     static func number(_ s:String) throws -> Int {
@@ -142,14 +158,24 @@ package struct LedgerAnalytics:Sendable {
                                  provider: provider, rate: prices.find(raw) ?? prices.find(name)))
         return models.count-1
     }
-    mutating func add(_ response: ResponseTail.Response) {
-        let c = client(response.client)
-        let id = model(c, response.model, "")
+    // A batch normally revisits the same few client/model rows thousands of times.
+    mutating func add(_ response: ResponseTail.Response, positions: inout [String: Int]) {
         let day = response.day
-        let i = rows.lower { ($0.day, $0.model) < (day, id) }
-        if i == rows.count || (rows[i].day, rows[i].model) != (day, id) {
-            rows.insert(ModelDay(day: day, model: id, sum: Amount(), hours: []), at: i)
+        let i: Int
+        if let pos = positions[response.model], rows[pos].day == day,
+           models[rows[pos].model].modelID == response.model, clients[models[rows[pos].model].client] == response.client,
+           models[rows[pos].model].provider.isEmpty {
+            i = pos
+        } else {
+            let c = client(response.client)
+            let id = model(c, response.model, "")
+            i = rows.lower { ($0.day, $0.model) < (day, id) }
+            if i == rows.count || (rows[i].day, rows[i].model) != (day, id) {
+                rows.insert(ModelDay(day: day, model: id, sum: Amount(), hours: []), at: i)
+            }
+            positions[response.model] = i
         }
+        let id = rows[i].model
         let amount = Amount(response.usage, 1, 0, models[id].rate)
         rows[i].sum += amount
         if rows[i].live.isEmpty { rows[i].live = Array(repeating: Amount(), count: 24) }
@@ -160,8 +186,8 @@ package struct LedgerAnalytics:Sendable {
 
     mutating func append(_ data: Data, now: Date) throws {
         let boundary = try Self.number(lockedThrough) * 86400 + 57600
-        var cursor = tail
-        try cursor.consume(data, after: max(cutoff, UInt64(boundary) * 1000 - 1)) { add($0) }
+        var cursor = tail, positions = [String: Int]()
+        try cursor.consume(data, after: max(cutoff, UInt64(boundary) * 1000 - 1)) { add($0, positions: &positions) }
         tail = cursor
         sequence = cursor.sequence
         stamp = Int(now.timeIntervalSince1970) + 28800
