@@ -35,12 +35,14 @@ extension Metric {
     private let root: URL?
     private let preferences: UserDefaults?
     private let feed = LedgerFeed()
-    private var loading = false
-    private var reload = false
+    @ObservationIgnored private var loading = false
+    @ObservationIgnored private var reload = false
     private(set) var book: LedgerAnalytics?
-    private(set) var report: AuditReport?
-    private(set) var daily: AuditReport?
-    private(set) var comparison: AuditReport?
+    private(set) var analysis: TokenAnalysis?
+    var report: AuditReport? { analysis?.reports.report }
+    var daily: AuditReport? { analysis?.reports.daily }
+    var comparison: AuditReport? { analysis?.reports.comparison }
+    var generation: Int { analysis?.generation ?? 0 }
     var comparisonRange: String { range == 0 ? (grain == 0 ? "近 30 天" : "全部记录") : rangeName }
     var forecast: ((Message) -> Void)?
     var failure = ""
@@ -106,7 +108,9 @@ extension Metric {
         let rest = compact ? "" : " · 剩 +" + count(data.predictedRemaining)
         return "今日预计 " + count(data.predictedTotal) + rest
     }
-    var filter: AuditFilter {
+    var filter: AuditFilter { selection(in: book) }
+
+    private func selection(in book: LedgerAnalytics?) -> AuditFilter {
         var filter = AuditFilter()
         filter.range = [0, 1, 2, 4][range]
         filter.grain = grain
@@ -156,32 +160,39 @@ extension Metric {
         loading = true
         do {
             let data = try await feed.load(root: root, force: force)
-            let report = await Task.detached(priority: .userInitiated) {
-                Self.today(data)
-            }.value
-            install(data, dailyReport: report)
+            var selection = self.selection(in: data)
+            let previous = analysis?.reports
+            var daily: AuditReport?
+            while !Task.isCancelled {
+                let reports = await Task.detached(priority: .userInitiated) { [selection, daily] in
+                    TokenReports(data, selection, daily: daily, previous: previous)
+                }.value
+                // A filter can change while the ledger or its comparison is being read.
+                selection = self.selection(in: data)
+                if reports.filter == selection {
+                    install(data, reports)
+                    break
+                }
+                daily = reports.daily
+            }
         } catch { failure = "账本暂时不可读，稍后可重新同步。" }
         loading = false
         if reload { reload = false; refresh() }
     }
 
-    nonisolated private static func today(_ data: LedgerAnalytics) -> AuditReport {
-        var today = AuditFilter()
-        today.range = 0
-        return AuditReport(data, today)
+    func install(_ data: LedgerAnalytics, dailyReport: AuditReport? = nil) {
+        install(data, TokenReports(data, selection(in: data), daily: dailyReport, previous: analysis?.reports))
     }
 
-    func install(_ data: LedgerAnalytics, dailyReport: AuditReport? = nil) {
+    private func install(_ data: LedgerAnalytics, _ reports: TokenReports) {
         book = data
         failure = ""
-        let today = dailyReport ?? Self.today(data)
-        daily = today
-        forecast?(Self.menuMessage(data, today: today, unit: unit))
-        update(resetPages: false)
+        analysis = TokenAnalysis(reports, generation: generation + 1)
+        forecast?(Self.menuMessage(data, today: reports.daily, unit: unit))
     }
 
     nonisolated static func menuMessage(_ book: LedgerAnalytics, today: AuditReport? = nil, unit: TokenUnit? = nil) -> Message {
-        let report = today ?? Self.today(book)
+        let report = today ?? AuditReport(book, TokenReports.today)
         var message = Message(.batch, sequence: book.sequence)
         message.forecast = report.todayForecast?.available == true ? report.remaining : []
         message.cost = Metric.cost.value(report.total)
@@ -221,21 +232,14 @@ extension Metric {
         fx = nil
     }
 
-    private func update(resetPages: Bool = true) {
+    // Direct filter changes remain synchronous for selections and drill-down.
+    private func update() {
         guard let book else { return }
-        if resetPages {
-            rankPage = 0
-            selectedRank = nil
-            detailsPage = 0
-        }
-        let selection = filter
-        report = range == 0 && grain == 0 && !selection.modelFiltered && client.isEmpty ? daily : AuditReport(book, selection)
-        // A trend needs more than one observation. Keep the same filters and label this window separately.
-        if range == 0 {
-            var baseline = selection
-            baseline.range = grain == 0 ? 2 : 4
-            comparison = AuditReport(book, baseline)
-        } else { comparison = report }
+        rankPage = 0
+        selectedRank = nil
+        detailsPage = 0
+        let reports = TokenReports(book, filter, daily: daily, previous: analysis?.reports)
+        analysis = TokenAnalysis(reports, generation: generation + 1)
     }
 
     static func clientName(_ key: String) -> String {
