@@ -34,7 +34,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var filter: WorkState?
     var selected: String?
     var preview: MediaPreview?
-    var finishPrompt: WorkItem?
+    private(set) var finishPrompt: WorkItem?
     private(set) var finishing = false
     var windowVisible = true {
         didSet { if !windowVisible { preview?.player.suspend() } }

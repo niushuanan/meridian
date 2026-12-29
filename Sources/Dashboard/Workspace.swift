@@ -86,11 +86,11 @@ import MenuPanel
     }
 
     func navigate(_ target: Page, id: String = "") {
+        delivery.cancelFinish()
         if commands.visible { commands.close() }
         if target != .accounts { accounts.dismissPrompt() }
         if target != .memory { memory.cancelConfirmation() }
         if target != .pipeline {
-            delivery.finishPrompt = nil
             if delivery.launch != nil { delivery.launch = nil }
             if delivery.preview != nil { delivery.dismissPreview() }
         }

@@ -108,7 +108,8 @@ import Instrument
                 return "\(event.client.name) · \(event.title)\n\(event.headline) · \(event.state.label) · \(event.progress)%"
             }
             if event.state != .done {
-                target(end, top, 60, height, .finish(event.taskID)) { [unowned self] _ in
+                let rect = box.finishRect(for: item)
+                target(rect.minX, rect.minY, rect.width, rect.height, .finish(event.taskID)) { [unowned self] _ in
                     finishTitle(event.taskID) + " · " + event.title
                 }
             }

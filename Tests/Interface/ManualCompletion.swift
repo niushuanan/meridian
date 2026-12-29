@@ -57,8 +57,33 @@ extension InterfaceChecks {
                 try require(dialog == nil && state.finishPrompt == nil, "取消后仍在等待收工")
             }
             let events = try ledger.histories().first { $0.first?.taskID == event.taskID }
-            try require(events == [event] && state.queue.first?.id == event.taskID && state.launch == nil,
+            try require(events == [event] && state.queue.contains { $0.id == event.taskID } && state.launch == nil,
                         "确认前改写了任务或移出了队列 · " + event.taskID)
+        }
+
+        func checkNavigation() async throws {
+            var input = WorkUpdate()
+            input.client = .codex
+            input.project = "手工验收"
+            input.title = "核对门店库存"
+            let first = try ledger.append(input)
+            input.title = "核对门店订单"
+            let second = try ledger.append(input)
+            try await waitFor("切换任务") { state.activeCount == 2 && panel.content.tasks.count == 2 }
+            model.navigate(.pipeline, id: "work:" + first.taskID)
+            try await Capture.settle(window)
+            try await Capture.click(window, "drawer-finish")
+            try checkPending(first, open: true)
+            try menuButton("Codex · " + second.title).performClick(nil)
+            try await Capture.settle(window)
+            try require(state.selected == second.taskID, "菜单未切换到第二项任务")
+            try checkPending(first, open: false)
+            try await Capture.click(window, "drawer-finish")
+            try checkPending(second, open: true)
+            model.handle(Message.destination(URL(string: "meridian://digest?hours=24")!)!)
+            try await Capture.settle(window)
+            try require(state.tab == .digest, "链接未打开工作总结")
+            try checkPending(second, open: false)
         }
 
         func confirmFromPanel(_ event: WorkEvent) async throws {
@@ -81,6 +106,19 @@ extension InterfaceChecks {
             defer { menu.close() }
             let button = try menuButton("标记收工")
             let rect = button.convert(button.bounds, to: nil)
+            let layout = panel.layoutInfo
+            let row = layout.tasks[0]
+            let barY = layout.pipeline.minY + row.barY
+            try require(button.frame == layout.finishRect(for: row) && button.frame.maxY < barY,
+                        "收工热区与按钮不符或盖住了进度条")
+            for point in [CGPoint(x: 210, y: 23), CGPoint(x: button.frame.midX, y: barY + 1)] {
+                try await Capture.click(menu, x: rect.midX, y: menu.frame.height - rect.midY)
+                try require(panel.confirmingTask == event.taskID, "未进入菜单收工确认")
+                let hit = panel.convert(point, to: nil)
+                try await Capture.click(menu, x: hit.x, y: menu.frame.height - hit.y)
+                try require(selected == nil && panel.confirmingTask == nil && menu.isVisible,
+                            "点面板空白或进度条误触了操作，或保留了收工确认")
+            }
             try await Capture.click(menu, x: rect.midX, y: menu.frame.height - rect.midY)
             panel.content.now = Date()
             try require(try menuButton("确认收工") === button && selected == nil && panel.confirmingTask == event.taskID,
@@ -190,6 +228,7 @@ extension InterfaceChecks {
         try require(Capture.frame(window, "finish-panel") == nil, "已收工任务仍能再次收工")
         try await Capture.click(window, "queue-panel")
         try require(Capture.frame(window, "drawer-finish") == nil, "已收工抽屉仍有收工按钮")
-        print("PASS Manual finish · drawer, more, timeline, all board layouts and two-step menu · cancel, backdrop, history")
+        try await checkNavigation()
+        print("PASS Manual finish · drawer, more, timeline, all boards, task and digest links, menu gaps and progress bar")
     }
 }

@@ -71,10 +71,9 @@ import AppKit
             if event.keyCode == 53 { close(); return }
             if panel.performKeyEquivalent(with: event) { return }
         }
-        if (event.type == .leftMouseDown || event.type == .rightMouseDown),
-           !surface.frame.contains(event.locationInWindow) {
-            close()
-            return
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            guard surface.frame.contains(event.locationInWindow) else { close(); return }
+            if contentView?.hitTest(event.locationInWindow) === panel { panel.cancelFinish() }
         }
         super.sendEvent(event)
     }
