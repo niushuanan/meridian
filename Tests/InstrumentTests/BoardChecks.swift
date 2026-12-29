@@ -21,8 +21,13 @@ extension Core {
         fe.summary = "42 次卡顿 · 18.4s"
         fe.metrics = [.init("42 次", "昨日触发"), .init("18.4s", "平均等待")]
         fe.evidence = "等待超 8s 高频重发"
+        fe.origin = "12月19日前端重构气泡时去掉了长条 loading，跨店查询慢时界面一片空白。"
         fe.proposal = "嵌入阶段胶囊"
         let savedFE = try ledger.add(fe, now: now)
+        try require(savedFE.origin == fe.origin, "Origin explanation should persist")
+        let legacyJSON = #"{"id":"old1","day":"2026-12-28","environment":"线上主站","kind":"backend","title":"旧记录"}"#
+        let decodedLegacy = try JSONDecoder().decode(BoardPin.self, from: Data(legacyJSON.utf8))
+        try require(decodedLegacy.origin.isEmpty && decodedLegacy.title == "旧记录", "Legacy pins decode without origin")
 
         var be = BoardPinInput()
         be.title = "并发导出连接池阻塞"

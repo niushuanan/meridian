@@ -123,17 +123,17 @@ package struct BoardDispatcher: Sendable {
     }
 
     private func collectPrompt(runID: String, environments: [String], windows: [String]) -> String {
-        let collector = profile.appending(path: ".gemini/config/meridian-monitor/collect.py").path
-        let envList = environments.joined(separator: ",")
+        let envList = environments.joined(separator: "、")
         let winList = windows.joined(separator: "、")
         return """
-        执行「监控画板」线上日志收集与视觉提案上板任务（批次 ID：\(runID)）。
-        1. 先运行 `meridian board memories --json` 读取我之前标记「不同意」的避坑记录，避免重复提出已拒绝的方向。
-        2. 运行只读聚合脚本收集脱敏线索包：`python3 "\(collector)" --envs "\(envList)" --windows "\(winList)"`。
-        3. 结合 `\(workspacePath)` 真实源码，提炼 1–3 条最有价值的真实优化点（不限于报错，重点关注慢等待、高频重复操作、中途取消或连接阻塞；若确实风平浪静则不硬凑）。
-        4. 为每条建议产出精致的视觉图（前端体验点用 Google Flow 生成 UI/UX 改版图；纯后端 Bug 也生成一张清晰的「当前卡点 → 拟改方案」架构概念图）。
-        5. 每完成一条就立即调用 `meridian board add --title "..." --env "..." --kind frontend|backend --summary "..." --metric "值|说明" --evidence "..." --proposal "..." --modules "..." --media "图路径|说明" --json` 贴到画板上。
-        6. 全部贴完后执行 `meridian board run-finish --id \(runID) --status done --count <新增条数> --json`。
+        请按 `meridian` Skill（先读取 `references/monitor-board.md`）自主执行一次「监控画板」线上巡检与上板任务。
+
+        - 批次 ID：\(runID)（请直接沿用此 ID，完成后调用 `meridian board run-finish --id \(runID) --status done --count <条数> --json`）
+        - 目标环境：\(envList)
+        - 关注时段：\(winList)
+        - 本地代码仓：\(workspacePath)
+
+        不要被固定模板限制，充分结合线上真实日志与本地 git 历史发挥主观能动性：遇到有价值的前后端问题或体验卡点，先查清代码溯源（什么时候、谁提交了什么、当时为什么这么改，用极简人话写入 `--origin`），自主决定最清晰的生图与表达方式后逐条写入画板；如果确实运行平稳，直接 0 条收口即可。
         """
     }
 
@@ -142,11 +142,10 @@ package struct BoardDispatcher: Sendable {
             : pin.media.map { "- \($0.path)（\($0.caption)）" }.joined(separator: "\n")
         let noteBlock = userNote.isEmpty ? "我已直接同意该方案，请按此方向推进。"
             : "【我的补充意见（最高优先级）】\n\(userNote)"
-        let designHint = pin.kind == .frontend
-            ? "UI/UX 设计基准图已经预先画好，无需重复用 Google Flow 出图（除非我的补充意见要求大改整体布局）。"
-            : "后端根因与改造概念图已预生成，请先核对真实源码确认根因链路与最小干净改法。"
+        let originLine = pin.origin.isEmpty ? "" : "- 代码溯源：\(pin.origin)\n"
+        let moduleLine = pin.modules.isEmpty ? "" : "- 预估涉及模块：\(pin.modules)\n"
         return """
-        我从 Meridian 监控画板采纳了这条线上优化建议，请直接按我们日常研发流程推进落地（共用 Meridian 任务 ID：`\(taskID)`，不要新开重复任务卡）。
+        我从 Meridian 监控画板采纳了这条线上优化建议，请按 `meridian` Skill（参考 `references/monitor-board.md` 第 3 节）直接按我们日常研发流程推进落地（共用 Meridian 任务 ID：`\(taskID)`，不要新开重复任务卡）。
 
         \(noteBlock)
 
@@ -154,15 +153,13 @@ package struct BoardDispatcher: Sendable {
         - 标题：\(pin.title)
         - 来源环境：\(pin.environment)（\(pin.kind.label) · \(pin.day)）
         - 日志蛛丝马迹：\(pin.evidence)
-        - 原始优化思路：\(pin.proposal)
-        \(pin.modules.isEmpty ? "" : "- 预估涉及模块：\(pin.modules)\n")
+        \(originLine)- 原始优化思路：\(pin.proposal)
+        \(moduleLine)
         【已预生成的视觉基准】
         \(mediaLines)
 
-        【执行要求】
-        1. \(designHint)
-        2. 请先用 `read_file` 查看上述基准图，并对照 `\(workspacePath)` 真实代码评估可行性；若无明显过度防御或架构冲突，直接按常规流程派 Codex 开发、自检、测试站实测录屏并推进合入。
-        3. 全程沿用 `--id \(taskID)` 在 Meridian 打卡同步进展。
+        【执行说明】
+        请先用 `read_file` 查看上述基准图（已有基准图时无需重复出图，除非我的补充意见要求大改布局），结合 `\(workspacePath)` 真实代码和溯源背景直接评估并推进研发闭环，全程沿用 `--id \(taskID)` 在 Meridian 打卡。
         """
     }
 }

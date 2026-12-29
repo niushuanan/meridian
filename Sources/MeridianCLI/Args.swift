@@ -88,7 +88,7 @@ struct Args {
         case "work.stats": keys = ["days", "project"]
         case "board.list": keys = ["day", "status", "kind", "env"]
         case "board.add":
-            keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "proposal", "modules", "raw-sample", "media", "gif", "x", "y"]
+            keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "origin", "proposal", "modules", "raw-sample", "media", "gif", "x", "y"]
         case "board.act": keys = ["id", "note"]; flags = ["dry-run"]
         case "board.decline": keys = ["id", "reason"]
         case "board.restore": keys = ["id"]

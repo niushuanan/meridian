@@ -82,7 +82,7 @@ package struct BoardLedger: Sendable {
             id: id, day: day,
             environment: (input.environment?.isEmpty == false ? input.environment! : "线上主站"),
             kind: input.kind, title: title, summary: input.summary, metrics: input.metrics,
-            evidence: input.evidence, proposal: input.proposal, modules: input.modules,
+            evidence: input.evidence, origin: input.origin, proposal: input.proposal, modules: input.modules,
             rawSample: input.rawSample, media: savedMedia, status: .unread,
             posX: clampPos(input.posX ?? slot.0), posY: clampPos(input.posY ?? slot.1),
             createdAt: now, updatedAt: now
