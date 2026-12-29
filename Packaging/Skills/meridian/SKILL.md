@@ -11,12 +11,12 @@ description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴�
    `meridian work update --project 项目 --title "优化交班清单导出" --client codex --conversation "$CODEX_THREAD_ID" --stage code --note "我先核对门店要导出哪些字段。" --json`
 2. 换阶段或接力。按实际进展换环节，返工加 `--rework`。
    `meridian work update --id ID --client antigravity --conversation 会话ID --conversation-title "核对交班清单" --state working --stage check --note "导出已经接好，正在核对门店编号。"`
-3. 等拍板。卡住用 `--state blocked --note "还缺一份交班样表。"`，暂放用 `--state paused`。
+3. 等用户本人拍板。**先判断你在等谁**：只有确实需要人类用户亲自决定、看效果或给授权时，才用 `--state needs_you --ask "..."`（或 `--stage ok`）；若是等 Antigravity 调度方、独立复审、审片官或其他 AI 接力确认，保持 `--state working` 留在当前真实环节，把待交接内容写在 `--note` 里。若当前对话由用户本人直接交互且确实要他拍板，不论哪一端都正常用 `needs_you`；主控端接手处理或自己能拍板时保持或切回 `--state working`。卡住用 `--state blocked --note "还缺一份交班样表。"`，暂放用 `--state paused`。
    `meridian work update --id ID --state needs_you --ask "门店编号要保留前面的零吗？"`
 4. 验完收工。
    `meridian work done --id ID --note "导出的编号和原表一致了。" --deliverable "交班清单导出入口"`
 
-调研、方案、UI 设计和写代码用 `--stage code`。自检复审用 `check`，部署上线用 `deploy`，实测验收用 `verify`，确认拍板用 `ok`，送审预检用 `tokyo`，合入交付用 `ci`。汇报和日常事务用 `other`。
+调研、方案、UI 设计和写代码用 `--stage code`。自检复审用 `check`，部署上线用 `deploy`，实测验收用 `verify`，确认拍板用 `ok`（仅等用户本人），送审预检用 `tokyo`，合入交付用 `ci`。汇报和日常事务用 `other`。
 录了验收 GIF 或截了关键图，打卡时顺手带上 `--media "路径|一句话说明"`，主人在 Meridian 里点开就能看～`update` 和 `done` 都能贴多张。
 `meridian work update --id ID --stage verify --media "验收.gif|完整流程" --media "详情.png|关键画面"`
 

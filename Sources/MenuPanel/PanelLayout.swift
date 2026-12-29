@@ -6,6 +6,7 @@ struct PanelLayout {
     struct TaskRow {
         let frame: CGRect
         let barY: CGFloat
+        var centerY: CGFloat { (frame.minY + barY) / 2 - 1 }
         let textHeight: CGFloat
         let font = NSFont.systemFont(ofSize: 12.5)
         let style: NSParagraphStyle
@@ -55,6 +56,10 @@ struct PanelLayout {
         pipeline = .init(x: 0, y: memory.minY - flowHeight, width: 432, height: flowHeight)
         accounts = .init(x: 0, y: tokens.maxY, width: 432, height: pipeline.minY - tokens.maxY)
         tasks = titles
+    }
+
+    func finishRect(for row: TaskRow) -> CGRect {
+        CGRect(x: 362, y: pipeline.minY + row.centerY - 11, width: 56, height: 22)
     }
 
     var rosterEnd: CGFloat { accountRows.last?.maxY ?? accounts.minY + 36 }

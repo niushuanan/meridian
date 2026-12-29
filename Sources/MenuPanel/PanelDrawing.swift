@@ -140,7 +140,7 @@ extension StatusPanel {
         }
         for (index, row) in layoutInfo.tasks.enumerated() {
             let event = content.tasks[index]
-            let center = y + (row.frame.minY + row.barY) / 2 - 1
+            let center = y + row.centerY
             let rect = CGRect(x: 42, y: center - row.textHeight / 2, width: PanelLayout.titleWidth, height: row.textHeight)
             if hovered == .task(event.taskID) {
                 block(row.frame.offsetBy(dx: 0, dy: y).insetBy(dx: -5, dy: 0), Daylight.inset, radius: 7)
@@ -169,10 +169,11 @@ extension StatusPanel {
             text("\(event.progress)%", 266, center, 36, 12, Daylight.ink, .semibold, right: true)
             text(event.state.label, 305, center, 50, 11.5, tone, .medium, right: true)
             if event.state != .done {
+                let confirming = confirmingTask == event.taskID
                 let active = hovered == .finish(event.taskID)
-                block(CGRect(x: 362, y: center - 11, width: 56, height: 22),
-                      active ? Daylight.pill : Daylight.inset, radius: 6)
-                text("标记收工", 367, center, 50, 11.5, Daylight.done, .medium)
+                let button = layoutInfo.finishRect(for: row)
+                block(button, confirming ? Daylight.done : active ? Daylight.pill : Daylight.inset, radius: 6)
+                text(finishTitle(event.taskID), button.minX + 5, center, 50, 11.5, confirming ? .white : Daylight.done, .medium)
             }
         }
     }

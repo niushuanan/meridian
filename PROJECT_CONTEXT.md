@@ -27,7 +27,7 @@ meridian work done --id ID --note '试用清单验过啦。' --deliverable '访�
 | 开工 | 首次打卡要带 `--title` 和 `--client`。客户端可用 `antigravity`、`codex`、`claude-code` 或 `dsh`。标题用 8–22 字说清交付物，省去派单前缀和分支、MR 号。`--conversation-title` 保留客户端里的准确原题。 |
 | 项目 | `--project` 填产品或项目名。在 Git 仓库或 worktree 里可省略，CLI 从 `--workspace` 或当前目录找到主仓。仓库外开单要填，显式填写的业务名始终优先。`limix-mono`、`limix-wt-fix` 和 `Limix` 统一显示为 `Limix`，`Limix 官网` 单独保留。 |
 | 接力 | 换端时带上自己的客户端和真实会话信息。按 ID 续写和按项目查重都以开单时的项目为准。省略 ID 时优先接上同会话、同项目最近的未收工任务。只带会话且没匹配到仓库时，只有一项未收工任务才自动接上。 |
-| 状态 | `working` 正在做，`needs_you` 等拍板，`blocked` 卡住，`paused` 暂停，`done` 已收工。拍板后用 `--state working` 继续，旧问题保留在事件中。 |
+| 状态 | `working` 正在做，`needs_you` 等用户本人拍板，`blocked` 卡住，`paused` 暂停，`done` 已收工。由 AI 按上下文判断是否真的在等人类用户本人（等 Antigravity 调度方、独立复审、审片官或其他 AI 接力时保持 `working`，不在程序里按客户端或正则硬拦截）。拍板后用 `--state working` 继续，旧问题保留在事件中。 |
 | 环节 | `work update`、`work done` 可带 `--stage`，填写下方英文名、两位编号或中文名。`work list --stage 05` 只查拍板环节。 |
 | 步骤 | `--step` 自由命名，`--step-outcome` 可取 `active`、`done`、`rejected`、`waiting`。同一端同一环节的连续播报更新摘要，换环节或换端保留前一步。打回用 `rejected`，其他返工用 `--rework`。 |
 | 交付 | `--progress` 为 0–100 的整数。`meridian work done --id ID` 自动把进度记为 100%，省略 `--note` 时记录「已标记收工」。可补充 `--deliverable`、`--workspace`、`--branch`、`--mr`，用 `--rework` 标记返工。目录、分支和 MR 可在详情中查看。 |
@@ -58,7 +58,7 @@ meridian work update --id ID --stage verify --media "验收.gif|切换看板并�
 
 `--stage` 仍接受旧列名「改代码」「本机轻检」「热修测试站」「验收录屏」「东京预检」「CI 合入」。省略时按 `--step` 里的关键词判断，调研、方案、UI 设计和写代码都进 01。「测试站」「发布到测试站」进 03，「测试站验收」进 04。未识别的步骤沿用上次环节，新单默认进外轨。
 
-工程单等拍板时统一进 05。外轨单转入工程环节时，带 `--stage verify --ask` 也会显示在「确认拍板」。纯外轨单仍留在外轨。工程单只有显式指定 `--stage other` 才会转入外轨。
+工程单等用户本人拍板时统一进 05；若只是多 Agent 间的交接、复审或审片等待，由 AI 自行判断并保持 `working` 与当前真实环节，不进 05。外轨单转入工程环节时，带 `--stage verify --ask` 也会显示在「确认拍板」。纯外轨单仍留在外轨。工程单只有显式指定 `--stage other` 才会转入外轨。
 
 在 06、07 解冲突或复跑检查，即使标记为 `blocked`，卡片也留在当前环节。确需退回时加 `--rework` 或 `--step-outcome rejected`。这些规则只在打卡时执行，已有环节的历史记录保持原样。
 
@@ -96,11 +96,11 @@ meridian digest --hours 1 --project 门店体验 --json
 | [项目车间](dist/QA/v8-factory-wide.png) | 也能[按状态](dist/QA/v8-status-wide.png)分列。点卡片打开 [400 pt 决策抽屉](dist/QA/v8-drawer-wide.png)，点品牌按钮直接回到会话。 |
 | [历史交付](dist/QA/v8-history-wide.png) | 搜索标题、项目、成果、备注、分支或 MR。选择任务可回看接力步骤。 |
 | [工作总结](dist/QA/v8-summary-wide.png) | 分项目看最近 1、3、6、12 或 [24 小时](dist/QA/v8-summary-24h-wide.png)的打卡。切到今日、本周或本月可以前后翻阅。 |
-| [菜单栏](dist/QA/05-menubar-popover.png) | 轻面板宽 432 pt，显示前三个账号与优先级最高的两项活跃任务。点左侧带箭头的品牌图标回到这次打卡的对话，点正文看任务详情，点右侧「标记收工」结束跟进。 |
+| [菜单栏](dist/QA/05-menubar-popover.png) | 轻面板宽 432 pt，显示前三个账号与优先级最高的两项活跃任务。点左侧带箭头的品牌图标回到这次打卡的对话，点正文看任务详情，点右侧「标记收工」后再点原位高亮的「确认收工」才会结束跟进。 |
 
 [紧凑看板](dist/QA/v8-stages-compact.png)、宽窗、项目车间和按状态分列默认只显示未收工任务。点「今日搞定」就地查看[今天的交付](dist/QA/v8-stages-done-wide.png)，再点一次恢复。全部收工后，[看板](dist/QA/v8-idle-stages-wide.png)和[车间](dist/QA/v8-idle-workshop-wide.png)保留当日计数与成果入口。列头平均耗时仍按该项目有起止时间的历史记录计算，同环节换端连续计时，返工另计一次。
 
-对话已结束但 AI 忘了报进度时，点任务卡、详情底栏或[「更多操作」](dist/QA/v8-drawer-more-wide.png)里的「标记收工」。这会给原任务追加一条收工记录，保留先前提问、来源和交付物。主窗和打开的菜单栏同步刷新。收工只结束 Meridian 里的跟进，不会中止客户端里的工作。
+从任务卡、详情底栏、[「更多操作」](dist/QA/v8-drawer-more-wide.png)或验收预览发起收工后，在弹窗里核对项目、环节和任务标题，再点「确认收工」。点「取消」、按 Esc 或点遮罩都不会写入记录。确认后会给原任务追加一条收工记录，保留先前提问、来源和交付物。主窗和打开的菜单栏同步刷新。收工只结束 Meridian 里的跟进，不会中止客户端里的工作。
 
 主窗和菜单栏共用对话入口，非激活主窗点击直接触发。Antigravity 先核对当前页和侧栏链接的 `/c/<会话ID>`，已在目标对话或侧栏命中时直接切换，无需弹窗；侧栏未命中时才打开 ⌘K 并直接按会话 ID 搜索（仅无合法 ID 时退回标题），确认时优先校验页面 URL。已授权的过程不改剪贴板。[未授权时](dist/QA/v8-launch-wide.png)优先复制会话 ID，按 ⌘K 粘贴即可，提示里可以打开系统辅助功能设置。只有选择「在终端打开 agy」才会生成私有启动脚本。[Codex](dist/QA/v8-codex-wide.png) 按钮通过 `codex://threads/<id>` 唤醒桌面端直达线程；从菜单栏触发跳转不会再拉起主窗抢焦点。
 

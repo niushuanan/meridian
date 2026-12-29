@@ -119,7 +119,7 @@ struct MediaLightbox: View {
                 .help(preview.current.caption).frame(maxWidth: .infinity, alignment: .leading)
             ConversationButtons(state: state, sources: item.sources, key: "media")
             if state.canFinish(item) {
-                Button { state.finish(item) } label: {
+                Button { state.requestFinish(item) } label: {
                     Text("✓ 验收通过并收工").ui(12.5, .semibold, Theme.done)
                         .padding(.horizontal, 13).frame(height: 32)
                         .insetWell(radius: 7, color: WorkState.done.wash)
