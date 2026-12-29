@@ -23,6 +23,7 @@ import SwiftUI
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
                 if CommandLine.arguments.contains("--chrome") {
+                    try checkSprite()
                     try testVoice()
                     try await testBoardInterface(captureTo: work)
                     try await testWindowChrome(output: work)
@@ -46,6 +47,7 @@ import SwiftUI
                     try await testPanelRotation(measureIdle: true)
                     try await Task.detached { try IdleSample.measure(app) }.value
                 } else {
+                    try checkSprite()
                     try testVoice()
                     try await testVisibility(work)
                     try await testNavigation()
