@@ -70,6 +70,13 @@ extension ResidentApp {
         if let fallback { link.open(fallback) }
     }
 
+    func tickAutoQuota() {
+        guard control == nil, !sampled, !terminating else { return }
+        if quota.shouldRefresh(accounts: data.accounts, loaded: accountRead != .distantPast) {
+            link.request(.refresh, page: .accounts, id: "auto")
+        }
+    }
+
     func finishTermination() {
         guard terminating else { return }
         terminating = false

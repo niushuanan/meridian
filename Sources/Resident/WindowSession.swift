@@ -93,25 +93,31 @@ import Instrument
 
     func notify(_ message: Message) { live?.send(message) }
 
-    func request(_ action: Message.Action, page: Page? = nil) {
+    func request(_ action: Message.Action, page: Page? = nil, id: String = "") {
         guard arguments.isEmpty || (action == .refresh && arguments.contains("--measure-root")) else { return }
-        let request = Message(action, page)
+        let request = Message(action, page, id: id)
         if let live, !live.closing { live.send(request); return }
         let quota = page == .accounts
+        let auto = quota && id == "auto"
         if quick != nil {
-            if action == .cancel || (quota && nextQuick?.action != .cancel) { nextQuick = request }
+            if action == .cancel || (quota && !auto && nextQuick?.action != .cancel) || (auto && nextQuick == nil) {
+                nextQuick = request
+            }
             return
         }
         do {
-            quick = try WindowSession(arguments: ["--panel", action.rawValue] + (quota ? ["--quota"] : []) + arguments) { [weak self] value in
+            var flags = ["--panel", action.rawValue]
+            if quota { flags.append("--quota") }
+            if auto { flags.append("--auto") }
+            quick = try WindowSession(arguments: flags + arguments) { [weak self] value in
                 self?.receive(value)
             } finished: { [weak self] pid, status in
                 guard let self else { return }
                 quick = nil
-                if status != 0 { failed("账号摘要暂时不可用，请重试。") }
-                if let next = nextQuick { nextQuick = nil; self.request(next.action, page: next.page) }
+                if status != 0 && !auto { failed("账号摘要暂时不可用，请重试。") }
+                if let next = nextQuick { nextQuick = nil; self.request(next.action, page: next.page, id: next.id) }
             }
-        } catch { failed("无法读取账号摘要。") }
+        } catch { if !auto { failed("无法读取账号摘要。") } }
     }
 
     func close() {

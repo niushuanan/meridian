@@ -25,7 +25,7 @@ struct AccountQuota: View {
                 slot(short: false)
             }
         }.frame(width: flexible ? nil : Self.width * 2, alignment: .leading)
-            .help(card.quota.map { "更新于 " + Display.date($0.updated, "MM/dd HH:mm") } ?? "刷新额度后可查看剩余用量")
+            .help(card.quota.map { "更新于 " + Display.date($0.updated, "MM/dd HH:mm") + " · 每 5 分钟自动刷新" } ?? "每 5 分钟自动刷新，也可手动刷新查看剩余用量")
     }
 
     private func slot(short: Bool) -> some View {

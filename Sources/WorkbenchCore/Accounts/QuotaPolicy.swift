@@ -65,7 +65,7 @@ extension AccountStore {
         return path.appending(path: "cooldown.json")
     }
 
-    func quotaAllowed(_ id: String, now: Date) -> Bool {
+    package func quotaAllowed(_ id: String, now: Date) -> Bool {
         let file = vault.appending(path: id + "/cooldown.json")
         guard file.exists else { return true }
         guard let value = try? JSONDecoder().decode(Cooldown.self, from: PrivateFile.read(file)) else { return false }

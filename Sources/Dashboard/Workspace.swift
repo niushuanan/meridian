@@ -58,6 +58,7 @@ import MenuPanel
             accounts.now = Date()
             await accounts.load()
             lastCheck = Date()
+            accounts.refreshIfStale(at: lastCheck)
         }
     }
 
@@ -123,7 +124,7 @@ import MenuPanel
         else { memory.readBadge() }
         if page == .accounts || !accounts.pending.isEmpty || now.timeIntervalSince(lastCheck) >= 15 {
             lastCheck = now
-            await accounts.tick(now, showCountdown: page == .accounts)
+            await accounts.tick(now, showCountdown: page == .accounts, autoRefresh: true)
         }
     }
 
@@ -205,6 +206,14 @@ import MenuPanel
         case .account: navigate(.accounts, id: message.id)
         case .batch: token.batch()
         case .refresh:
+            if message.page == .accounts && message.id == "auto" {
+                guard !accounts.refreshing else { return }
+                Task {
+                    await accounts.load()
+                    accounts.refreshIfStale(at: Date(), grace: AccountState.autoRefreshGrace)
+                }
+                return
+            }
             token.refreshMenu(automatic: message.page == .token)
             if message.page == .token { return }
             delivery.invalidate()
