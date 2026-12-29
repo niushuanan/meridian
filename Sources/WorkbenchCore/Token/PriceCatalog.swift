@@ -29,16 +29,15 @@ final class PriceCatalog: Sendable {
 
     private func resolve(_ names: [String: Bool], into cache: inout [String: Rate?]) {
         let disk = LedgerCache<[String: Rate?]>(location, inputs: files.map(FileStamp.init))
+        var saved = disk.read() ?? [:]
         var wanted = names
-        if let saved = disk.read() {
-            for name in names.keys {
-                if let match = saved[name] {
-                    cache.updateValue(match, forKey: name)
-                    wanted.removeValue(forKey: name)
-                }
+        for name in names.keys {
+            if let match = saved[name] {
+                cache.updateValue(match, forKey: name)
+                wanted.removeValue(forKey: name)
             }
-            guard !wanted.isEmpty else { return }
         }
+        guard !wanted.isEmpty else { return }
         var complete = true
         for file in files where !wanted.isEmpty && file.exists {
             do {
@@ -55,7 +54,11 @@ final class PriceCatalog: Sendable {
             }
         }
         for name in wanted.keys { cache.updateValue(nil, forKey: name) }
-        if complete { disk.save(cache) }
+        if complete {
+            // Older snapshots may still hold rates from before a catalog replacement.
+            for name in names.keys { saved[name] = cache[name] }
+            disk.save(saved)
+        }
     }
 
     private struct Entry: Decodable {

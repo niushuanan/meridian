@@ -57,6 +57,7 @@ extension Core {
         var updated = entries
         updated["google/variant"] = ["input_cost_per_token": 9e-6, "output_cost_per_token": 15e-6]
         try save(".config/tokscale/cache/pricing-litellm.json", ["data": updated])
+        equal(prices.find("cloud/variant")?.input, 8)
         equal(Pricing.read(folder).find("variant-tiered-low")?.input, 9)
         let series = #"{"inputTokens":[1,100],"cacheReadTokens":[0,8],"cacheWriteTokens":[0,12],"calls":[1,2],"cost":[0,3]}"#
         let reportURL = folder.appending(path: dsh + "a/dashboard.data.json")
