@@ -100,8 +100,7 @@ extension Core {
         equal(FileStamp(store.catalog.database), db)
         print("PASS Relay · 544 lines byte-exact, private backup, table precedence, auth untouched, proxy disabled, rollback both ways")
         try await testRelayRemoval()
-        try await testAutoSwitch()
-        try await testQuotaSelection()
+        try await testSwitchSafetyAndMetadata()
         try await testAutoSwitchThresholds()
     }
 
@@ -170,64 +169,48 @@ extension Core {
         try require(try TomlPatcher(created).restoring(absent.snapshot) == nil, "不应保留临时创建的配置。")
     }
 
-    private func testQuotaSelection() async throws {
+    private func testSwitchSafetyAndMetadata() async throws {
         let f = try RelayFixture(), store = f.store
         defer { try? FileManager.default.removeItem(at: f.root) }
-        let coordinator = SwitchCoordinator(store, running: { false })
-        let engine = AutoSwitcher(store, coordinator: coordinator)
-        try store.updateSettings { $0.autoSwitchOnLimit = true }
-        try store.cache(Quota([.init(18000, remaining: 81), .init(604800, remaining: 5)]), for: f.bobID)
-        let files = [store.auth, store.config, store.policyFile, store.vault, store.backups, store.restoreFile]
-        let before = files.map(FileStamp.init)
-        do { _ = try await engine.autoSwitch(threadID: f.thread); preconditionFailure() }
-        catch let error as SwitchFailure { equal(error.code, "no_available_quota"); equal(error.exit, 3) }
-        equal(files.map(FileStamp.init), before)
-        let allowed = try await engine.autoSwitch(threadID: f.thread, dryRun: true, allowRelayOverride: true)
-        equal(allowed.target, "limix")
-        equal(files.map(FileStamp.init), before)
-
-        let candidate = f.root.appending(path: "third")
-        try PrivateFile.replace(candidate, with: fakeLogin("charlie"))
-        let third = try store.importLogin(from: candidate)
-        try store.cache(Quota([.init(18000, remaining: 100), .init(604800, remaining: 6)]), for: third)
-        try store.cache(Quota([.init(18000, remaining: 0)], updated: .distantPast), for: f.bobID)
-        let reader = QuotaReader(store, transport: { _ in
-            let data = #"{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":25},"secondary_window":{"limit_window_seconds":604800,"used_percent":28}}}"#
-            return QuotaResponse(Data(data.utf8), 200)
-        })
-        let refreshed = AutoSwitcher(store, coordinator: coordinator, reader: reader)
-        let result = try await refreshed.autoSwitch(threadID: f.thread)
-        equal(result.target, f.bobID)
-        equal(store.cached(f.bobID)?.windows.last?.remaining, 72)
-        print("PASS Selection · both windows, stale quota refresh, largest minimum, no channel leaves files untouched")
-    }
-
-    private func testAutoSwitch() async throws {
-        let f = try RelayFixture(), store = f.store
-        defer { try? FileManager.default.removeItem(at: f.root) }
-        let engine = AutoSwitcher(store, coordinator: SwitchCoordinator(store, running: { false }))
-        let before = [store.auth, store.config, store.policyFile].map(FileStamp.init)
-        do { _ = try await engine.autoSwitch(threadID: f.thread); preconditionFailure() }
-        catch let error as SwitchFailure { equal(error.code, "policy_disabled") }
-        equal([store.auth, store.config, store.policyFile].map(FileStamp.init), before)
-        try store.updateSettings { $0.autoSwitchOnLimit = true; $0.fallbackToRelay = true }
+        let active = try store.storeCurrent()
+        let engine = AutoSwitcher(store)
         let check = try engine.checkLimit(threadID: f.thread)
         equal(check.limitExceeded, true)
-        let plan = try await engine.autoSwitch(threadID: f.thread, dryRun: true)
-        equal(plan.kind, "official"); equal(plan.switched, false)
-        equal(FileStamp(store.auth), before.first!)
-        let result = try await engine.autoSwitch(threadID: f.thread, noRestart: true)
-        equal(result.target, f.bobID); equal(result.nextAction, "resume_same_thread")
-        equal(result.canResumeSameThread, true)
-        let alice = store.discover().saved.first { !$0.current }!
-        try store.cache(Quota([.init(18000, remaining: 5), .init(604800, remaining: 74)]), for: alice.id)
-        let fallback = try await engine.autoSwitch(threadID: f.thread, dryRun: true)
-        equal(fallback.target, "limix")
-        try store.updateSettings { $0.preferredRelayID = "other" }
-        let relay = try await engine.autoSwitch(threadID: f.thread, noRestart: true)
-        equal(relay.target, "other"); equal(relay.requiresNewThread, true)
-        equal(relay.nextAction, "start_new_thread_with_handoff")
-        equal(store.discover().activeRelayID, "other")
+        equal(check.triggerReason, "limit_exceeded")
+
+        final class Events: @unchecked Sendable { var log = [String]() }
+        let events = Events()
+        let coordinator = SwitchCoordinator(store, running: { false }, quit: { events.log.append("quit") },
+                                            reopen: { events.log.append("reopen") }, lockTimeout: .milliseconds(250))
+        equal(try await coordinator.change(f.bobID, relay: false, mode: .restart), .replaced(reopen: true))
+        equal(events.log, ["reopen"])
+        equal(store.lastSwitch()?.kind, "official")
+        equal(store.lastSwitch()?.from, active)
+        equal(store.lastSwitch()?.to, f.bobID)
+
+        // Concurrent caller targeting the same active account returns .alreadyActive without touching Codex.
+        events.log = []
+        equal(try await coordinator.change(f.bobID, relay: false, mode: .restart), .alreadyActive)
+        equal(events.log, [])
+
+        // Active cross-process switch.lock serializes concurrent switches cleanly.
+        let lockFile = store.vault.appending(path: "switch.lock")
+        let fd = open(lockFile.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        precondition(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0)
+        equal(try await coordinator.change(active, relay: false, mode: .restart), .needsChoice)
+        equal(try PrivateFile.read(store.auth), f.bob)
+        flock(fd, LOCK_UN); close(fd)
+
+        equal(try await coordinator.change("other", relay: true, mode: .confirm), .replaced(reopen: false))
+        equal(store.lastSwitch()?.kind, "relay")
+        equal(store.lastSwitch()?.from, f.bobID)
+        equal(store.lastSwitch()?.to, "other")
+        equal(try await coordinator.change("other", relay: true, mode: .confirm), .alreadyActive)
+        equal(try await coordinator.change(f.bobID, relay: false, mode: .confirm), .replaced(reopen: false))
+        equal(store.lastSwitch()?.kind, "official")
+        equal(store.lastSwitch()?.from, "other")
+        equal(store.lastSwitch()?.to, f.bobID)
+
         try f.sql(f.history, """
             INSERT INTO thread_turns VALUES ('\(f.thread)', 'last', 2, 'failed', '{"message":"servers are currently overloaded"}');
             INSERT INTO thread_turns VALUES ('safe', 't', 1, 'failed', '{"codexErrorInfo":"misalignmentPolicyViolation","message":"usage limit reached"}');
@@ -237,18 +220,16 @@ extension Core {
         for id in [f.thread, "done", "safe", "busy"] {
             equal(try engine.checkLimit(threadID: id).limitExceeded, false)
         }
-        do { _ = try await engine.autoSwitch(threadID: f.thread, force: true); preconditionFailure() }
-        catch let error as SwitchFailure { equal(error.code, "not_limited") }
         let rollout = store.codexHome.appending(path: "recent.jsonl")
-        let event = #"{"type":"event_msg","payload":{"type":"turn_failed","turn_id":"new","error":{"message":"insufficient_quota"}}}"#
-        try Data(event.utf8).write(to: rollout)
+        let stamped = #"{"timestamp":"2026-12-29T15:41:00Z","type":"event_msg","payload":{"type":"turn_failed","turn_id":"new","error":{"message":"insufficient_quota"}}}"#
+        try Data(stamped.utf8).write(to: rollout)
         try f.sql(store.codexHome.appending(path: "state_5.sqlite"), """
             CREATE TABLE threads (id TEXT, rollout_path TEXT);
             INSERT INTO threads VALUES ('live', '\(rollout.path)');
             """)
-        equal(try engine.checkLimit(threadID: "live").limitExceeded, true)
-        let expired = Quota([.init(18000, remaining: 0, reset: .distantPast), .init(604800, remaining: 81)])
-        equal(AutoSwitcher.score(expired, now: Date())?.0, 81)
-        print("PASS Recovery · failed turn only, live tail, policy, dry run, official before relay, threshold, preferred relay")
+        let live = try engine.checkLimit(threadID: "live")
+        equal(live.limitExceeded, true)
+        precondition(live.eventAt != nil)
+        print("PASS Switch safety · lastSwitch metadata, idempotent alreadyActive, cross-process lock, limit detection and eventAt")
     }
 }

@@ -44,7 +44,6 @@ package actor QuotaReader {
     private let transport: Request
     private let now: @Sendable () -> Date
     private var busy = false
-    private var previewUntil = [String: Date]()
 
     package init(_ store: AccountStore, now: @escaping @Sendable () -> Date = { Date() },
                  transport: @escaping Request = QuotaResponse.request) {
@@ -54,15 +53,6 @@ package actor QuotaReader {
     }
 
     package func refresh(_ id: String, current: Bool = true) async throws -> Quota {
-        try await read(id, current: current, preview: false)
-    }
-
-    // Auto-selection is read-only until it has a destination. Honour persisted cooldowns too.
-    func probe(_ id: String) async throws -> Quota {
-        try await read(id, current: false, preview: true)
-    }
-
-    private func read(_ id: String, current: Bool, preview: Bool) async throws -> Quota {
         guard !busy else { throw Problem("正在查询额度，请稍后再试。") }
         busy = true
         defer { busy = false }
@@ -76,11 +66,7 @@ package actor QuotaReader {
             if let expiry = credential.expires, expiry <= start {
                 throw Problem("访问凭据已到期，请在官方客户端更新登录。")
             }
-            if preview {
-                guard store.quotaAllowed(id, now: start), (previewUntil[id] ?? .distantPast) <= start
-                    else { throw Problem("额度查询冷却中。") }
-                previewUntil[id] = start.addingTimeInterval(QuotaPolicy.minimum)
-            } else if attempt == 0 { try store.reserveQuota(id, identity: credential.identity, now: start) }
+            if attempt == 0 { try store.reserveQuota(id, identity: credential.identity, now: start) }
             var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
             request.httpMethod = "GET"
             request.setValue("Bearer " + credential.bearer, forHTTPHeaderField: "Authorization")
@@ -100,8 +86,7 @@ package actor QuotaReader {
             case 401: throw Problem("登录失效，请在 Codex 中更新登录。")
             case 403, 429:
                 let delay = QuotaPolicy.retryDelay(response.status == 429 ? response.retryAfter : nil, now: finish)
-                if preview { previewUntil[id] = finish.addingTimeInterval(delay) }
-                else { try store.reserveQuota(id, identity: credential.identity, now: finish, penalty: delay) }
+                try store.reserveQuota(id, identity: credential.identity, now: finish, penalty: delay)
                 let reason = response.status == 403 ? "额度访问受限" : "额度查询过于频繁"
                 throw Problem("\(reason)，请在 \(Int(ceil(delay))) 秒后重试。")
             default: throw Problem("额度服务暂不可用，已保留上次读数。")

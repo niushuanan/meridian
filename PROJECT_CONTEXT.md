@@ -8,7 +8,7 @@ Meridian 是 macOS 15 及以上的本机工作台。AI 把进展主动发给 Mer
 
 1. 已有可用的正式版可直接打卡。首次装机或准备升级时，按[构建和复验](#构建和复验)操作。安装器读取签名包的 `CFBundleShortVersionString`，将应用装到 `~/Applications/Meridian <VERSION>/Meridian.app`，当前为 `8.0`。原先在运行的应用会正常退出，装好后自动重开。首次安装或已退出时加 `--launch` 可直接启动。
 2. `~/.local/bin/meridian` 指向正式包内的 `Contents/Helpers/meridian`，区分大小写的卷也支持 `Contents/MacOS/meridian`。安装器依次执行 `--version`、`skill install --target all --json`、`skill check --target all --json`。确认 `antigravity` 和 `codex` 均为 `true`，`duplicate` 为 `false`。重建或删除开发目录不会影响已安装的命令。
-3. 两端共用[一份 Skill](Packaging/Skills/meridian/SKILL.md)。打包只带一份，安装时分别写入 `~/.gemini/config/skills/meridian/SKILL.md` 和 `~/.codex/skills/meridian/SKILL.md`。只有 Antigravity 同时安装并校验 `meridian_quota_recover.py`。安装器不会改全局指令，可手动加入[打卡提示](Packaging/Skills/AGENTS_SNIPPET.md)。
+3. 两端共用[一份 Skill](Packaging/Skills/meridian/SKILL.md)（配合按需加载的[账号切换手册](Packaging/Skills/meridian/references/account-switching.md)做渐进式披露）。打包只带一份，安装时同步写入 `~/.gemini/config/skills/meridian/` 和 `~/.codex/skills/meridian/`，并自动清理旧版残留脚本。安装器不会改全局指令，可手动加入[打卡提示](Packaging/Skills/AGENTS_SNIPPET.md)。
 4. 打开 `meridian open pipeline`。第一次打开[空白时间线](dist/QA/v8-empty-wide.png)时，可以看到两端的安装状态。就绪代表文件安装正确，客户端需要加载并执行 Skill，任务才会出现。
 
 ## 四次打卡示例
@@ -138,14 +138,14 @@ meridian digest --hours 1 --project 门店体验 --json
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
 - ⌘K、`meridian ask` 和 `meridian run` 保留原来的本机 DSH 交互。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
 - 7.0 工作区升级时只替换 `~/AGI/meridian-agent/` 中能识别的旧版内置说明。`lane-review`、`timeline-brief` 和 `work-digest` 连同附件移到工作区下的 `retired-skills-v7-*` 目录。`skills/` 继续加载 `codex-cooperation`、`local-development` 和用户自建的 Skill。历史档案留在原处。
-- 构建及打卡无需第三方 Swift 包。原有交互模型接入继续使用本机 DSH 与它的环境。Antigravity 外部限额恢复沿用已有脚本，独立于打卡协议。
+- 构建及打卡无需第三方 Swift 包。原有交互模型接入继续使用本机 DSH 与它的环境。账号切换完全由外部 Antigravity 读取页面策略并按 Skill 渐进式披露手册自主操控，不依赖硬编码恢复脚本。
 
 ### 账号、额度和预约
 
 - **账号**　当前账号与备用账号分开，额度缺失显示“—”。手动查询可单刷或按当前账号优先串行刷新。自动切号按需查询当前或候选官方账号的额度。手动批量查询间隔 400–650 ms，自动探测间隔 500 ms，单账号至少 45 秒。403、429 冷却至少 300 秒并按 `Retry-After` 延长。每次请求独立临时会话，禁止 Cookie、缓存与跳转，限制 1 MiB，不自行刷新令牌。凭据及冷却文件用 0600 原子写入。官方按已选切号策略执行，隔离 CLI 仅在次级菜单。常规消息遮蔽邮箱，宿主经专用管道请求完整标签后仅在本机面板显示。
 
 - 在账号台底栏点[自动切号](dist/QA/02n-auto-panel-wide.png)。全局设为 10%，主账号下限设为 20%，主账号的 5 小时或 7 天窗口剩余 20% 时就会触发。未设下限的账号仍按 10% 判断。关闭总开关保留设置。「全部清零」只清除单号下限。
-- `meridian accounts current --json` 查看当前账号。`meridian accounts policy --json` 查看策略。`meridian accounts policy --threshold 15 --account-floor ID:20 --json` 设置全局阈值与单号下限，接受 0–99 的整数。检查线程可用 `meridian accounts check-limit --thread ID --json`。预演用 `meridian accounts auto-switch --thread ID --dry-run --json`。
+- `meridian accounts list --json` 和 `meridian accounts current --json` 查看账号、实时额度与最近切换记录（`lastSwitch`）。`meridian accounts refresh [ID] --json` 刷新真实额度。`meridian accounts policy --json` 读取或修改页面策略（如 `--threshold 15 --account-floor ID:20`）。检查线程限额与事件时间用 `meridian accounts check-limit --thread ID --json`。执行切换用 `meridian accounts switch <目标> [--restore-official] [--restart|--later|--no-restart] [--confirm-new-thread] --json`。
 
 ### 官方账号优先
 
@@ -154,7 +154,7 @@ meridian digest --hours 1 --project 门店体验 --json
    `check-limit` 和预演只查本地记录和缓存。正式切号按需查询额度，沿用冷却时间。候选官方账号有效窗口的最低剩余比例须严格大于 5% 和该账号生效值，取最低剩余比例最高者，同分时看总剩余。
 3. 官方均不可用且已允许兜底时，依次找指定站、Limix、其他支持 Responses 的直连站。需要协议转换的站只能经 cc-switch 路由。手动切中转需在行内确认，或显式传 `--confirm-new-thread`。
 4. 切中转保留官方登录文件。首次离开官方前将原配置备份到 `Accounts/backups`，原字段和位置记入 `official-config-restore.json`。只改路由相关字段、必要的模型和 `model_providers.meridian_relay` 表。切回官方时恢复原字段并移除该表和快照。所有私有写入使用 0600，同目录替换，写后回读。
-5. Antigravity 在任务结束后从外部调用 [meridian_quota_recover.py](Packaging/Antigravity/meridian_quota_recover.py) 并传入 `--thread ID`。仅需预演时加 `--dry-run`。正常完成触达阈值时，`triggerReason=threshold_reached`，切号成功返回 `switched=true`、`delivered=false`，不再向对话发消息。只有最近一轮明确限额失败（`limitExceeded=true`，包括桌面 `task_complete` 中的 `usage_limit_exceeded`）才在复核桌面与账号后续跑。官方走原线程 `send`，中转用最近进展和可选的 `--handoff-note` 新开 `new`。
+5. 账号切换由外部 Antigravity 读取页面策略与实时状态，按 [account-switching.md](Packaging/Skills/meridian/references/account-switching.md) 自主决策并调用 `meridian accounts` 原子原语执行：`switch` 过程由跨进程 `switch.lock` 串行保护，切完落盘 `last-switch.json`；并发重复指向已生效目标直接返回 `alreadyActive: true` 零重启幂等通过。正常完成触达阈值时只切号不重发旧任务；仅 `limitExceeded=true` 才续跑（官方走原线程，中转在原项目新开衔接对话并仅交接简明摘要）。
 6. Codex 自身运行时禁止执行 `switch --restart` 或实际自动切号。外部控制器只请求客户端正常退出，仍有写盘进程就停止或按已选策略预约。切换后若重启失败，先手动打开客户端核对账号，避免重复切换。
 
 ### cc-switch 中转站

@@ -92,7 +92,7 @@ struct AccountPolicyBar: View {
         if policy.fallbackToRelay {
             lines.append(state.fallbackRelay.map { "中转兜底 · " + $0.name } ?? "暂无可用的直连中转站")
         }
-        lines.append("由 Antigravity 在任务结束时检查。仅限额失败时续跑。")
+        lines.append("由 Antigravity 读取本页策略并按 Skill 自主判断切号。")
         return lines.joined(separator: "\n")
     }
 

@@ -23,12 +23,23 @@ extension Meridian {
         record["failedThreads"] = report.failed
     }
 
+    private func attachLastSwitch(to record: inout Record) {
+        guard let item = store.lastSwitch() else { return }
+        record["lastSwitch"] = ["at": item.at.formatted(.iso8601), "kind": item.kind,
+                                "from": Output.safe(item.from), "to": Output.safe(item.to)] as Record
+    }
+
     func currentAccount(_ list: Accounts) -> Record {
+        var result: Record
         if let active = list.activeRelayID {
-            return ["mode": "relay", "id": active, "host": list.activeRelayHost ?? "", "requiresNewThread": true]
+            result = ["mode": "relay", "id": active, "host": list.activeRelayHost ?? "", "requiresNewThread": true]
+        } else if let card = list.current {
+            result = official(card)
+        } else {
+            result = ["mode": list.legacyLogin ? "legacy" : "none"]
         }
-        if let card = list.current { return official(card) }
-        return ["mode": list.legacyLogin ? "legacy" : "none"]
+        attachLastSwitch(to: &result)
+        return result
     }
 
     private func policy() throws -> Record {
@@ -105,8 +116,9 @@ extension Meridian {
             }
         }
         let id = relay?.id ?? accounts[0].id
+        let active = relay != nil ? list.activeRelayID == id : (list.activeRelayID == nil && list.current?.id == id)
         var result: Record = ["kind": relay == nil ? "official" : "relay", "target": id, "switched": false,
-                              "requiresNewThread": relay != nil, "canResumeSameThread": relay == nil]
+                              "alreadyActive": active, "requiresNewThread": relay != nil, "canResumeSameThread": relay == nil]
         if args.has("dry-run") { return result }
         var mode = try store.settings().switchMode
         if args.has("restart") { mode = .restart }
@@ -114,16 +126,20 @@ extension Meridian {
         if args.has("no-restart") { mode = .confirm }
         switch try await coordinator.change(id, relay: relay != nil, mode: mode) {
         case .needsChoice:
-            throw Failure(4, "client_busy", "Codex 仍在运行，未写入。", "请正常退出客户端，或从外部预约 --later。")
+            throw Failure(4, "client_busy", "Codex 仍在运行或另一切号正在进行，未写入。", "请先查看当前账号状态，或退出客户端后重试 / 使用 --later 预约。")
         case .queued:
             result["queued"] = true
             do { _ = try await open("accounts") }
             catch { try await coordinator.cancel(); throw error }
         case .replaced:
             result["switched"] = true
+            result["alreadyActive"] = false
             attachResume(await coordinator.lastResume, to: &result)
+        case .alreadyActive:
+            result["alreadyActive"] = true
         case .cancelled: throw Failure.missing
         }
+        attachLastSwitch(to: &result)
         return result
     }
 
@@ -131,23 +147,16 @@ extension Meridian {
         if args.action == "policy" { return try policy() }
         let coordinator = isolated ? SwitchCoordinator(store, running: { false }) : SwitchCoordinator(store)
         let reader = isolated ? QuotaReader(store, transport: { _ in throw Problem("隔离模式不联网。") }) : QuotaReader(store)
-        let engine = AutoSwitcher(store, coordinator: coordinator, reader: reader)
         switch args.action {
         case "check-limit":
             guard let id = args["thread"] else { throw Failure.usage }
-            let check = try engine.checkLimit(threadID: id)
-            return ["limitExceeded": check.limitExceeded, "status": check.status, "source": check.source,
-                    "thresholdReached": check.thresholdReached, "effectiveThreshold": check.effectiveThreshold,
-                    "triggerReason": check.triggerReason, "needsQuotaCheck": check.needsQuotaCheck]
-        case "auto-switch":
-            let value = try await engine.autoSwitch(threadID: args["thread"], force: args.has("force"),
-                dryRun: args.has("dry-run"), allowRelayOverride: args.has("allow-relay"), noRestart: args.has("no-restart"))
-            var payload: Record = ["kind": value.kind, "target": value.target, "switched": value.switched,
-                    "canResumeSameThread": value.canResumeSameThread, "requiresNewThread": value.requiresNewThread,
-                    "limitExceeded": value.check.limitExceeded, "thresholdReached": value.check.thresholdReached,
-                    "effectiveThreshold": value.check.effectiveThreshold, "triggerReason": value.check.triggerReason,
-                    "nextAction": value.nextAction]
-            attachResume(value.resume, to: &payload)
+            let check = try AutoSwitcher(store).checkLimit(threadID: id)
+            var payload: Record = ["limitExceeded": check.limitExceeded, "status": check.status, "source": check.source,
+                                   "thresholdReached": check.thresholdReached, "effectiveThreshold": check.effectiveThreshold,
+                                   "triggerReason": check.triggerReason, "needsQuotaCheck": check.needsQuotaCheck]
+            if let eventAt = check.eventAt { payload["eventAt"] = eventAt.formatted(.iso8601) }
+            if let remaining = check.remaining { payload["remaining"] = remaining }
+            if let updated = check.quotaUpdatedAt { payload["quotaUpdatedAt"] = updated.formatted(.iso8601) }
             return payload
         case "add":
             guard !isolated else { throw Failure(4, "isolated", "隔离测试不启动浏览器。", "请从外部使用官方登录。") }
@@ -171,8 +180,10 @@ extension Meridian {
                 item["effectiveThreshold"] = settings.effectiveThreshold(for: card.id)
                 return item
             }
-            return ["official": cards, "relays": relays,
-                    "activeMode": currentAccount(list)["mode"] ?? "none"]
+            var payload: Record = ["official": cards, "relays": relays,
+                                   "activeMode": currentAccount(list)["mode"] ?? "none"]
+            attachLastSwitch(to: &payload)
+            return payload
         }
     }
 }
