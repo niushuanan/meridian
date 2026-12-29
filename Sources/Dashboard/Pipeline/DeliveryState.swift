@@ -33,7 +33,10 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var installed = [WorkClient]()
     var now: Date
     var tab = DeliveryTab.timeline {
-        didSet { if tab != oldValue { resetQueue() } }
+        didSet {
+            requestedTask = nil
+            if tab != oldValue { resetQueue() }
+        }
     }
     var project = "" {
         didSet {
@@ -41,7 +44,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         }
     }
     var filter: WorkState?
-    var selected: String?
+    var selected: String? {
+        didSet { if selected != nil { requestedTask = nil } }
+    }
     var preview: MediaPreview?
     private(set) var finishPrompt: WorkItem?
     private(set) var finishing = false

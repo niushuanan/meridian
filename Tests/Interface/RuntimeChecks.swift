@@ -39,6 +39,9 @@ extension InterfaceChecks {
         var input = WorkUpdate()
         input.client = .codex
         input.project = "运行验证"
+        input.title = "复核门店交付"
+        let completed = try ledger.append(input)
+        try await ledger.finish(completed.taskID)
         input.title = "核对门店库存"
         let entry = try ledger.append(input)
         func batch() {
@@ -57,8 +60,25 @@ extension InterfaceChecks {
         batch()
         try await Task.sleep(for: .milliseconds(150))
         try require(model.token.generation == 1, "Batch bypassed foreground limit")
-        model.navigate(.pipeline, id: "work:" + entry.taskID)
-        try await waitFor("Cold delivery link did not open") { model.delivery.selected == entry.taskID }
+        let delivery = model.delivery
+        model.commands.answer = "查看已交付的任务"
+        model.commands.recommendation = "work:" + completed.taskID
+        guard let link = model.choices.first(where: { $0.action == .task(completed.taskID) }),
+              link.title == "查看任务详情" else { throw Problem("Missing cold completed-task recommendation") }
+        model.execute(link)
+        try await waitFor("Cold delivery link did not open") {
+            delivery.tab == .history && delivery.selected == completed.taskID
+        }
+        let reading = delivery.reload()
+        delivery.showTask(entry.taskID)
+        model.navigate(.pipeline, id: "digest:day:0::")
+        await reading.value
+        try require(delivery.tab == .digest && delivery.selected == nil, "Stale task link replaced the summary")
+        let reloading = delivery.reload()
+        delivery.showTask(completed.taskID)
+        delivery.selected = entry.taskID
+        await reloading.value
+        try require(delivery.selected == entry.taskID, "Stale task link replaced a newer selection")
         batch()
         try await ledger.finish(entry.taskID)
         try await waitFor("Completion notification lost") { model.delivery.activeCount == 0 }
