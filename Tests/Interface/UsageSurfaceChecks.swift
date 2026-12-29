@@ -75,8 +75,8 @@ struct UsageSurfaceChecks {
         try flat(5..<16, 100..<(height - 100), 0xF4F4F6)
         try flat(423..<424, 40..<150, 0xE3E3E8)
         try flat(423..<424, (height - 180)..<(height - 40), 0xE3E3E8)
-        try flat(424..<442, 12..<95, 0xFFFFFF)
-        try flat(424..<442, 95..<96, 0xECECF0)
+        try flat(424..<442, 12..<87, 0xFFFFFF)
+        try flat(424..<442, 87..<88, 0xECECF0)
         if name == "07b-compact-accounts" || name == "02i-accounts-compact" {
             try flat(424..<1920, 1192..<1193, 0xECECF0)
             for x in [472..<720, 958..<1370, 1490..<1860] {
@@ -86,35 +86,35 @@ struct UsageSurfaceChecks {
         switch name {
         case "01-token-monitor": try tokenDashboard()
         case "01c-cumulative-cny", "01n-cumulative-7d", "01o-cumulative-30d", "01p-cumulative-all":
-            try flat(510..<2270, 581..<582, 0xECECF0)
+            try flat(510..<2270, 573..<574, 0xECECF0)
             if name == "01o-cumulative-30d" {
-                let key = (355..<372).contains { y in
+                let key = (347..<364).contains { y in
                     (1900..<2050).contains { x in (0..<6).allSatisfy { color(x + $0, y) == 0xB4B4BC } }
                 }
                 try require(key, "Missing dashed comparison legend")
             }
             let rows = Swift.stride(from: 530, to: 2260, by: 32).compactMap { x in
-                (398..<591).first { color(x, $0) == 0x45474E }
+                (390..<583).first { color(x, $0) == 0x45474E }
             }
             try require(rows.count >= 48 && (rows.first ?? 0) > (rows.last ?? 0) + 80,
                         "\(name) needs a rising cumulative line across the plot")
         case "01h-cny-input":
-            try flat(1744..<1745, 223..<237, 0x63636B)
-            try flat(1733..<1744, 223..<237, 0xFFFFFF)
+            try flat(1744..<1745, 215..<229, 0x63636B)
+            try flat(1733..<1744, 215..<229, 0xFFFFFF)
         case "01d-dropdown-client-open", "01e-dropdown-model-open", "01f-dropdown-vendor-open":
             guard let left = (440..<1500).first(where: { x in
-                (x..<(x + 12)).allSatisfy { color($0, 140) == 0xECECEF }
+                (x..<(x + 12)).allSatisfy { color($0, 132) == 0xECECEF }
             }) else {
                 throw Problem("Missing active filter")
             }
-            try flat(left..<(left + 1), 135..<145, 0xECECEF)
-            try flat(left..<(left + 1), 215..<235, 0xE3E3E8)
-            try flat((left + 639)..<(left + 640), 215..<235, 0xE3E3E8)
-            try flat((left + 210)..<(left + 450), 288..<308, 0xECECEF)
+            try flat(left..<(left + 1), 127..<137, 0xECECEF)
+            try flat(left..<(left + 1), 207..<227, 0xE3E3E8)
+            try flat((left + 639)..<(left + 640), 207..<227, 0xE3E3E8)
+            try flat((left + 210)..<(left + 450), 280..<300, 0xECECEF)
         case "01l-forecast-3h":
             for i in 0..<8 {
                 let x = 610 + i * 223
-                try flat(x..<(x + 8), 561..<567, i < 4 ? 0xC3C4C6 : 0xEDEDEE)
+                try flat(x..<(x + 8), 553..<559, i < 4 ? 0xC3C4C6 : 0xEDEDEE)
             }
         case "01b-token-history", "01q-token-modular-forecast":
             // A missing x-domain squeezes months of history against the right edge.
@@ -132,7 +132,7 @@ struct UsageSurfaceChecks {
             }
         case "02-codex-accounts", "07b-compact-accounts":
             let x = width - 868
-            let first = width == 1920 ? 320 : 336, last = width == 1920 ? 708 : 740
+            let first = width == 1920 ? 312 : 328, last = width == 1920 ? 700 : 732
             try quotaTick(x + 106, first)
             try flat(x + 8..<x + 84, first - 3..<first + 3, 0x45474E)
             try flat(x + 164..<x + 188, first - 3..<first + 3, 0xF1F1F4)
@@ -140,35 +140,35 @@ struct UsageSurfaceChecks {
         case "02a-account-cards", "02g-accounts-cards-relay":
             let relay = name.hasPrefix("02g")
             try pairedCards(rows: relay ? 3 : 2)
-            if relay { try relayButtons(top: 1192) }
-            for x in [720, 1181, 1464, 2064] { try quotaTick(x, 366) }
-            try flat(512..<690, 363..<369, 0x45474E)
+            if relay { try relayButtons(top: 1184) }
+            for x in [720, 1181, 1464, 2064] { try quotaTick(x, 358) }
+            try flat(512..<690, 355..<361, 0x45474E)
         case "02h-accounts-list-relay-confirm":
-            try flat(425..<468, 100..<212, 0xF9F9FB)
-            try require(ink(2160..<2300, 130..<182) > 3600, "Missing relay confirmation button")
-            try relayTable(top: 853)
-            try require(ink(2100..<2180, 946..<981) > 220, "Missing switch confirmation in left slot")
+            try flat(425..<468, 92..<204, 0xF9F9FB)
+            try require(ink(2160..<2300, 122..<174) > 3600, "Missing relay confirmation button")
+            try relayTable(top: 845)
+            try require(ink(2100..<2180, 938..<973) > 220, "Missing switch confirmation in left slot")
         case "02i-accounts-compact":
-            try relayTable(top: 767)
-            try relayButtons(top: 952)
-            try flat(516..<1820, 1120..<1121, 0xE3E3E8)
-            try flat(474..<1860, 1122..<1147, 0xFFFFFF)
+            try relayTable(top: 759)
+            try relayButtons(top: 944)
+            try flat(516..<1820, 1112..<1113, 0xE3E3E8)
+            try flat(474..<1860, 1114..<1139, 0xFFFFFF)
         case "02k-accounts-list-relay":
-            try relayTable(top: 714)
-            try relayButtons(top: 899)
-            try flat(2044..<2045, 818..<836, 0xE3E3E8)
-            try require((798..<818).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
+            try relayTable(top: 706)
+            try relayButtons(top: 891)
+            try flat(2044..<2045, 810..<828, 0xE3E3E8)
+            try require((790..<810).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
                         "Missing active relay next to name")
         case "02f-account-sparse":
-            for y in [336, 538] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
-            try flat(1492..<1684, 433..<441, 0xFFFFFF)
-            try flat(1762..<1880, 434..<440, 0x45474E)
+            for y in [328, 530] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
+            try flat(1492..<1684, 425..<433, 0xFFFFFF)
+            try flat(1762..<1880, 426..<432, 0x45474E)
         case "07d-compact-memory":
             try require(ink(1740..<1860, 648..<676) > 200, "Missing Finder label")
-            try flat(520..<1820, 1231..<1232, 0xECECF0)
+            try flat(520..<1820, 1226..<1227, 0xECECF0)
         case "04-memory-board", "04b-memory-apps":
             for x in [472, 970] { try flat(x..<(x + 1), 270..<730, 0xB4B4BC) }
-            for y in [228, 774] { try flat(509..<938, y..<(y + 1), 0xB4B4BC) }
+            for y in [220, 769] { try flat(509..<938, y..<(y + 1), 0xB4B4BC) }
             try flat(480..<967, 518..<732, 0xF4F4F6)
             try flat(980..<1336, 518..<732, 0xFFFFFF)
             try flat(1345..<1346, 250..<743, 0xE3E3E8)
@@ -182,8 +182,8 @@ struct UsageSurfaceChecks {
     private func removalDialog() throws {
         // The overlay dims both the sidebar and the page. Its 396 pt sheet stays centered over both.
         try flat(5..<16, 100..<(height - 100), 0xD9D9DC)
-        try flat(424..<442, 12..<95, 0xE3E3E4)
-        try flat(480..<498, 1000..<1045, 0xDEDEE0)
+        try flat(424..<442, 12..<87, 0xE3E3E4)
+        try flat(480..<498, 992..<1037, 0xDEDEE0)
         for x in [width / 2 - 396, width / 2 + 395] { try flat(x..<(x + 1), 551..<930, 0xE3E3E8) }
         for y in [507, 973] { try flat(826..<1534, y..<(y + 1), 0xE3E3E8) }
         try flat(820..<1540, 509..<542, 0xFFFFFF)
@@ -227,7 +227,7 @@ struct UsageSurfaceChecks {
 
     // Detect complete horizontal runs inside each column, independent of the row height.
     private func pairedCards(rows: Int) throws {
-        for (x, span) in [(556, 220..<262), (500, 420..<474)] {
+        for (x, span) in [(556, 212..<254), (500, 412..<466)] {
             let bands = [x, x + 932].map { start in span.filter { y in ink(start..<(start + 280), y..<(y + 1)) > 0 } }
             try require(!bands[0].isEmpty && bands[0] == bands[1], "\(name) first-row text shifted in \(span)")
         }
@@ -249,15 +249,15 @@ struct UsageSurfaceChecks {
     }
 
     private func tokenDashboard() throws {
-        try flat(476..<495, 170..<258, 0xFFFFFF)
-        for x in [981, 1491, 2001] { try flat(x..<(x + 1), 133..<286, 0xECECF0) }
-        try flat(506..<976, 292..<295, 0x45474E)
-        try flat(500..<2484, 569..<570, 0xECECF0)
+        try flat(476..<495, 162..<250, 0xFFFFFF)
+        for x in [981, 1491, 2001] { try flat(x..<(x + 1), 125..<278, 0xECECF0) }
+        try flat(506..<976, 284..<287, 0x45474E)
+        try flat(500..<2484, 561..<562, 0xECECF0)
         var stacked = 0
         for i in 0..<30 {
             let x = 533 + 66 * i
-            let cap = (402..<560).contains { color(x, $0) == 0x45474E }
-            if cap && color(x, 558) == 0xC3C4C6 { stacked += 1 }
+            let cap = (394..<552).contains { color(x, $0) == 0x45474E }
+            if cap && color(x, 550) == 0xC3C4C6 { stacked += 1 }
         }
         try require(stacked >= 27, "\(name) missing two-tone daily bars")
         try alignedRows(6)

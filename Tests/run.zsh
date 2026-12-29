@@ -4,8 +4,9 @@ if [[ -n "${MERIDIAN_DSH_DIR:-}" ]]; then export MERIDIAN_DSH_DIR="${MERIDIAN_DS
 cd "${0:A:h:h}"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
-fast=${@[(I)--fast]}
-if (( fast && $# > 1 )); then print -u2 '请单独使用 --fast，其他选项需要完整验证。'; exit 1; fi
+headerTest=${@[(I)--chrome]}
+fast=$(( ${@[(I)--fast]} || headerTest ))
+if (( fast && $# > 1 )); then print -u2 '请单独使用 --fast 或 --chrome。'; exit 1; fi
 sources=(Package.swift {Sources,Tests,Packaging}/**/*.(swift|py|zsh|mjs)(N))
 sources=(${sources:#Tests/run.zsh})
 retiredGlyph='[s]parkles|'; retiredGlyph+=$'\u2726'
@@ -94,7 +95,11 @@ for item in WorkTimeline StageKanban RelayTrack BroadcastFeed FactoryOverview De
 done
 if /usr/bin/grep -inE 'board\.json|rollout-|kqueue|calibration|meridian_lane_|meridian_timeline_|本地整理|重新核查|DSH 深度|实时任务|\.shadow\(' \
    "$factory"/*.swift Sources/Instrument/Factory/*.swift Sources/WorkbenchCore/Pipeline/*.swift Sources/MeridianCLI/*.swift Packaging/Skills/*/SKILL.md; then exit 1; fi
-/usr/bin/grep -qF '.frame(height: 52)' Sources/Dashboard/Pipeline/PipelineView.swift
+/usr/bin/grep -qF 'static let headerHeight: CGFloat = 44' "$design/Theme.swift"
+/usr/bin/grep -qF '.frame(height: Theme.headerHeight)' "$design/PageHeader.swift"
+for file in Sources/Dashboard/{Token/TokenMonitor,Accounts/AccountsView,Pipeline/PipelineView,Memory/MemoryView}.swift; do
+    /usr/bin/grep -qF 'PageHeader(page: .' "$file"
+done
 /usr/bin/grep -qF 'brand: BrandLogos?' "$design/Controls.swift"
 /usr/bin/grep -qF 'matchedGeometryEffect' "$design/Segments.swift"
 /usr/bin/grep -qF '0.58' "$factory/WorkTimeline.swift"
@@ -173,13 +178,14 @@ print 'PASS Controls · shared borderless dropdown, text field and button styles
 project="$PWD"
 build=(swift build -j 1)
 compiler=(xcrun swiftc -j 1 -swift-version 6 -package-name Meridian -parse-as-library -target arm64-apple-macosx15.0)
-focused=$(( ${@[(I)--benchmark]} || ${@[(I)--capture]} || ${@[(I)--factory]} ))
+focused=$(( headerTest || ${@[(I)--benchmark]} || ${@[(I)--capture]} || ${@[(I)--factory]} ))
 # 默认卷上 Meridian 和 meridian 同名。快速验证只链接 CLI，四个目标共用一份调试缓存。
 if (( fast )); then
     build+=(--scratch-path .build/fast --disable-index-store -debug-info-format none)
     # 测试程序每次都要重新链接，测试源码一次编完。应用仍做增量构建。
     compiler+=(-whole-module-optimization)
-    for target in Resident Dashboard Verify; do $build --target "$target"; done
+    if (( ! headerTest )); then $build --target Resident; $build --target Verify; fi
+    $build --target Dashboard
     cliBuild=($build)
 else
     build+=(-c release -Xswiftc -enable-testing -Xswiftc -no-whole-module-optimization)
@@ -200,14 +206,12 @@ bin="$($build --show-bin-path)"
 compiler+=(-I "$bin/Modules")
 objects=()
 for module in Instrument WorkbenchCore; do
-    for file in Sources/$module/**/*.swift; do
-        objects+=("$bin/$module.build/${file:t}.o")
-    done
+    for file in Sources/$module/**/*.swift; do objects+=("$bin/$module.build/${file:t}.o"); done
 done
 if (( ! focused )); then
     $compiler $objects Tests/Fixtures/*.swift Tests/InstrumentTests/*.swift -o "$bin/MeridianChecks"
 fi
-if (( ! fast )); then
+if (( ! fast || headerTest )); then
     for module in MenuPanel Dashboard; do
         for file in Sources/$module/**/*.swift; do
             [[ "${file:t}" == main.swift ]] || objects+=("$bin/$module.build/${file:t}.o")
@@ -277,28 +281,25 @@ if (( ${@[(I)--ledger]} )); then
     benchmark=("$profile" "$bin/MeridianInterface" "$bin/Meridian" --benchmark --ledger)
     core+=$'\n(allow network-outbound (remote ip "localhost:3080"))'
 fi
-if (( ${@[(I)--benchmark]} )); then
+if (( headerTest )); then
+    $sandbox "$fixtures" "$bin/MeridianInterface" --capture-qa --chrome
+    print "PASS Chrome · 2× PNG · $work"
+elif (( ${@[(I)--benchmark]} )); then
     $sandbox "${benchmark[@]}"
-    exit 0
-fi
-if (( ${@[(I)--factory]} )); then
+elif (( ${@[(I)--factory]} )); then
     MERIDIAN_RELEASE_BINARY="$cli" $sandbox "$fixtures" "$bin/MeridianInterface" "$release" --capture-qa --factory
-    exit 0
-fi
-if (( ${@[(I)--capture]} )); then
+elif (( ${@[(I)--capture]} )); then
     $sandbox "$fixtures" "$bin/MeridianInterface" "$release" --capture
     if [[ -e "$project/dist/QA" ]]; then
         previous="$(mktemp -d "$project/.build/prior-qa.XXXXXXXX")"
         mv "$project/dist/QA" "$previous/"
     fi
     mv "$work/QA" "$project/dist/QA"
-    exit 0
-fi
-if (( ${@[(I)--brand-proof]} )); then
+elif (( ${@[(I)--brand-proof]} )); then
     $sandbox "$fixtures" "$bin/MeridianInterface" "$bin/Meridian" --brand-proof
     mv "$work/brands.png" "$project/.build/brands.png"
-    exit 0
 fi
+if (( focused || ${@[(I)--brand-proof]} )); then exit 0; fi
 MERIDIAN_TEST_BINARY="$testCLI" $sandbox "$fixtures" "$bin/MeridianChecks"
 if (( fast )); then
     print 'PASS Fast · source checks, Swift targets, core tests and isolated CLI'

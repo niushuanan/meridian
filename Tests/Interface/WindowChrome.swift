@@ -1,0 +1,169 @@
+import AppKit
+@testable import Dashboard
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension InterfaceChecks {
+    func testWindowChrome(output: URL? = nil) async throws {
+        try checkSidebarPreference()
+        let model = Scenes.make()
+        let controller = DashboardWindow(model)
+        let window = controller.window
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer { window.close(); if NSApp.isActive { previous?.activate() } }
+        controller.show(activate: output != nil)
+        window.makeKey()
+        Capture.isolatePointer(in: window)
+        guard let root = window.contentView?.superview else { throw Problem("Missing native window") }
+        func finishSlide() async throws {
+            // During a move transition SwiftUI keeps the outgoing search control mounted.
+            let outgoing = model.sidebarCollapsed ? "sidebar-name" : "sidebar-separator"
+            if Capture.frame(window, outgoing) != nil { try await Capture.settle(window) }
+        }
+        func clickTop(_ name: String) async throws {
+            let frame = try headerFrame(window, name)
+            try await Capture.click(window, x: frame.midX, y: frame.minY + 4)
+            if name == "sidebar-toggle" { try await finishSlide() }
+        }
+        func shortcut(_ text: String, _ code: UInt16, command: Bool = true) async throws {
+            NSApp.sendEvent(key(text, code: code, cmd: command, window))
+            try await Capture.settle(window)
+            if text == "\\" { try await finishSlide() }
+        }
+        func shot(_ name: String) async throws {
+            guard let output else { return }
+            try await Capture.focusForGesture(window)
+            let suffix = window.frame.size == DashboardWindow.compact ? "-compact" : ""
+            try Capture.save(root, output, name + suffix)
+        }
+        for size in [DashboardWindow.standard, DashboardWindow.compact] {
+            window.setContentSize(size)
+            model.delivery.tab = .timeline
+            try await Capture.settle(window)
+            try require(window.frame.size == size && window.minSize == DashboardWindow.compact,
+                        "Toolbar changed window size \(window.frame.size) or minimum \(window.minSize)")
+            for page in Page.allCases {
+                try await Capture.click(window, "page-\(page.rawValue)")
+                try require(model.page == page && !model.sidebarCollapsed, "Sidebar missed \(page)")
+                try checkHeader(window, collapsed: false)
+                if page == .token {
+                    try await shot("01-token-expanded")
+                    try await clickTop("30 天")
+                    try await clickTop("token-filters")
+                    try require(model.token.range == 2 && model.token.filtersOpen, "Title bar intercepted token controls")
+                    model.token.reset()
+                }
+                if page == .pipeline { try await shot("02-pipeline-expanded") }
+            }
+            try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+            try await clickTop("sidebar-toggle")
+            try require(model.sidebarCollapsed && Capture.frame(window, "sidebar-name") == nil,
+                        "Click did not collapse the sidebar")
+            try checkHeader(window, collapsed: true)
+            try checkPipelineRow(window, collapsed: true)
+            let queue = try headerFrame(window, "attention-queue")
+            let feed = try headerFrame(window, "broadcast-feed")
+            try require(queue.minX == 0 && feed.maxX == size.width && abs(queue.width - size.width * 0.58) < 1,
+                        "Timeline did not reclaim the sidebar: \(queue), \(feed)")
+            try await clickTop("交付总览")
+            try require(model.delivery.tab == .factory, "Overview missed the upper half of the tab")
+            try await shot("03-overview-collapsed")
+            for next in [Page.memory, .accounts, .token, .pipeline] {
+                let title = try headerFrame(window, "page-switcher")
+                try await clickTop("page-switcher")
+                guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("No page list") }
+                try require(list.minX == title.minX && list.minY >= Theme.headerHeight && list.maxX <= size.width &&
+                            list.height == 4 * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
+                if next == .memory { try await shot("05-page-switcher") }
+                let y = list.minY + 6 + (CGFloat(next.rawValue) + 0.5) * SelectMetrics.row
+                try await Capture.click(window, x: list.midX, y: y)
+                try require(model.page == next && model.sidebarCollapsed && SelectSurface.current(in: window) == nil,
+                            "Selecting \(next) changed the sidebar or left the list open")
+                try checkHeader(window, collapsed: true)
+                if next == .memory { try await shot("04-memory-collapsed") }
+            }
+            try await clickTop("搜索或提问")
+            try require(model.commands.visible && window.firstResponder is NSTextView, "Search did not focus the command bar")
+            try await shortcut("\u{1B}", 53, command: false)
+            try require(!model.commands.visible && model.sidebarCollapsed && model.delivery.tab == .factory,
+                        "Search or navigation lost the collapsed overview")
+            try await Capture.click(window, "page-switcher")
+            try await shortcut("\\", 42)
+            try require(!model.sidebarCollapsed && SelectSurface.current(in: window) == nil, "⌘\\ left the menu open")
+            try await shortcut("\\", 42)
+            try require(model.sidebarCollapsed, "⌘\\ did not collapse the sidebar")
+            try await clickTop("sidebar-toggle")
+            try require(!model.sidebarCollapsed && model.delivery.tab == .factory, "Handle did not restore the overview")
+            try checkHeader(window, collapsed: false)
+            print("PASS Chrome · \(size) · 44pt / 22pt · four pages, search, switcher, both toggle paths, full timeline")
+        }
+    }
+
+    private func checkSidebarPreference() throws {
+        let suite = UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        func reopen() -> Workspace {
+            Workspace(profile: nil, root: FileManager.default.temporaryDirectory, preferences: prefs)
+        }
+        reopen().sidebarCollapsed = true
+        let sample = Workspace(profile: nil, root: nil, preferences: prefs)
+        try require(!sample.sidebarCollapsed && reopen().sidebarCollapsed, "Preferences missing or leaking into sample")
+        reopen().sidebarCollapsed = false
+        try require(!reopen().sidebarCollapsed, "Expanded state did not persist")
+    }
+
+    private func checkHeader(_ window: NSWindow, collapsed: Bool) throws {
+        guard let content = window.contentView, let root = content.superview else { throw Problem("No window content") }
+        func hit(_ x: CGFloat, _ y: CGFloat) -> NSView? {
+            root.hitTest(root.convert(NSPoint(x: x, y: window.frame.height - y), from: nil))
+        }
+        let width = window.frame.width
+        let origin = collapsed ? 0 : Theme.sidebarWidth
+        let header = try headerFrame(window, "page-header")
+        try require(header == CGRect(x: origin, y: 0, width: width - origin, height: 44), "Header \(header)")
+        let toggle = try headerFrame(window, "sidebar-toggle")
+        let search = try headerFrame(window, "搜索或提问")
+        var right: CGFloat = 0
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind), !button.isHiddenOrHasHiddenAncestor,
+                  button.isEnabled else { throw Problem("Missing native window button \(kind)") }
+            let rect = button.convert(button.bounds, to: nil)
+            right = max(right, rect.maxX)
+            try require(window.frame.height - rect.midY == 22 &&
+                        [17, 22, 27].allSatisfy { hit(rect.midX, $0)?.isDescendant(of: button) == true },
+                        "Traffic light \(kind) misplaced or covered: \(rect), height \(window.frame.height)")
+        }
+        // AppKit keeps the top-right corner for diagonal resizing.
+        try require(toggle.midY == 22 && hit(width - 7, 22) is WindowHandle.Handle &&
+                    hit(right + 5, 22) is WindowHandle.Handle, "Header margins lost window dragging")
+        if collapsed {
+            let separator = try headerFrame(window, "sidebar-separator")
+            let title = try headerFrame(window, "page-switcher")
+            try require(right < search.minX && search.maxX < toggle.minX && toggle.maxX < separator.minX &&
+                        separator.maxX < title.minX && separator.height == 14 &&
+                        [search, separator, title].allSatisfy { $0.midY == 22 },
+                        "Collapsed at \(width)pt · lights end \(right), search \(search), toggle \(toggle), separator \(separator), title \(title)")
+        } else {
+            let mark = try headerFrame(window, "sidebar-mark")
+            let name = try headerFrame(window, "sidebar-name")
+            let title = try headerFrame(window, "page-title")
+            try require(right < mark.minX && mark.maxX < name.minX && name.maxX < toggle.minX &&
+                        toggle.maxX <= origin && search.minY == 52 && title.minX >= origin &&
+                        [mark, name, title].allSatisfy { abs($0.midY - 22) <= 0.5 && hit($0.midX, 22) is WindowHandle.Handle },
+                        "Brand, handle, title or search misplaced: \(mark), \(name), \(toggle), \(title), \(search)")
+        }
+        let image = try Capture.raster(content)
+        var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
+        for x in Int(origin * 2)..<image.pixelsWide {
+            image.getPixel(&pixel, atX: x, y: 87)
+            try require(pixel.starts(with: [236, 236, 240]), "Missing rule at \(x),87: \(pixel)")
+            image.getPixel(&pixel, atX: x, y: 86)
+            try require(pixel.starts(with: [255, 255, 255]), "Double rule at \(x),86: \(pixel)")
+        }
+        if !collapsed {
+            image.getPixel(&pixel, atX: 200, y: 87)
+            try require(pixel.starts(with: [244, 244, 246]), "Unexpected line across sidebar")
+        }
+    }
+}

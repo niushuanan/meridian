@@ -131,10 +131,10 @@ enum Screens {
         switch name {
         case "02-codex-accounts":
             try codex("sidebar", 51, image.pixelsHigh - 44)
-            try codex("header", 490, 48)
-            try codex("official account row", 518, 316)
-        case "02a-account-cards", "02g-accounts-cards-relay": try codex("official account card", 1450, 260)
-        case "02e-account-hover": try codex("hovered account row", 518, 417)
+            try codex("header", 490, 44)
+            try codex("official account row", 518, 308)
+        case "02a-account-cards", "02g-accounts-cards-relay": try codex("official account card", 1450, 252)
+        case "02e-account-hover": try codex("hovered account row", 518, 409)
         case "05-menubar-popover", "05b-menubar-sparse": try codex("StatusPanel", 52, 432)
         case "06-cmdk-focused-ai", "v8-command-wide", "v8-command-compact":
             try codex("account switch", image.pixelsWide / 2 - 579, image.pixelsHigh / 2 + 67)
@@ -191,12 +191,13 @@ enum Screens {
         try scan(423..<424, 32..<(height - 32), line)
         try scan(5..<16, 100..<(height - 100), [244, 244, 246])
         let drawer = name.hasPrefix("v8-drawer-")
-        try scan(424..<442, 4..<103, drawer ? [243, 243, 243] : white)
-        try scan(424..<442, 103..<104, drawer ? [225, 225, 229] : rule)
+        try scan(424..<442, 4..<87, drawer ? [243, 243, 243] : white)
+        try scan(424..<442, 87..<88, drawer ? [225, 225, 229] : rule)
         let width = image.pixelsWide
         if drawer {
             let edge = width - 800
-            try scan((edge + 2)..<(edge + 16), 6..<98, white)
+            try scan((edge + 2)..<(edge + 16), 6..<87, white)
+            try scan((edge + 2)..<(edge + 16), 87..<88, rule)
             try lettering((edge + 18)..<(width - 44), 124..<225, ink)
         } else if name.hasPrefix("v8-timeline") {
             try lettering(446..<988, 128..<326, ink)

@@ -25,8 +25,10 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         window.title = "Meridian"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        let titlebarHeight = window.frame.height - window.contentLayoutRect.maxY
-        host = FirstMouseHostingView(rootView: WorkspaceView(model: model, titlebarHeight: titlebarHeight))
+        // The plain 28pt title bar clips the bottom of a button centered at 22pt.
+        window.toolbarStyle = .unifiedCompact
+        window.toolbar = NSToolbar(identifier: "Dashboard")
+        host = FirstMouseHostingView(rootView: WorkspaceView(model: model))
         super.init()
         // The native title region would otherwise swallow the upper half of every toolbar control.
         window.isMovable = false
@@ -46,7 +48,8 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         content.addSubview(host)
         window.contentView = content
         window.initialFirstResponder = host
-        window.minSize = Self.compact
+        // Full-size content already includes the toolbar. minSize would add its height again.
+        window.contentMinSize = Self.compact
         window.setContentSize(size)
         window.center()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
@@ -66,7 +69,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                     return nil
                 }
                 if !event.modifierFlags.contains(.command) { return event }
-                if ["k", "w", "q", "1", "2", "3", "4"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
+                if ["\\", "k", "w", "q", "1", "2", "3", "4"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
             }
             if model.shortcut(event) { return nil }
             if event.modifierFlags.contains(.command) {
@@ -95,12 +98,26 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             window.orderBack(nil)
         }
         host.layoutSubtreeIfNeeded()
+        centerWindowButtons()
         window.displayIfNeeded()
     }
+
+    private func centerWindowButtons() {
+        let center = NSPoint(x: 0, y: window.frame.height - Theme.headerHeight / 2)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
+            let y = bar.convert(center, from: nil).y - button.frame.height / 2
+            button.setFrameOrigin(NSPoint(x: button.frame.minX, y: y))
+        }
+    }
+
     func windowDidChangeOcclusionState(_ notification: Notification) {
         model.delivery.windowVisible = window.occlusionState.contains(.visible)
     }
-    func windowDidResize(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
+    func windowDidResize(_ notification: Notification) {
+        centerWindowButtons()
+        SelectSurface.current(in: window)?.dismiss()
+    }
     func windowDidResignKey(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
     func windowWillClose(_ notification: Notification) {
         SelectSurface.current(in: window)?.dismiss()
@@ -110,6 +127,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         closed()
     }
     func windowDidBecomeKey(_ notification: Notification) {
+        centerWindowButtons()
         if !model.sample { Task { await model.accounts.load() } }
     }
 }

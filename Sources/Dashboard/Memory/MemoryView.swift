@@ -7,14 +7,13 @@ struct MemoryBoardView: View {
     let state: MemoryState
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("内存看板").ui(14, .semibold).allowsHitTesting(false)
+            PageHeader(page: .memory) { _ in
                 Spacer(minLength: 0)
                 Text("每 3 秒更新").ui(11.5, .regular, Theme.control)
                 ActionButton("重新读取", icon: "arrow.clockwise", spinning: state.sampling, action: state.sample)
                     .disabled(state.sampling)
                     .help(state.snapshot.map { "上次读取 " + Display.date($0.system.generatedAt, "HH:mm:ss") } ?? "读取进程占用")
-            }.pageHeader()
+            }
             if let snapshot = state.snapshot {
                 GeometryReader { proxy in
                     let height = proxy.size.height

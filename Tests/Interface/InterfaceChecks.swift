@@ -22,6 +22,11 @@ import SwiftUI
                 try require(work.lastPathComponent == "work" &&
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
+                if CommandLine.arguments.contains("--chrome") {
+                    try await testWindowChrome(output: work)
+                    try await testPipelineToolbar()
+                    exit(0)
+                }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])
                 if CommandLine.arguments.contains("--factory") {
                     try await testFactoryNotifications(work)
@@ -40,6 +45,7 @@ import SwiftUI
                     try await Task.detached { try IdleSample.measure(app) }.value
                 } else {
                     try await testNavigation()
+                    try await testWindowChrome()
                     try await testClicks()
                     try await testControls()
                     try await testRotations()
@@ -84,7 +90,6 @@ import SwiftUI
         try await Capture.settle(window)
         try require(window.frame.size == DashboardWindow.standard && window.minSize == DashboardWindow.compact,
                     "Default \(window.frame) · host \(controller.host.frame) · minimum \(window.minSize)")
-        try await checkTitleBar(window, model)
         let state = model.commands
         func type(_ value: String, _ code: UInt16, cmd: Bool = false) {
             NSApp.sendEvent(key(value, code: code, cmd: cmd, window))
@@ -145,52 +150,6 @@ import SwiftUI
         type("w", 13, cmd: true)
         try require(closed && !requested, "⌘W must only close the NSWindow")
         print("PASS Navigation · four pages, ⌘K, minimize and restore, preserved work period, safe recommendation, ⌘Q and ⌘W")
-    }
-
-    private func checkTitleBar(_ window: NSWindow, _ model: Workspace) async throws {
-        guard let host = window.contentView?.superview else { throw Problem("No window content") }
-        func hit(_ point: NSPoint) -> NSView? {
-            host.hitTest(host.convert(point, from: nil))
-        }
-        func handle(_ x: CGFloat, _ y: CGFloat) -> Bool {
-            hit(NSPoint(x: x, y: window.frame.height - y)) is WindowHandle.Handle
-        }
-        for size in [DashboardWindow.compact, DashboardWindow.standard] {
-            window.setContentSize(size)
-            try await Capture.settle(window)
-            guard window.frame.size == size, let mark = Capture.frame(window, "sidebar-mark"),
-                  let name = Capture.frame(window, "sidebar-name"), let search = Capture.frame(window, "搜索或提问") else {
-                throw Problem("Missing sidebar layout at \(size) · window \(window.frame)")
-            }
-            var buttonsBottom: CGFloat = 0
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let button = window.standardWindowButton(kind), !button.isHiddenOrHasHiddenAncestor,
-                      !button.bounds.isEmpty else { throw Problem("Missing window button \(kind) at \(size)") }
-                let rect = button.convert(button.bounds, to: nil)
-                // AppKit measures from the bottom. Capture.frame measures from the top.
-                buttonsBottom = max(buttonsBottom, window.frame.height - rect.minY)
-                try require(hit(NSPoint(x: rect.midX, y: rect.midY))?.isDescendant(of: button) == true,
-                            "Window button \(kind) lost its click at \(size)")
-            }
-            let brand = mark.union(name)
-            let gap = brand.minY - buttonsBottom
-            try require(gap >= 10 && search.minY >= brand.maxY,
-                        "Sidebar gap \(gap)pt at \(size) · buttons end at \(buttonsBottom)pt · mark \(mark), name \(name), search \(search)")
-            try require(handle(search.midX, buttonsBottom / 2) && handle(mark.midX, buttonsBottom + gap / 2) &&
-                        handle(mark.midX, mark.midY) && handle(name.midX, name.midY) && handle(search.midX, search.minY - 2),
-                        "Sidebar title strip or brand does not drag at \(size)")
-            print("PASS Traffic lights · \(size) · bottom \(buttonsBottom)pt · mark \(mark.minY)pt · name \(name.minY)pt · gap \(gap)pt")
-        }
-        try require(handle(225, 24) && handle(280, 23) && handle(774, 24) && handle(1166, 25),
-                    "Right margin, page title or empty strip does not drag")
-        let range = try Capture.center(window, "30 天")
-        let filter = try Capture.center(window, "token-filters")
-        try require(!handle(range.x, range.y) && !handle(filter.x, filter.y), "Drag area covers header controls")
-        try await Capture.click(window, "30 天")
-        try await Capture.click(window, "token-filters")
-        try require(model.token.range == 2 && model.token.filtersOpen, "Controls lost clicks behind the title bar")
-        model.token.reset()
-        print("PASS WindowHandle · both edges and static titles drag, range and filter buttons receive clicks")
     }
 
     func testViews() throws {
