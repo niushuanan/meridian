@@ -6,7 +6,7 @@ import WorkbenchCore
 @MainActor enum Scenes {
     // 2026-12-25 11:42 in Shanghai. No live feed, store, settings, or service is constructed.
     static let now = Date(timeIntervalSince1970: 1_798_170_120)
-    static let primary = HarnessModel.kimi
+    static let primary = HarnessModel.neon
 
     static func make() -> Workspace {
         let model = Workspace(profile: nil, root: nil, now: now)
@@ -15,7 +15,7 @@ import WorkbenchCore
         model.delivery.data = factory()
         model.delivery.installed = [.antigravity, .codex]
         model.delivery.visible = Capture.needsControlFrames
-        model.commands.options = [primary, HarnessModel(id: "pro", provider: "Kimi", model: "k3.1-pro")]
+        model.commands.options = [primary, HarnessModel(id: "gemini-helium", provider: "Gemini", model: "Gemini Helium")]
         model.commands.ready = true
         model.memory.snapshot = memory()
         return model

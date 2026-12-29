@@ -70,7 +70,7 @@ extension Workspace {
             else { text = item.title }
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
-        matches.append(.init(action: .ask, title: commands.issue.isEmpty ? "由 DSH 查证" : "重新提问"))
+        matches.append(.init(action: .ask, title: commands.issue.isEmpty ? "由 Antigravity 查证" : "重新提问"))
         return matches
     }
 

@@ -337,6 +337,6 @@ extension Core {
         try FileManager.default.createDirectory(at: duplicate, withIntermediateDirectories: true)
         equal(try run(["skill", "check"], 4).text("code"), "duplicate_skill")
         equal(FileStamp(store.catalog.database), database)
-        print("PASS CLI · work update, handoff, feed, stats, summary, desktop task_complete, isolated binary, interactive DSH commands, statuses 0–4, no credentials, actual switch/restore/idempotent/lastSwitch, single progressive skill, repair and duplicate guard")
+        print("PASS CLI · work update, handoff, feed, stats, summary, desktop task_complete, isolated binary, interactive ACP commands, statuses 0–4, no credentials, actual switch/restore/idempotent/lastSwitch, single progressive skill, repair and duplicate guard")
     }
 }

@@ -73,7 +73,6 @@ xcrun swiftc -j 1 -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full -e
     -Xlinker -alias -Xlinker _MeridianCLI_main -Xlinker _main -Xlinker -dead_strip -Xlinker -no_exported_symbols \
     -Xlinker -no_function_starts $sizeFlags $cliObjects "$core" -o "$cli"
 unlink "$core"
-/usr/bin/ditto --norsrc --noextattr Packaging/Harness "$resources/Harness"
 mkdir -p "$resources/Skills/meridian/references"
 install -m 644 Packaging/Skills/meridian/SKILL.md "$resources/Skills/meridian/"
 install -m 644 Packaging/Skills/meridian/references/account-switching.md "$resources/Skills/meridian/references/"

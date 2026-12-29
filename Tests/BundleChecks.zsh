@@ -7,9 +7,8 @@ cmp -s Packaging/App.plist "$bundle/Contents/Info.plist" ||
 release="$bundle/Contents/MacOS/Meridian"
 cli="$bundle/Contents/MacOS/meridian"
 if [[ -x "$bundle/Contents/Helpers/meridian" ]]; then cli="$bundle/Contents/Helpers/meridian"; fi
-[[ -x "$release" && -x "$cli" && -f "$bundle/Contents/Resources/Harness/setup.mjs" ]]
+[[ -x "$release" && -x "$cli" && ! -e "$bundle/Contents/Resources/Harness" ]]
 [[ ! "$release" -ef "$cli" ]]
-/usr/bin/diff -qr Packaging/Harness "$bundle/Contents/Resources/Harness"
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"

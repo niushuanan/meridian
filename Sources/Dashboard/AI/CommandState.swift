@@ -6,9 +6,9 @@ import MenuPanel
 
 @Observable @MainActor final class CommandState {
     let client: HarnessBridge?
-    var options = [HarnessModel.kimi]
-    var option = HarnessModel.kimi
-    var efforts = ["low", "high", "max"]
+    var options = [HarnessModel.neon]
+    var option = HarnessModel.neon
+    var efforts = ["low", "medium", "high", "xhigh"]
     var effort = "high"
     var access = AgentAccess.confirm
     var visible = false
@@ -46,7 +46,7 @@ import MenuPanel
     }
 
     private func connection() async throws -> HarnessSession {
-        guard let client else { throw Problem("当前预览无法连接本机 DSH。") }
+        guard let client else { throw Problem("当前预览无法连接本机 Antigravity。") }
         if let opening { return try await opening.value }
         let job = Task { [sessionID] in try await client.open(resuming: sessionID) }
         opening = job
@@ -126,7 +126,7 @@ import MenuPanel
 
     func ask(page: Page, task: String) {
         guard !busy else { return }
-        guard let client else { issue = "当前预览无法连接本机 DSH。"; return }
+        guard let client else { issue = "当前预览无法连接本机 Antigravity。"; return }
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         resetAnswer()

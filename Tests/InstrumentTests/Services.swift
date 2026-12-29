@@ -9,8 +9,8 @@ extension Core {
         let memory = root.appending(path: "memory")
         try FileManager.default.createDirectory(at: memory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let writing = HarnessCall("write", "write", input: #"{"file_path":"memory/notes.md"}"#)
-        let shell = HarnessCall("shell", "bash", input: #"{"command":"echo ok"}"#)
+        let writing = HarnessCall("write", "write_file", input: #"{"AbsolutePath":"memory/notes.md"}"#)
+        let shell = HarnessCall("shell", "run_command", input: #"{"CommandLine":"echo ok"}"#)
         let steer = HarnessCall("push", "meridian_codex_relay", input: #"{"action":"steer","message":"请先复核"}"#)
         let read = HarnessCall("read", "meridian_codex_relay", input: #"{"action":"read"}"#)
         var interactive = HarnessPolicy(workspace: root)
@@ -19,20 +19,20 @@ extension Core {
         precondition(interactive.decide(steer) == .ask && interactive.decide(shell) == .ask)
         equal(steer.copyText, "请先复核")
         equal(shell.approvalText(in: root), "工作目录　\(root.path)\necho ok")
-        let job = HarnessCall("a", "bash", input: #"{"command":"pwd","workdir":"skills"}"#)
+        let job = HarnessCall("a", "run_command", input: #"{"CommandLine":"pwd","Cwd":"skills"}"#)
         equal(job.approvalText(in: root), "工作目录　\(root.path)/skills\npwd")
-        let absolute = HarnessCall("a", "bash", input: #"{"command":"pwd","cwd":"/Users"}"#)
+        let absolute = HarnessCall("a", "run_command", input: #"{"CommandLine":"pwd","Cwd":"/Users"}"#)
         equal(absolute.approvalText(in: root), "工作目录　/Users\npwd")
-        let code = HarnessCall("file", "read", input: #"{"file_path":"../Meridian/Sources/App.swift"}"#)
-        let secrets = ["~/.codex/auth.json", "~/.dsh/.credentials.yaml", "~/.ssh/id_ed25519", "~/.cc-switch/cc-switch.db"]
+        let code = HarnessCall("file", "read_file", input: #"{"Path":"../Meridian/Sources/App.swift"}"#)
+        let secrets = ["~/.codex/auth.json", "~/.gemini/.credentials.yaml", "~/.ssh/id_ed25519", "~/.cc-switch/cc-switch.db"]
         for path in secrets {
-            let request = HarnessCall("file", "read", input: #"{"file_path":"\#(path)"}"#)
+            let request = HarnessCall("file", "read_file", input: #"{"Path":"\#(path)"}"#)
             precondition(interactive.decide(request) == .ask)
             interactive.access = .verify
             precondition(interactive.decide(request) == .reject && interactive.decide(code) == .allow)
             interactive.access = .confirm
         }
-        precondition(interactive.decide(HarnessCall("search", "grep", input: #"{"path":"~/.ssh"}"#)) == .ask)
+        precondition(interactive.decide(HarnessCall("search", "grep_search", input: #"{"SearchPath":"~/.ssh"}"#)) == .ask)
         precondition(interactive.decide(code) == .allow)
         interactive.grants = [steer.name]
         precondition(interactive.decide(steer) == .allow && interactive.decide(shell) == .ask)
@@ -40,7 +40,11 @@ extension Core {
         precondition(interactive.decide(steer) == .reject && interactive.decide(writing) == .reject)
         interactive.access = .full
         precondition(interactive.decide(shell) == .allow)
-        equal(HarnessModel.kimi.route, "kimi-coding/k3.2-flash")
+        interactive.access = .routerOnly
+        for call in [read, steer, shell, writing, HarnessCall("edit", "edit_file"), HarnessCall("mcp", "call_mcp_tool")] {
+            precondition(interactive.decide(call) == .reject)
+        }
+        equal(HarnessModel.neon.id, "gemini-4-neon")
         equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
         equal(Page.allCases.count, 5)
         precondition(Message.destination("agent") == nil && Message.destination("dsh") == nil)
@@ -51,7 +55,7 @@ extension Core {
         precondition(!value.contains("sensitive") && !value.contains("@") && !value.contains("/Users"))
         try testFullConversation(root)
         try testCodexDelivery(root)
-        print("PASS DSH · read permissions, credential gates, approval targets, relay receipts, four pages, long conversations")
+        print("PASS ACP · read permissions, credential gates, approval targets, relay receipts, five pages, long conversations")
     }
 
     private func testFullConversation(_ root: URL) throws {

@@ -140,7 +140,7 @@ import SwiftUI
                     "Reopen lost the selected page or work period")
         type("k", 40, cmd: true)
         state.query = "今天消耗快吗？"
-        try require(model.choices.map(\.action) == [.ask] && state.option == .kimi && state.access == .confirm, "Question routing or DSH default")
+        try require(model.choices.map(\.action) == [.ask] && state.option == .neon && state.access == .confirm, "Question routing or ACP default")
         type("\r", 36)
         try require(state.visible && !state.issue.isEmpty && !state.busy, "Offline question should permit retry")
         Scenes.answer(model)

@@ -1,21 +1,20 @@
 #!/bin/zsh
-# --bootstrap-only checks the signed workspace in isolation. The default also runs live Kimi.
+# Explicit live checks use the worktree's own CLI, without installing or signing the app.
 set -euo pipefail
 cd "${0:A:h:h}"
 umask 077
 dir="$PWD/.build/live-harness"
-shots="$PWD/dist/Verification/DSH"
-app="$PWD/dist/Meridian.app"
-cli="$app/Contents/Helpers/meridian"
-if [[ ! -x "$cli" ]]; then cli="$app/Contents/MacOS/meridian"; fi
-[[ ! "$cli" -ef "$app/Contents/MacOS/Meridian" && "$("$cli" --version)" == "meridian 8.0" ]]
-/usr/local/bin/node Tests/Live/Bootstrap.mjs "$app/Contents/Resources/Harness/setup.mjs"
-if [[ "${1:-}" == --bootstrap-only ]]; then exit 0; fi
-mkdir -p "$dir" "$shots"
-ln -sfn "$cli" "$dir/meridian"
-build=(swift build -j 1 -c release -Xswiftc -enable-testing -Xswiftc -no-whole-module-optimization --scratch-path .build/checks)
-$build --product MeridianDashboard
+build=(swift build -j 1 --scratch-path .build/fast --disable-index-store -debug-info-format none)
+$build --product meridian
 bin="$($build --show-bin-path)"
+if [[ "${1:-}" == --bootstrap-only ]]; then
+    "$bin/meridian" ask --models --json
+    exit 0
+fi
+mkdir -p "$dir"
+shots="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)/meridian-live.XXXXXXXX")"
+ln -sfn "$bin/meridian" "$dir/meridian"
+$build --target Dashboard
 objects=()
 for module in Instrument WorkbenchCore MenuPanel Dashboard; do
     for file in Sources/$module/**/*.swift; do
@@ -25,3 +24,4 @@ done
 xcrun swiftc -j 1 -swift-version 6 -package-name Meridian -parse-as-library -target arm64-apple-macosx15.0 \
     -I "$bin/Modules" $objects Tests/Live/*.swift -o "$dir/HarnessChecks"
 "$dir/HarnessChecks" --capture-qa "$shots" "$@"
+print "PASS ACP · $shots"

@@ -4,7 +4,7 @@ import WorkbenchCore
 
 extension Meridian {
     func ask() async throws -> Record {
-        guard !isolated else { throw Problem("隔离测试目录不能启动真实 DSH。") }
+        guard !isolated else { throw Problem("隔离测试目录不能启动真实 Antigravity。") }
         let bridge = HarnessBridge(home: profile, cli: Self.executable)
         do {
             let result: Record
@@ -13,17 +13,17 @@ extension Meridian {
             } else {
                 var session = try await bridge.open(resuming: args["session"])
                 if let value = args["model"] {
-                    let matches = session.models.filter { $0.model == value || $0.id == value || $0.route == value }
+                    let matches = session.models.filter { $0.model == value || $0.id == value }
                     guard matches.count == 1 else { throw Problem("没有唯一匹配的模型。请用 meridian ask --models 查看路由。") }
                     session = try await bridge.configure(session.id, "model", matches[0].id)
                 }
                 if let value = args["effort"] {
                     guard session.efforts.contains(value) else { throw Problem("该模型支持的思考强度为 " + session.efforts.joined(separator: "、")) }
-                    session = try await bridge.configure(session.id, "reasoning_effort", value)
+                    session = try await bridge.configure(session.id, "thought_level", value)
                 }
                 if args.has("models") {
-                    let models = session.models.map { ["name": $0.label, "route": $0.route] }
-                    result = ["models": models, "current": session.model.route, "effort": session.effort, "efforts": session.efforts]
+                    let models = session.models.map { ["name": $0.label, "route": $0.id] }
+                    result = ["models": models, "current": session.model.id, "effort": session.effort, "efforts": session.efforts]
                 } else {
                     result = try await execute(bridge, session: session)
                 }
@@ -46,7 +46,7 @@ extension Meridian {
             switch event {
             case .text(let value): response += value
             case .tool(let tool):
-                if tool.status != "in_progress" {
+                if tool.finished {
                     trace.append(["name": tool.name, "status": tool.status])
                 }
             case .permission(let call):
@@ -69,7 +69,7 @@ extension Meridian {
             default: break
             }
         }
-        guard !response.isEmpty else { throw Problem("DSH 没有返回正文，请在原会话重试。") }
-        return ["text": response, "session": id, "model": session.model.route, "effort": session.effort, "tools": trace]
+        guard !response.isEmpty else { throw Problem("Antigravity 没有返回正文，请在原会话重试。") }
+        return ["text": response, "session": id, "model": session.model.id, "effort": session.effort, "tools": trace]
     }
 }
