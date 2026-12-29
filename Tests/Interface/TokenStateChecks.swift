@@ -214,6 +214,10 @@ extension InterfaceChecks {
         func decoded(_ message: Message) throws -> Message {
             try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(message))
         }
+        guard let book = model.token.book else { throw Problem("Missing menu ledger") }
+        panel.pulse.day = LocalDay.string(book.today)
+        let summary = try decoded(TokenState.menuMessage(book))
+        try require(summary.totals == panel.pulse.totals && summary.cost == panel.cost, "Menu charge and usage differ")
         panel.accounts = try decoded(status).accounts ?? []
         let now = Scenes.now
         guard let first = panel.accounts.first, let short = first.windows.first(where: { $0.title == "5h" }),

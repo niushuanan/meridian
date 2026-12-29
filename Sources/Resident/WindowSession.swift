@@ -67,6 +67,7 @@ import Instrument
     var failed: (String) -> Void = { _ in }
     var exited: (pid_t, Int32) -> Void = { _, _ in }
     var running: Bool { live != nil }
+    var canRefreshSummary: Bool { quick == nil }
     var closing: Bool { live?.closing == true || live?.running == false }
     var pid: pid_t? { live?.pid }
 
@@ -92,10 +93,11 @@ import Instrument
 
     func notify(_ message: Message) { live?.send(message) }
 
-    func request(_ action: Message.Action, quota: Bool = false) {
+    func request(_ action: Message.Action, page: Page? = nil) {
         guard arguments.isEmpty || (action == .refresh && arguments.contains("--measure-root")) else { return }
-        let request = Message(action, quota ? .accounts : nil)
+        let request = Message(action, page)
         if let live, !live.closing { live.send(request); return }
+        let quota = page == .accounts
         if quick != nil {
             if action == .cancel || (quota && nextQuick?.action != .cancel) { nextQuick = request }
             return
@@ -107,7 +109,7 @@ import Instrument
                 guard let self else { return }
                 quick = nil
                 if status != 0 { failed("账号摘要暂时不可用，请重试。") }
-                if let next = nextQuick { nextQuick = nil; self.request(next.action, quota: next.page == .accounts) }
+                if let next = nextQuick { nextQuick = nil; self.request(next.action, page: next.page) }
             }
         } catch { failed("无法读取账号摘要。") }
     }

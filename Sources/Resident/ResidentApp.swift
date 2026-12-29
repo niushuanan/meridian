@@ -10,7 +10,7 @@ import MenuPanel
     private var root = LedgerPulse.root
     private var engine: Engine?
     private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
-    private var forecastSequence: UInt64?
+    private var summary = MenuSummary()
     let link = WindowLink()
     private(set) var control: Channel?
     var terminating = false
@@ -100,7 +100,7 @@ import MenuPanel
                 if let forecast = message.forecast {
                     data.remaining = forecast
                     data.cost = message.cost
-                    forecastSequence = message.sequence
+                    summary.received = message.totals
                 }
                 if message.unit != nil || message.forecast != nil { render() }
             case .quit:
@@ -158,7 +158,6 @@ import MenuPanel
         if previous.isReady && previous.day != mixed.day {
             data.remaining = []
             data.cost = nil
-            forecastSequence = nil
             link.notify(Message(.batch))
         }
         data.pulse = mixed
@@ -232,6 +231,9 @@ import MenuPanel
             panelTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.panel != nil else { return }
+                    if self.link.canRefreshSummary && self.summary.needsRead(self.data.pulse) {
+                        self.link.request(.refresh, page: .token)
+                    }
                     let tick = Int(Date().timeIntervalSince1970)
                     if tick.isMultiple(of: 3) { self.readMemory() }
                     else { self.render() }
@@ -249,9 +251,8 @@ import MenuPanel
     private func reloadPanel(force: Bool) {
         readMemory()
         feed.renew()
-        let current = forecastSequence.map { $0 >= feed.sequence } ?? false
-        if force || !current || Date().timeIntervalSince(accountRead) > 60 {
-            link.request(.refresh, quota: force && control == nil)
+        if summary.needsRead(data.pulse, opening: true, force: force || Date().timeIntervalSince(accountRead) > 60) {
+            link.request(.refresh, page: force && control == nil ? .accounts : nil)
         }
         tasks?.reload()
     }

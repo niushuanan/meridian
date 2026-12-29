@@ -177,8 +177,9 @@ import MenuPanel
         case .account: navigate(.accounts, id: message.id)
         case .batch: token.batch()
         case .refresh:
+            token.refreshMenu(automatic: message.page == .token)
+            if message.page == .token { return }
             delivery.invalidate()
-            token.refreshMenu()
             Task {
                 await accounts.load()
                 if message.page == .accounts { accounts.refresh() }

@@ -7,7 +7,6 @@ import Instrument
     private let root: URL
     private let publish: (Result<LedgerPulse, Error>) -> Void
     private var raw = LedgerPulse()
-    var sequence: UInt64 { raw.sequence }
     private var lastRead = Date.distantPast
     private var delayed: Task<Void, Never>?
     private var reading = false
@@ -64,6 +63,24 @@ import Instrument
         let day = Int(now.timeIntervalSince1970 + 28800) / 86400
         let snapshot = try await source.snapshot(root: root, after: LocalDay.string(day - 1), now: now)
         return pulse.projected(snapshot)
+    }
+}
+
+// The open panel's existing clock coalesces usage changes. Never retry an unchanged total on each tick.
+struct MenuSummary {
+    var received: LedgerPulse.Totals?
+    private var requested: LedgerPulse.Totals?
+    private var nextRead = Date.distantPast
+
+    mutating func needsRead(_ pulse: LedgerPulse, opening: Bool = false, force: Bool = false, now: Date = Date()) -> Bool {
+        let totals = pulse.totals
+        if !force {
+            guard pulse.isReady, totals != received else { return false }
+            if !opening && (totals == requested || now < nextRead) { return false }
+        }
+        requested = totals
+        nextRead = now.addingTimeInterval(5)
+        return true
     }
 }
 

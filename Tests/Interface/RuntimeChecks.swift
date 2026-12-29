@@ -89,6 +89,12 @@ extension InterfaceChecks {
         batch()
         try await Task.sleep(for: .milliseconds(150))
         try require(model.token.generation == 2, "Hidden token page refreshed")
+        var summary: Message?
+        model.token.forecast = { summary = $0 }
+        model.handle(Message(.refresh, .token))
+        try await waitFor("Menu lost its usage and cost while minimized") { summary?.totals != nil }
+        try require(summary?.cost == 0 && model.token.generation == 2 && !model.token.visible,
+                    "Menu-only refresh changed the hidden page")
         model.setWindowVisible(true)
         try await waitFor("Missing visibility catch-up") { model.token.generation == 3 }
         print("PASS Visibility · background freeze, sidebar-only check-in, cold task link, burst limit and single catch-up")

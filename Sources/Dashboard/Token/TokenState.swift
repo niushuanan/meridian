@@ -236,8 +236,11 @@ extension Metric {
     }
 
     // The panel can ask for a forecast while another page is open. Keep the UI snapshot untouched.
-    func refreshMenu() {
-        if visible { refresh(); return }
+    func refreshMenu(automatic: Bool = false) {
+        if visible {
+            if automatic { batch() } else { refresh() }
+            return
+        }
         dirty = true
         guard let root, let forecast else { return }
         Task {
@@ -261,6 +264,8 @@ extension Metric {
     nonisolated static func menuMessage(_ book: LedgerAnalytics, today: AuditReport? = nil, unit: TokenUnit? = nil) -> Message {
         let report = today ?? AuditReport(book, TokenReports.today)
         var message = Message(.batch, sequence: book.sequence)
+        let usage = report.total.usage
+        message.totals = .init(day: LocalDay.string(book.today), today: report.total.tokens, cached: usage.cache + usage.write)
         message.forecast = report.todayForecast?.available == true ? report.remaining : []
         message.cost = Metric.cost.value(report.total)
         message.unit = unit?.rawValue
