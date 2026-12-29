@@ -7,9 +7,13 @@ import WorkbenchCore
     enum Sort: String, CaseIterable { case bytes = "占用", name = "名称", pid = "PID" }
     let live: Bool
     @ObservationIgnored var active = true
+    @ObservationIgnored private var lastBadge = Date.distantPast
     private(set) var used: UInt64?
     var snapshot: MemorySample? {
-        didSet { used = snapshot?.system.used }
+        didSet {
+            used = snapshot?.system.used
+            if let snapshot { lastBadge = snapshot.system.generatedAt }
+        }
     }
     var selection = ""
     var query = ""
@@ -28,8 +32,9 @@ import WorkbenchCore
     init(live: Bool) { self.live = live }
 
     func readBadge() {
-        guard live, let bytes = try? PhysicalMemory.read().used, used != bytes else { return }
-        used = bytes
+        guard live, Date().timeIntervalSince(lastBadge) >= 15, let system = try? PhysicalMemory.read() else { return }
+        lastBadge = system.generatedAt
+        if used != system.used { used = system.used }
     }
 
     func sample() {

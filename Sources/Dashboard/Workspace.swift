@@ -108,7 +108,7 @@ import MenuPanel
             delivery.now = now
         }
         if page == .memory { memory.sample() }
-        if now.timeIntervalSince(lastCheck) >= 15 && page != .memory { memory.readBadge() }
+        else { memory.readBadge() }
         if page == .accounts || !accounts.pending.isEmpty || now.timeIntervalSince(lastCheck) >= 15 {
             lastCheck = now
             await accounts.tick(now, showCountdown: page == .accounts)
