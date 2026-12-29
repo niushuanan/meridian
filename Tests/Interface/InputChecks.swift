@@ -22,9 +22,12 @@ extension InterfaceChecks {
         try require(model.token.unit == .chinese, "Unit switcher did not select Chinese")
         try await click("M")
         try require(model.token.unit == .million, "Unit switcher did not restore M")
+        let statsBefore = Capture.frame(window, "处理总量")
         try await click("token-filters")
-        try require(model.token.filtersOpen, "Filter button at the title bar did not open")
+        try require(model.token.filtersOpen && Capture.frame(window, "token-filter-panel") != nil &&
+                    Capture.frame(window, "处理总量") == statsBefore, "Filter panel did not overlay without shifting content")
         try await click("CNY")
+        try require(Capture.frame(window, "处理总量") == statsBefore, "CNY exchange rate shifted page content")
         guard let field = window.firstResponder as? NSTextView else { throw Problem("Exchange rate not focused") }
         field.insertText("7.2", replacementRange: field.selectedRange())
         try await Capture.settle(window)
@@ -121,11 +124,13 @@ extension InterfaceChecks {
         model.accounts.list = Scenes.relayAccounts(proxy: true)
         try await Capture.settle(window)
         try await checkAutoSwitchPanel(controller)
+        let relayBefore = Capture.frame(window, "relay-limix")
         try await click("relay-limix")
         try require(model.accounts.settings.autoSwitchOnLimit && model.accounts.settings.fallbackToRelay &&
-                    model.accounts.relayPrompt?.id == "limix" && model.accounts.list.current?.id == "main",
-                    "Policy or relay confirmation changed the selected login")
-        try await click("取消")
+                    model.accounts.relayPrompt?.id == "limix" && model.accounts.list.current?.id == "main" &&
+                    Capture.frame(window, "relay-switch-dialog") != nil && Capture.frame(window, "relay-limix") == relayBefore,
+                    "Policy or relay confirmation changed layout or selected login")
+        try await click("cancel-relay-switch")
         try await click("relay-ali")
         try require(!model.accounts.prompting, "A relay requiring a proxy was selectable")
         let original = Capture.frame(window, "remove-relay-limix")
@@ -141,8 +146,13 @@ extension InterfaceChecks {
         model.accounts.list = Scenes.accounts()
         try await Capture.settle(window)
         try require(Capture.frame(window, "sidebar-relay-current") == nil, "Relay indicator remained on official login")
+        let switchBefore = Capture.frame(window, "switch-standby")
         try await click("switch-standby")
-        try require(model.accounts.prompt?.id == "standby" && model.accounts.store == nil, "Switch did not stop at confirmation")
+        try require(model.accounts.prompt?.id == "standby" && model.accounts.store == nil &&
+                    Capture.frame(window, "account-switch-dialog") != nil &&
+                    Capture.frame(window, "switch-standby") == switchBefore, "Switch did not open centered modal without shifting layout")
+        try await click("cancel-account-prompt")
+        try require(!model.accounts.prompting, "Cancel did not close switch modal")
         try await click("page-\(Page.board.rawValue)")
         try require(model.page == .board, "Board navigation")
         try await click("page-\(Page.pipeline.rawValue)")

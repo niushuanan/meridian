@@ -159,7 +159,7 @@ meridian digest --hours 1 --project 门店体验 --json
 
 ### cc-switch 中转站
 
-在「Codex 账号台」的[列表](dist/QA/02k-accounts-list-relay.png)或[卡片](dist/QA/02g-accounts-cards-relay.png)上点「移除」，也可右键选「移除中转站」。窗口中央会弹出确认框，显示站名、域名、备注和协议。可对照[需要路由的站点](dist/QA/02j-accounts-relay-remove-confirm.png)与[直连站点](dist/QA/02l-accounts-card-remove-confirm.png)。底下的账号池和按钮保持原位，目标行浅灰高亮。[切换中转站](dist/QA/02h-accounts-list-relay-confirm.png)仍在顶部确认。
+在「Codex 账号台」的[列表](dist/QA/02k-accounts-list-relay.png)或[卡片](dist/QA/02g-accounts-cards-relay.png)上点「移除」，也可右键选「移除中转站」。窗口中央会弹出确认框，显示站名、域名、备注和协议。可对照[需要路由的站点](dist/QA/02j-accounts-relay-remove-confirm.png)与[直连站点](dist/QA/02l-accounts-card-remove-confirm.png)。底下的账号池和按钮保持原位，目标行浅灰高亮。[切换中转站](dist/QA/02h-accounts-list-relay-confirm.png)与[切换官方账号](dist/QA/02b-account-confirm.png)同样使用统一的居中确认框，底部内容不位移。
 
 点「取消」、按 Esc 或点击弹窗外的遮罩都能返回，配置不变。点「确认移除」会永久删除 cc-switch 里的这条 Codex 配置，清除对应的首选兜底设置。移除最后一站后，区块自动收起。
 

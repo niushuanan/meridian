@@ -7,22 +7,9 @@ struct TokenMonitor: View {
     @Bindable var state: TokenState
     @State private var rateOpen = false
     @State private var filterHover = false
+    @State private var filterOriginX: CGFloat = 0
     @State private var input = ""
-
-    private var clients: [SelectOption<String>] {
-        [SelectOption("", "全部客户端")] + (state.book?.clients ?? []).map {
-            SelectOption($0, TokenState.clientName($0), brand: BrandLogos.client($0))
-        }
-    }
-
-    private var models: [SelectOption<String>] {
-        let catalog = state.book?.models ?? []
-        return [SelectOption("", "全部模型")] + state.names.map { name in
-            var item = SelectOption(name, name, brand: BrandLogos.model(name))
-            item.matches = catalog.first { $0.name == name }?.matches
-            return item
-        }
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var conditions: [String] {
         var values = [String]()
@@ -36,30 +23,50 @@ struct TokenMonitor: View {
     var body: some View {
         GeometryReader { size in
             let compact = size.size.width < 910
+            let panelX = max(16, min(filterOriginX, size.size.width - TokenFilterPanel.width - 16))
             VStack(spacing: 0) {
                 header
-                if state.filtersOpen {
-                    filters(compact)
-                    if rateOpen { rateEditor }
+                ZStack(alignment: .topLeading) {
+                    if let report = state.report {
+                        ScrollView {
+                            VStack(spacing: 10) {
+                                stats(report, compact).id("metrics")
+                                ForecastChart(state: state, report: report, compact: compact).id("forecast")
+                                TokenBreakdown(state: state, report: report, compact: compact).id("ranking")
+                                TokenLenses(state: state, report: report, compact: compact).id("lenses")
+                            }.scrollTargetLayout().frame(maxWidth: Theme.maxPageWidth)
+                                .padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity)
+                        }.scrollPosition($state.position).scrollBounceBehavior(.basedOnSize)
+                    } else if state.failure.isEmpty {
+                        Notice(title: "正在读取本机账本")
+                    } else {
+                        Notice(title: state.failure)
+                    }
+                    if state.filtersOpen {
+                        Color.black.opacity(0.001).contentShape(Rectangle())
+                            .onTapGesture {
+                                state.filtersOpen = false
+                                rateOpen = false
+                            }
+                            .accessibilityHidden(true)
+                        TokenFilterPanel(state: state, rateOpen: $rateOpen, input: $input,
+                                         hasConditions: !conditions.isEmpty)
+                            .padding(.leading, panelX).padding(.top, 6)
+                            .transition(reduced ? .identity : .opacity)
+                    }
                 }
-                if !state.failure.isEmpty {
-                    HStack {
-                        Text(state.failure).ui(12, .regular, Theme.waiting)
-                        Spacer()
-                        ActionButton("重试") { state.refresh(force: true) }
-                    }.padding(.horizontal, 24).frame(height: 40).ruled()
+                .animation(reduced ? nil : .easeOut(duration: 0.14), value: state.filtersOpen)
+                .overlay(alignment: .bottom) {
+                    if state.report != nil && !state.failure.isEmpty {
+                        FloatingToast(text: state.failure, tone: Theme.waiting) {
+                            ActionButton("重试", kind: .outline, height: 24) { state.refresh(force: true) }
+                        }.padding(.bottom, 18)
+                    }
                 }
-                if let report = state.report {
-                    ScrollView {
-                        VStack(spacing: 10) {
-                            stats(report, compact).id("metrics")
-                            ForecastChart(state: state, report: report, compact: compact).id("forecast")
-                            TokenBreakdown(state: state, report: report, compact: compact).id("ranking")
-                            TokenLenses(state: state, report: report, compact: compact).id("lenses")
-                        }.scrollTargetLayout().frame(maxWidth: Theme.maxPageWidth)
-                            .padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity)
-                    }.scrollPosition($state.position).scrollBounceBehavior(.basedOnSize)
-                } else if state.failure.isEmpty { Notice(title: "正在读取本机账本") }
+            }
+            .coordinateSpace(name: "token-page")
+            .onChange(of: state.filtersOpen) { _, open in
+                if !open { rateOpen = false }
             }
         }
     }
@@ -73,11 +80,15 @@ struct TokenMonitor: View {
                 rateOpen = false
             } label: {
                 HStack(spacing: 5) {
-                    Text("筛选" + suffix).ui(12, .medium, filterHover ? Theme.ink : Theme.control)
+                    Text("筛选" + suffix).ui(12, .medium, state.filtersOpen || filterHover ? Theme.ink : Theme.control)
                     Image(systemName: state.filtersOpen ? "chevron.up" : "chevron.down").ui(9.5, .semibold, Theme.control)
-                }.padding(.horizontal, 7).frame(height: 28).fixedSize()
-                    .insetWell(radius: Theme.segRadius, color: filterHover ? Theme.pill : .clear).contentShape(Rectangle())
+                }.padding(.horizontal, 8).frame(height: 28).fixedSize()
+                    .insetWell(radius: Theme.rowRadius, color: state.filtersOpen ? Theme.selection : filterHover ? Theme.pill : .clear)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().onHover { filterHover = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("token-page")).minX } action: {
+                    filterOriginX = $0
+                }
                 .accessibilityLabel("筛选").controlID("token-filters")
                 .help(conditions.isEmpty ? "粒度、客户端、厂商、模型和币种" : conditions.joined(separator: " · "))
             InsetSeg(items: TokenUnit.allCases.map(\.label), selected: $state.unit.choiceIndex, compact: true)
@@ -96,31 +107,6 @@ struct TokenMonitor: View {
                 }.fixedSize().help(state.time + "\n" + state.sources + "\n\(report.total.missing.formatted()) Token 未计价")
             }
         }
-    }
-
-    private func filters(_ compact: Bool) -> some View {
-        HStack(spacing: compact ? 4 : 12) {
-            InsetSeg(items: ["每日", "每周", "每月"], selected: $state.grain, compact: true)
-                .controlID("token-grain")
-            SelectMenu(value: state.client, options: clients, maxWidth: 166,
-                       choose: state.chooseClient).controlID("token-client")
-            SelectMenu(value: state.vendor, options: [SelectOption("", "全部厂商")] +
-                       state.vendors.map { SelectOption($0, $0, brand: BrandLogos.vendor($0)) },
-                       maxWidth: 154, choose: state.chooseVendor).controlID("token-vendor")
-            SelectMenu(value: state.model, options: models, maxWidth: compact ? 244 : 264) {
-                state.model = $0
-            }.controlID("token-model")
-            Spacer(minLength: 0)
-            InsetSeg(items: ["USD", "CNY"], selected: Binding(
-                get: { state.fx == nil && !rateOpen ? 0 : 1 },
-                set: { unit in
-                    rateOpen = unit == 1
-                    if !rateOpen { state.fx = nil }
-                    input = state.fx.map { String($0) } ?? input
-                }), compact: true).help("选择币种与美元汇率")
-            ActionButton("重置") { state.clearFilters(); rateOpen = false; input = "" }
-        }.frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, minHeight: 44).background(Theme.inset).ruled()
     }
 
     private func stats(_ report: AuditReport, _ compact: Bool) -> some View {
@@ -151,24 +137,5 @@ struct TokenMonitor: View {
         return StatsStrip(items: items, selected: Binding(get: { state.metric.rawValue }, set: { index in
             state.selectMetric(Metric.allCases[index])
         }))
-    }
-
-    private var rateEditor: some View {
-        HStack(spacing: 10) {
-            Text("仅换算本次显示金额").ui(12, .regular, Theme.control)
-            Spacer()
-            Text("1 美元 =")
-            WorkbenchTextField("汇率", text: $input, icon: nil, focusOnAppear: true,
-                               submit: applyRate, cancel: { rateOpen = false }).frame(width: 96)
-            Text("元人民币")
-            ActionButton("取消") { rateOpen = false }
-            ActionButton("应用汇率", kind: .primary, action: applyRate)
-                .disabled(Double(input).map { !$0.isFinite || $0 <= 0 } ?? true)
-        }.frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24).frame(height: 46).ruled()
-    }
-    private func applyRate() {
-        guard let rate = Double(input), rate.isFinite, rate > 0 else { return }
-        state.fx = rate
-        rateOpen = false
     }
 }

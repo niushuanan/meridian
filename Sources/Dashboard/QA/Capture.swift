@@ -157,10 +157,10 @@ import WorkbenchCore
         try await click(window, "cancel-relay-removal")
         state.list = Scenes.relayAccounts(proxy: true)
         try await click(window, "列表")
+        let relayButton = frame(window, "relay-limix")
         try await click(window, "relay-limix")
-        try require(state.relayPrompt?.id == "limix", "未进入中转站确认")
-        try await shot("02h-accounts-list-relay-confirm")
-        try await click(window, "取消")
+        try require(state.relayPrompt?.id == "limix" && frame(window, "relay-switch-dialog") != nil && frame(window, "relay-limix") == relayButton, "未进入居中中转站确认或底表发生位移")
+        try await shot("02h-accounts-list-relay-confirm"); try await click(window, "cancel-relay-switch")
         window.setContentSize(DashboardWindow.compact)
         try await shot("02i-accounts-compact")
         state.updatePolicy { $0.switchThresholdPercent = 15 }

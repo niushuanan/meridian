@@ -68,8 +68,9 @@ struct UsageSurfaceChecks {
     }
 
     func check() throws {
-        if name == "02j-accounts-relay-remove-confirm" || name == "02l-accounts-card-remove-confirm" {
-            return try removalDialog()
+        if ["02j-accounts-relay-remove-confirm", "02l-accounts-card-remove-confirm",
+            "02h-accounts-list-relay-confirm", "02b-account-confirm"].contains(name) {
+            return try confirmDialog()
         }
         if name.hasPrefix("05") { return try menu(sparse: name.hasPrefix("05b")) }
         try flat(5..<16, 100..<(height - 100), 0xF4F4F6)
@@ -98,19 +99,27 @@ struct UsageSurfaceChecks {
             }
             try require(rows.count >= 48 && (rows.first ?? 0) > (rows.last ?? 0) + 80,
                         "\(name) needs a rising cumulative line across the plot")
+        case "01i-token-filters":
+            try flat(1088..<1089, 150..<540, 0xE3E3E8)
+            try flat(1751..<1752, 150..<540, 0xE3E3E8)
+            try flat(1140..<1700, 100..<101, 0xE3E3E8)
+            try flat(506..<860, 284..<287, 0x45474E)
         case "01h-cny-input":
-            try flat(1744..<1745, 215..<229, 0x63636B)
-            try flat(1733..<1744, 215..<229, 0xFFFFFF)
+            try flat(1235..<1246, 656..<664, 0xF9F9FB)
+            try flat(1247..<1248, 656..<664, 0x63636B)
+            try flat(1248..<1266, 656..<664, 0xFFFFFF)
+            try flat(506..<860, 284..<287, 0x45474E)
         case "01d-dropdown-client-open", "01e-dropdown-model-open", "01f-dropdown-vendor-open":
-            guard let left = (440..<1500).first(where: { x in
-                (x..<(x + 12)).allSatisfy { color($0, 132) == 0xECECEF }
+            let y = name == "01d-dropdown-client-open" ? 316 : name == "01f-dropdown-vendor-open" ? 392 : 468
+            guard let left = (1500..<1720).first(where: { x in
+                (x..<(x + 12)).allSatisfy { color($0, y) == 0xECECEF }
             }) else {
                 throw Problem("Missing active filter")
             }
-            try flat(left..<(left + 1), 127..<137, 0xECECEF)
-            try flat(left..<(left + 1), 207..<227, 0xE3E3E8)
-            try flat((left + 639)..<(left + 640), 207..<227, 0xE3E3E8)
-            try flat((left + 210)..<(left + 450), 280..<300, 0xECECEF)
+            try flat(left..<(left + 1), (y - 5)..<(y + 5), 0xECECEF)
+            try flat(1096..<1097, (y + 80)..<(y + 110), 0xE3E3E8)
+            try flat(1735..<1736, (y + 80)..<(y + 110), 0xE3E3E8)
+            try flat(1260..<1500, (y + 138)..<(y + 158), 0xECECEF)
         case "01l-forecast-3h":
             for i in 0..<8 {
                 let x = 610 + i * 223
@@ -132,7 +141,7 @@ struct UsageSurfaceChecks {
             }
         case "02-codex-accounts", "07b-compact-accounts":
             let x = width - 868
-            let first = width == 1920 ? 312 : 328, last = width == 1920 ? 700 : 732
+            let first = width == 1920 ? 236 : 246, last = width == 1920 ? 624 : 650
             try quotaTick(x + 106, first)
             try flat(x + 8..<x + 84, first - 3..<first + 3, 0x45474E)
             try flat(x + 164..<x + 188, first - 3..<first + 3, 0xF1F1F4)
@@ -140,29 +149,24 @@ struct UsageSurfaceChecks {
         case "02a-account-cards", "02g-accounts-cards-relay":
             let relay = name.hasPrefix("02g")
             try pairedCards(rows: relay ? 3 : 2)
-            if relay { try relayButtons(top: 1184) }
-            for x in [720, 1181, 1464, 2064] { try quotaTick(x, 358) }
-            try flat(512..<690, 355..<361, 0x45474E)
-        case "02h-accounts-list-relay-confirm":
-            try flat(425..<468, 92..<204, 0xF9F9FB)
-            try require(ink(2160..<2300, 122..<174) > 3600, "Missing relay confirmation button")
-            try relayTable(top: 845)
-            try require(ink(2100..<2180, 938..<973) > 220, "Missing switch confirmation in left slot")
+            if relay { try relayButtons(top: 1102) }
+            for x in [720, 1181, 1464, 2064] { try quotaTick(x, 276) }
+            try flat(512..<690, 273..<279, 0x45474E)
         case "02i-accounts-compact":
-            try relayTable(top: 759)
-            try relayButtons(top: 944)
-            try flat(516..<1820, 1112..<1113, 0xE3E3E8)
-            try flat(474..<1860, 1114..<1139, 0xFFFFFF)
+            try relayTable(top: 683)
+            try relayButtons(top: 868)
+            try flat(516..<1820, 1036..<1037, 0xE3E3E8)
+            try flat(474..<1860, 1038..<1063, 0xFFFFFF)
         case "02k-accounts-list-relay":
-            try relayTable(top: 706)
-            try relayButtons(top: 891)
-            try flat(2044..<2045, 810..<828, 0xE3E3E8)
-            try require((790..<810).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
+            try relayTable(top: 624)
+            try relayButtons(top: 809)
+            try flat(2044..<2045, 728..<746, 0xE3E3E8)
+            try require((708..<728).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
                         "Missing active relay next to name")
         case "02f-account-sparse":
-            for y in [328, 530] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
-            try flat(1492..<1684, 425..<433, 0xFFFFFF)
-            try flat(1762..<1880, 426..<432, 0x45474E)
+            for y in [246, 448] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
+            try flat(1492..<1684, 343..<351, 0xFFFFFF)
+            try flat(1762..<1880, 344..<350, 0x45474E)
         case "07d-compact-memory":
             try require(ink(1740..<1860, 648..<676) > 200, "Missing Finder label")
             try flat(520..<1820, 1226..<1227, 0xECECF0)
@@ -179,25 +183,22 @@ struct UsageSurfaceChecks {
         }
     }
 
-    private func removalDialog() throws {
-        // The overlay dims both the sidebar and the page. Its 396 pt sheet stays centered over both.
+    private func confirmDialog() throws {
+        // The overlay dims both the sidebar and the page. Its 396 pt pure-white sheet stays centered.
         try flat(5..<16, 100..<(height - 100), 0xD9D9DC)
         try flat(424..<442, 12..<87, 0xE3E3E4)
-        try flat(480..<498, 992..<1037, 0xDEDEE0)
-        for x in [width / 2 - 396, width / 2 + 395] { try flat(x..<(x + 1), 551..<930, 0xE3E3E8) }
-        for y in [507, 973] { try flat(826..<1534, y..<(y + 1), 0xE3E3E8) }
-        try flat(820..<1540, 509..<542, 0xFFFFFF)
-        try flat(836..<842, 566..<584, 0xF6EFEE)
-        for y in [631, 738] { try flat(856..<1500, y..<(y + 1), 0xECECF0) }
-        try flat(894..<904, 644..<726, 0xF9F9FB)
-        try require(ink(904..<1260, 550..<600) > 900 && ink(906..<1296, 648..<722) > 650 &&
-                    ink(828..<1530, 762..<842) > 1800, "\(name) missing relay identity or deletion notice")
-        try flat(808..<1540, 869..<870, 0xECECF0)
-        try flat(804..<1290, 870..<959, 0xF9F9FB)
-        try flat(1316..<1370, 900..<906, 0xFFFFFF)
-        try flat(1388..<1404, 908..<938, 0xF9F9FB)
-        try flat(1420..<1522, 898..<906, 0xA9605A)
-        print("PASS \(name) · full backdrop, 396 pt centered dialog, target, notice and actions")
+        for x in [width / 2 - 396, width / 2 + 395] { try flat(x..<(x + 1), 576..<904, 0xE3E3E8) }
+        let top = name == "02b-account-confirm" ? 519 : 518
+        let bottom = name == "02b-account-confirm" ? 961 : 962
+        for y in [top, bottom] { try flat(844..<1516, y..<(y + 1), 0xE3E3E8) }
+        try flat(828..<1532, (top + 2)..<(top + 34), 0xFFFFFF)
+        try flat(828..<1120, (bottom - 28)..<(bottom - 4), 0xFFFFFF)
+        try flat(840..<852, 646..<708, 0xF9F9FB)
+        try require(ink(824..<1260, 552..<604) > 650 && ink(848..<1360, 640..<716) > 500 &&
+                    ink(824..<1530, 754..<838) > 1000, "\(name) missing dialog title, target or notice")
+        let tone = name.contains("-remove-") ? 0xA9605A : 0x1C1C21
+        try flat(1400..<1500, 868..<874, tone)
+        print("PASS \(name) · full backdrop, 396 pt pure-white centered dialog, borderless inset and actions")
     }
 
     private func relayTable(top: Int) throws {
@@ -227,12 +228,12 @@ struct UsageSurfaceChecks {
 
     // Detect complete horizontal runs inside each column, independent of the row height.
     private func pairedCards(rows: Int) throws {
-        for (x, span) in [(556, 212..<254), (500, 412..<466)] {
+        for (x, span) in [(556, 130..<172), (500, 330..<384)] {
             let bands = [x, x + 932].map { start in span.filter { y in ink(start..<(start + 280), y..<(y + 1)) > 0 } }
             try require(!bands[0].isEmpty && bands[0] == bands[1], "\(name) first-row text shifted in \(span)")
         }
         func lines(x: Int, rgb: Int) -> [Int] {
-            (180..<(height - 100)).filter { y in
+            (100..<(height - 100)).filter { y in
                 color(x, y) == rgb && (0..<780).allSatisfy { color(x + $0, y) == rgb }
             }
         }

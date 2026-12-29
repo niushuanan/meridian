@@ -3,8 +3,7 @@ import Instrument
 import WorkbenchCore
 
 extension AccountState {
-    var inlinePrompting: Bool { prompt != nil || relayPrompt != nil }
-    var prompting: Bool { inlinePrompting || relayRemovePrompt != nil }
+    var prompting: Bool { prompt != nil || relayPrompt != nil || relayRemovePrompt != nil }
     var relayBusy: Bool { working || prompting || !pending.isEmpty }
     func dismissPrompt() {
         if prompt != nil { prompt = nil }

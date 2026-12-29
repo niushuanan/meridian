@@ -30,8 +30,8 @@ extension InterfaceChecks {
             try require(state.relayRemovePrompt?.id == id && panel.width == 396 &&
                         abs(panel.midX - window.frame.width / 2) <= 0.25 && abs(panel.midY - window.frame.height / 2) <= 0.25,
                         "Removal dialog is not centered in the window")
-            try require(cancel.maxX + 8 == confirm.minX && confirm.maxX == panel.maxX - 18 &&
-                        cancel.height == 28 && confirm.height == 28 && button != nil &&
+            try require(cancel.maxX + 8 == confirm.minX && confirm.maxX == panel.maxX - 22 &&
+                        cancel.height == 32 && confirm.height == 32 && button != nil &&
                         Capture.frame(window, "remove-relay-" + id) == button, "Dialog actions or underlying page shifted")
         }
         func menu(_ id: String) throws -> NSMenu {

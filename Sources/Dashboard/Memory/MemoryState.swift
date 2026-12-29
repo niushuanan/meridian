@@ -109,6 +109,10 @@ import WorkbenchCore
     func cancelConfirmation() {
         if quitting != nil { quitting = nil }
     }
+    func clearMessage() {
+        if !message.isEmpty { message = "" }
+        if !failure.isEmpty { failure = "" }
+    }
     func requestForce() {
         guard live, !pending, let app = current, app.canQuit else { return }
         quitting = app

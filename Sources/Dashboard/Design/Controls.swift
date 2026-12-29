@@ -9,6 +9,7 @@ struct ActionButton: View {
     var kind: Kind = .ghost
     var tint: Color?
     var height: CGFloat = 28
+    var radius: CGFloat?
     let spinning: Bool
     let action: () -> Void
     @State private var spinTrigger = 0
@@ -16,13 +17,14 @@ struct ActionButton: View {
     @Environment(\.isEnabled) private var enabled
 
     init(_ title: String, icon: String? = nil, brand: BrandLogos? = nil, kind: Kind = .ghost,
-         tint: Color? = nil, height: CGFloat = 28, spinning: Bool = false, action: @escaping () -> Void) {
+         tint: Color? = nil, height: CGFloat = 28, radius: CGFloat? = nil, spinning: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.brand = brand
         self.kind = title.isEmpty ? .icon : kind
         self.tint = tint
         self.height = height
+        self.radius = radius
         self.spinning = spinning
         self.action = action
     }
@@ -34,10 +36,11 @@ struct ActionButton: View {
     }
 
     var body: some View {
-        let radius: CGFloat = kind == .icon ? Theme.rowRadius : Theme.segRadius
+        let corner: CGFloat = radius ?? (kind == .icon ? Theme.rowRadius : Theme.segRadius)
         let hot = hover && enabled
         let foreground = tint ?? (kind == .remove && hot ? Theme.failed : kind == .outline || hot ? Theme.ink : Theme.control)
         let edge = kind == .outline ? Theme.line : hot ? Theme.failed : tint?.opacity(0.28) ?? Theme.lineSoft
+        let horizontal: CGFloat = kind == .icon ? 0 : kind == .ghost ? 7 : height >= 32 ? 14 : 10
         Button {
             if icon == "arrow.clockwise" && !spinning { spinTrigger += 1 }
             action()
@@ -51,11 +54,11 @@ struct ActionButton: View {
                     } else { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
                 }
                 if !title.isEmpty { Text(title) }
-            }.ui(12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
-                .padding(.horizontal, kind == .icon ? 0 : kind == .ghost ? 7 : 10)
+            }.ui(height >= 32 ? 12.5 : 12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
+                .padding(.horizontal, horizontal)
                 .frame(width: kind == .icon ? 26 : nil, height: kind == .icon ? 26 : height)
-                .insetWell(radius: radius, color: background)
-                .overlay { if kind == .outline || kind == .remove { Color.clear.hairline(radius: radius, color: edge) } }
+                .insetWell(radius: corner, color: background)
+                .overlay { if kind == .outline || kind == .remove { Color.clear.hairline(radius: corner, color: edge) } }
                 .contentShape(Rectangle())
         }.buttonStyle(ActionPress()).focusEffectDisabled().onHover { hover = $0 }
             .controlLabel(title)

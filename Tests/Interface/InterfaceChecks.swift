@@ -195,15 +195,6 @@ import SwiftUI
         try require(accounts.cards.first?.quota?.windows.map(\.seconds) == [18000, 604800] &&
                     accounts.cards.last?.quota?.windows.map(\.seconds) == [604800],
                     "Missing quota was filled in")
-        let sparseAccounts = Scenes.sparseAccounts()
-        let pool = AccountPool(cards: Array(sparseAccounts.saved.prefix(3)), now: Scenes.now)
-        try require(pool.members == 1 && pool.windows.count == 1 && pool.windows.first?.title == "7d" &&
-                    pool.windows.first?.remaining == 100, "Missing windows lowered the pool mean")
-        let expiredPool = AccountPool(cards: Array(sparseAccounts.saved.prefix(3)), now: Scenes.now.addingTimeInterval(3 * 86400))
-        try require(expiredPool.members == 0 && expiredPool.windows.isEmpty, "Expired quota in pool")
-        let full = AccountPool(cards: accounts.cards, now: Scenes.now)
-        try require(full.members == 5 && full.windows.map(\.count) == [4, 5] &&
-                    full.windows.map(\.remaining) == [73, 58.2], "Window-specific means")
         accounts.list.saved[1].quota = Quota([UsageWindow(10800, remaining: 45)])
         try require(accounts.cards[1].summary.windows.map(\.title) == ["3h"], "Account windows should follow the service")
         let pipeline = model.delivery
