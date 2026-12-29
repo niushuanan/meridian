@@ -50,12 +50,19 @@ extension Metric {
     var comparisonRange: String { range == 0 ? (grain == 0 ? "近 30 天" : "全部记录") : rangeName }
     var forecast: ((Message) -> Void)?
     var failure = ""
-    var range = 0 { didSet { if oldValue != range { update() } } }
-    var client = "" { didSet { if oldValue != client { update() } } }
-    var model = "" { didSet { if oldValue != model { update() } } }
-    var vendor = "" { didSet { if oldValue != vendor { update() } } }
-    var query = "" { didSet { if oldValue != query { update() } } }
-    var grain = 0 { didSet { if oldValue != grain { update() } } }
+    private struct Filters: Equatable {
+        var range = 0, grain = 0
+        var client = "", model = "", vendor = "", query = ""
+    }
+    private var filters = Filters() {
+        didSet { if filters != oldValue { update() } }
+    }
+    var range: Int { get { filters.range } set { filters.range = newValue } }
+    var grain: Int { get { filters.grain } set { filters.grain = newValue } }
+    var client: String { get { filters.client } set { filters.client = newValue } }
+    var model: String { get { filters.model } set { filters.model = newValue } }
+    var vendor: String { get { filters.vendor } set { filters.vendor = newValue } }
+    var query: String { get { filters.query } set { filters.query = newValue } }
     var filtersOpen = false
     var openInsights = ["growth"]
     var showBasis = false
@@ -265,7 +272,8 @@ extension Metric {
         filtersOpen = false
         openInsights = ["growth"]
         showBasis = false
-        clearFilters()
+        filters = Filters()
+        fx = nil
         forecastView = 0
         rhythmMode = .usage
         rankMode = .day
@@ -274,7 +282,6 @@ extension Metric {
         compositionMode = .platforms
         growthMetric = .tokens
         heatMetric = .tokens
-        range = 0
         metric = .total
         detailTab = 0
         structureTab = 0
@@ -284,12 +291,23 @@ extension Metric {
         detailsPage = 0
     }
     func clearFilters() {
-        grain = 0
-        vendor = ""
-        client = ""
-        model = ""
-        query = ""
+        filters = Filters(range: range)
         fx = nil
+    }
+
+    func chooseClient(_ value: String) { choose(client: value, vendor: vendor) }
+    func chooseVendor(_ value: String) { choose(client: client, vendor: value) }
+
+    private func choose(client: String, vendor: String) {
+        let index = book?.clients.firstIndex(of: client) ?? -1
+        let models = (book?.models ?? []).lazy.filter { index < 0 || $0.client == index }
+        var next = filters
+        next.client = client
+        next.vendor = vendor.isEmpty || models.contains { $0.vendor == vendor } ? vendor : ""
+        if !next.model.isEmpty && !models.contains(where: {
+            $0.name == next.model && (next.vendor.isEmpty || $0.vendor == next.vendor)
+        }) { next.model = "" }
+        filters = next
     }
 
     // Direct filter changes remain synchronous for selections and drill-down.

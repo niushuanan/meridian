@@ -108,15 +108,6 @@ private struct HeatKey: Equatable {
 extension TokenState {
     var vendors: [String] { analysis?.vendors ?? [] }
     var names: [String] { analysis?.names ?? [] }
-    func chooseClient(_ value: String) {
-        client = value
-        if !vendor.isEmpty && !vendors.contains(vendor) { vendor = "" }
-        if !model.isEmpty && !names.contains(model) { model = "" }
-    }
-    func chooseVendor(_ value: String) {
-        vendor = value
-        if !model.isEmpty && !names.contains(model) { model = "" }
-    }
     var todayForecast: TodayForecast? { report?.todayForecast }
     var rhythm: [RhythmPoint] {
         guard let analysis else { return [] }

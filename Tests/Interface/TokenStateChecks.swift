@@ -60,11 +60,32 @@ extension InterfaceChecks {
         try require(state.ranking?.selected?.rank == 11 && state.ranking?.selectedDays.count == 1, "Drill-down")
         state.rankMode = .week
         try require(state.rankPage == 0 && state.selectedRank == nil && state.ranking?.count == 5, "Stale page selection")
+        let beforeReset = state.generation
         state.reset()
+        try require(state.generation == beforeReset + 1, "Reset rebuilt intermediate reports")
         try require(state.growthMetric == .tokens && state.heatMetric == .tokens && state.detailMode == .summary &&
                     state.rankMode == .day && state.rankPage == 0 && state.selectedRank == nil, "Stale analysis modes")
         try require(state.report?.total.tokens == original && state.grain == 0 && state.vendor.isEmpty &&
                     state.query.isEmpty && state.todayForecast?.segments.count == 8, "Filters not cleared")
+        state.model = "gpt-6.3-astra"
+        let beforeVendor = state.generation
+        state.chooseVendor("Google")
+        try require(state.generation == beforeVendor + 1 && state.vendor == "Google" && state.model.isEmpty,
+                    "Vendor selection rebuilt intermediate reports")
+        state.model = "gemini-4-neon"
+        let beforeClient = state.generation
+        state.chooseClient("codex")
+        try require(state.generation == beforeClient + 1 && state.vendor.isEmpty && state.model.isEmpty &&
+                    state.names.contains("gpt-6.3-astra") && !state.vendors.contains("Google"),
+                    "Client selection kept stale filters or rebuilt reports")
+        state.range = 1
+        state.grain = 1
+        state.query = "Astra6.3"
+        let beforeClear = state.generation
+        state.clearFilters()
+        try require(state.generation == beforeClear + 1 && state.range == 1 && state.grain == 0 &&
+                    state.client.isEmpty && state.query.isEmpty, "Clear filters changed range or rebuilt reports")
+        state.reset()
         try checkTokenUnits(state)
         print("PASS TokenState · time × grain × client × vendor × Astra search × CNY, units, ranking selection and lenses")
     }
