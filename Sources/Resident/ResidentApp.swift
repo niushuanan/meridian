@@ -17,7 +17,8 @@ import MenuPanel
     private var checking: Timer?
     private var refresh: Timer?
     private var panelTimer: Timer?
-    private var accountRead = Date.distantPast
+    var quota = MenuQuota()
+    var accountRead = Date.distantPast
     var sampled = false
     private var tasks: MenuTasks?
     private var errors = ""
@@ -51,12 +52,13 @@ import MenuPanel
         }
         engine?.start()
         refresh = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.feed.renew() }
+            Task { @MainActor in self?.feed.renew(); self?.tickAutoQuota() }
         }
         refresh?.tolerance = 5
         if control == nil && root.appending(path: "Accounts/pending.json").exists { link.request(.check) }
         if args.contains("--commands") { link.open(Message(.assistant)) }
         else if control == nil && !args.contains("--background") { link.open(Message(.open)) }
+        else if control == nil { tickAutoQuota() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -92,6 +94,7 @@ import MenuPanel
                 if message.status == .changed || message.status == .cancelled { errors = "" }
                 watchReservation()
                 render()
+                if message.accounts != nil { tickAutoQuota() }
             case .batch:
                 if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
                     data.unit = unit
@@ -227,7 +230,6 @@ import MenuPanel
                 render()
             }
             reloadPanel(force: false)
-            // Only the open panel needs a ticking countdown. Quotas are never fetched here.
             panelTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.panel != nil else { return }
@@ -252,8 +254,10 @@ import MenuPanel
         readMemory()
         feed.renew()
         if summary.needsRead(data.pulse, opening: true, force: force || Date().timeIntervalSince(accountRead) > 60) {
+            if force && control == nil { quota.noteRequested() }
             link.request(.refresh, page: force && control == nil ? .accounts : nil)
         }
+        if !force { tickAutoQuota() }
         tasks?.reload()
     }
 

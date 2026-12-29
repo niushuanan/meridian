@@ -54,8 +54,11 @@ enum AccountIntent {
     var working: Bool { writeTask != nil }
     var signingIn: Bool { loginTask != nil }
     let usageNotice = "单人个人切号 · 不代理不共享，建议单次仅使用一个账号"
+    static let autoRefreshInterval: TimeInterval = 300
+    static let autoRefreshGrace: TimeInterval = 20
     private var quotaTask: Task<Void, Never>?
     private let wait: @Sendable (Int) async throws -> Void
+    private var autoAttempts = [String: Date]()
     private(set) var refreshingID: String?
     var refreshing: Bool { quotaTask != nil }
     var layout = 0
@@ -84,7 +87,7 @@ enum AccountIntent {
 
     var lastUpdate: String {
         let time = cards.compactMap { $0.quota?.updated }.min()
-        return time.map { Display.date($0, "MM/dd HH:mm") + " 查询" } ?? "尚未查额度"
+        return (time.map { Display.date($0, "MM/dd HH:mm") + " 查询" } ?? "尚未查额度") + " · 每 5 分钟自动刷新"
     }
 
     private nonisolated static func read(_ store: AccountStore, online: URL?) async -> (Accounts, FileStamp?) {
@@ -121,9 +124,10 @@ enum AccountIntent {
         publish()
     }
 
-    private func valid(_ quota: Quota?) -> Quota? {
+    private func valid(_ quota: Quota?, at date: Date? = nil) -> Quota? {
         guard var quota else { return nil }
-        quota.windows.removeAll { ($0.reset ?? .distantFuture) <= now }
+        let cutoff = date ?? now
+        quota.windows.removeAll { ($0.reset ?? .distantFuture) <= cutoff }
         return quota.windows.isEmpty ? nil : quota
     }
 
@@ -138,7 +142,7 @@ enum AccountIntent {
         onUpdate(message)
     }
 
-    func tick(_ date: Date, showCountdown: Bool = true) async {
+    func tick(_ date: Date, showCountdown: Bool = true, autoRefresh: Bool = false) async {
         if showCountdown { now = date }
         guard let online, let store, !working else { return }
         let expired = cards.contains { card in
@@ -153,6 +157,7 @@ enum AccountIntent {
             await load()
         }
         if !pending.isEmpty { await resume() }
+        if autoRefresh { refreshIfStale(at: date) }
     }
 
     func storeCurrent() {
@@ -197,13 +202,56 @@ enum AccountIntent {
         refresh([card], id: id)
     }
 
+    func refreshIfStale(at date: Date = Date(), grace: TimeInterval = 0) {
+        guard let store, !refreshing, !working, !signingIn else { return }
+        let ordered = cards.filter(\.current) + cards.filter { !$0.current }
+        let triggerAge = max(0, Self.autoRefreshInterval - grace)
+        guard ordered.contains(where: { memoryStale($0, at: date, maxAge: triggerAge) }) else { return }
+        syncCachedQuotas(at: date)
+        let refreshed = cards.filter(\.current) + cards.filter { !$0.current }
+        let batchAge = max(0, Self.autoRefreshInterval - max(grace, Self.autoRefreshGrace))
+        let eligible: (LoginCard, TimeInterval) -> Bool = { card, age in
+            self.memoryStale(card, at: date, maxAge: age) && store.quotaAllowed(card.id, now: date)
+        }
+        guard refreshed.contains(where: { eligible($0, triggerAge) }) else { return }
+        let targets = refreshed.filter { eligible($0, batchAge) }
+        guard !targets.isEmpty else { return }
+        for card in targets { autoAttempts[card.id] = date }
+        refresh(targets, automatic: true)
+    }
+
+    private func memoryStale(_ card: LoginCard, at date: Date, maxAge: TimeInterval) -> Bool {
+        if let tried = autoAttempts[card.id], date.timeIntervalSince(tried) < maxAge { return false }
+        guard let quota = valid(card.quota, at: date) else { return true }
+        return date.timeIntervalSince(quota.updated) >= maxAge
+    }
+
+    private func syncCachedQuotas(at date: Date) {
+        guard let store else { return }
+        var changed = false
+        for i in list.saved.indices {
+            let id = list.saved[i].id
+            guard let cached = valid(store.cached(id), at: date) else { continue }
+            let existing = list.saved[i].quota?.updated ?? .distantPast
+            if cached.updated > existing {
+                list.saved[i].quota = cached
+                if list.current?.id == id { list.current?.quota = cached }
+                changed = true
+            }
+        }
+        if changed { publish() }
+    }
+
     func stopRefreshing() { quotaTask?.cancel() }
 
-    private func refresh(_ targets: [LoginCard], id: String? = nil) {
+    private func refresh(_ targets: [LoginCard], id: String? = nil, automatic: Bool = false) {
         guard let reader, let store, !refreshing else { return }
-        guard !targets.isEmpty else { note = "请先登录 Codex 或添加账号。"; return }
+        guard !targets.isEmpty else {
+            if !automatic { note = "请先登录 Codex 或添加账号。" }
+            return
+        }
         let authAtStart = previousAuth
-        note = ""
+        if !automatic { note = "" }
         refreshingID = id
         quotaTask = Task {
             defer { refreshingID = nil; quotaTask = nil }
@@ -223,14 +271,16 @@ enum AccountIntent {
                         try store.cache(quota, for: id)
                     }
                     if list.current?.id == id { list.current?.quota = quota }
-                    now = Date()
+                    now = quota.updated
                     publish()
                 } catch {
                     if Task.isCancelled { return }
                     failures.append(error.localizedDescription)
                 }
             }
-            note = failures.first.map { "\(failures.count) 项未更新。可用读数已保留。\($0)" } ?? ""
+            if !automatic {
+                note = failures.first.map { "\(failures.count) 项未更新。可用读数已保留。\($0)" } ?? ""
+            }
         }
     }
 

@@ -98,7 +98,7 @@ extension StatusPanel {
         }
         let meters = card.available(at: content.now)
         guard !meters.isEmpty else {
-            text("额度待刷新（点右上 ↻ 拉取最新窗口）", 41, y + 35, 356, 11.5, Daylight.muted)
+            text("额度待刷新（每 5 分钟自动刷新）", 41, y + 35, 356, 11.5, Daylight.muted)
             return
         }
         for (i, meter) in meters.prefix(2).enumerated() {

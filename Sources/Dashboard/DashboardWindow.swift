@@ -262,6 +262,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     private static func quick(_ action: String, codex: URL, root: URL) async {
         let output = Channel(.standardOutput)
         let store = AccountStore(codexHome: codex, vault: root.appending(path: "Accounts"))
+        let auto = CommandLine.arguments.contains("--auto")
         let fetch = action == "refresh" && menuLabels && CommandLine.arguments.contains("--quota")
             && !CommandLine.arguments.contains("--measure-root")
         let state = AccountState(store: store, online: fetch ? codex.appending(path: "auth.json") : nil,
@@ -278,8 +279,11 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             } catch { state.publish(.failed) }
         }
         state.publish()
-        if fetch { state.refresh() }
-        if action == "refresh", let book = try? await LedgerFeed().load(root: root) {
+        if fetch {
+            if auto { state.refreshIfStale(grace: AccountState.autoRefreshGrace) }
+            else { state.refresh() }
+        }
+        if action == "refresh" && !auto, let book = try? await LedgerFeed().load(root: root) {
             let message = await Task.detached(priority: .utility) { TokenState.menuMessage(book) }.value
             output.send(message)
         }
