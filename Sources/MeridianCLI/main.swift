@@ -45,8 +45,9 @@ let json = arguments.contains("--json")
 let words = arguments.filter { $0 != "--json" }
 if words.first == "mcp" {
     do {
-        guard arguments == ["mcp"] else { throw Failure.usage }
-        try await MCPServer(Meridian(Args(arguments))).run()
+        let router = arguments == ["mcp", "--router"]
+        guard router || arguments == ["mcp"] else { throw Failure.usage }
+        try await MCPServer(Meridian(Args(["mcp"])), router: router).run()
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("meridian mcp 无法启动或传输中断。请检查参数、工作区和输入管道。\n".utf8))

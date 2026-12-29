@@ -4,8 +4,10 @@ import Instrument
 // The approval card and the relay process use the same destination and mode.
 package struct CodexRelay {
     let action, target, message, mode: String
+    let images: [String]
 
-    package init(_ fields: [String: Any]) {
+    package init(_ fields: [String: Any], images: [String] = []) {
+        self.images = images
         action = fields.text("action")
         target = fields.text(action == "new" ? "project" : "thread")
         message = fields.text("message")
@@ -39,7 +41,8 @@ package struct CodexRelay {
             route = ["steer", "--thread", thread.id]
         default: throw Problem("请指定项目或要引导的线程。")
         }
-        let result = try invoke(script, route + ["--mode", mode, "--message", "-"], input: message)
+        let media = images.flatMap { ["--image", $0] }
+        let result = try invoke(script, route + media + ["--mode", mode, "--message", "-"], input: message)
         var response: [String: Any] = ["action": action, "mode": mode]
         response[action == "new" ? "project" : "thread"] = target
         for key in ["thread_id", "threadId", "status", "state", "method", "via", "delivered"] where !result.text(key).isEmpty {

@@ -4,9 +4,14 @@ import WorkbenchCore
 
 @MainActor final class MCPServer {
     let app: Meridian
-    let tools = MCPTools.catalog()
+    let tools: [Record]
+    let router: Bool
 
-    init(_ app: Meridian) { self.app = app }
+    init(_ app: Meridian, router: Bool) {
+        self.app = app
+        self.router = router
+        self.tools = MCPTools.catalog(router: router)
+    }
 
     func run() async throws {
         while let line = readLine() {
@@ -63,6 +68,12 @@ import WorkbenchCore
         switch name {
         case "meridian_work_list", "meridian_work_inspect", "meridian_digest":
             return try workRecords(name, args)
+        case "meridian_search_context":
+            return ["candidates": try ContextProbe(profile: app.profile).search(
+                query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
+        case "meridian_read_transcript":
+            return ["messages": try ContextProbe(profile: app.profile).messages(
+                client: args.text("client"), conversationId: args.text("conversationId"), lastN: args.number("lastN") ?? 6)]
         case "meridian_token_stats": return try await app.stats(args)
         case "meridian_accounts_status": return try await app.accountStatus(args)
         case "meridian_memory_snapshot": return try await app.memory(top: max(1, args.number("top") ?? 15))
@@ -88,7 +99,8 @@ import WorkbenchCore
     }
 
     private func workRecords(_ name: String, _ args: Record) throws -> Record {
-        let book = try FactorySnapshot(app.ledger.histories())
+        let activeOnly = router && args.text("state") != WorkState.done.rawValue
+        let book = try FactorySnapshot(activeOnly ? app.ledger.activeHistories() : app.ledger.histories())
         let project = args.text("project")
         let items: [WorkItem]
         if name == "meridian_digest" {
@@ -115,7 +127,12 @@ import WorkbenchCore
                                "state": item.state.rawValue, "progress": item.latest.progress,
                                "stage": item.latest.stage.rawValue, "stageLabel": item.latest.stage.label,
                                "note": Output.safe(item.latest.note), "ask": Output.safe(item.latest.ask),
-                               "deliverable": Output.safe(item.deliverable), "media": item.media.map(\.safeRecord)]
+                               "deliverable": Output.safe(item.deliverable)]
+            if router {
+                row["sources"] = item.sources.map { ["client": $0.client.rawValue, "conversationId": Output.safe($0.conversation)] }
+            } else {
+                row["media"] = item.media.map(\.safeRecord)
+            }
             if name == "meridian_work_inspect" {
                 var previous = ""
                 row["questions"] = item.events.compactMap { event -> Record? in

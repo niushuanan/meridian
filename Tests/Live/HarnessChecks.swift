@@ -5,7 +5,7 @@ import AppKit
 @testable import MenuPanel
 
 // Opt in via Tests/live-harness.zsh. Exercise the native controls with the installed
-// engine.
+// engine. Use --router-only for isolated routing and optional WAV checks.
 @main @MainActor final class HarnessChecks: NSObject, NSApplicationDelegate {
     static func main() {
         let app = NSApplication.shared
@@ -22,6 +22,10 @@ import AppKit
                 let args = CommandLine.arguments
                 if args.contains("--lifecycle-only") {
                     try await lifecycle(useDefaultIdle: true)
+                    exit(0)
+                }
+                if args.contains("--router-only") {
+                    try await exerciseRouter(wav: args.dropFirst(4).first)
                     exit(0)
                 }
                 let directory = URL(fileURLWithPath: args[2])

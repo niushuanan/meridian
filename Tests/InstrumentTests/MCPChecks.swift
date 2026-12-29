@@ -5,11 +5,19 @@ import SQLite3
 
 extension Core {
     func testMCP(binary: URL, root: URL, forbidden: [String], archivedID: String) throws {
+        try runMCP(binary: binary, root: root, forbidden: forbidden, archivedID: archivedID)
+        let sample = ContextFixture()
+        defer { try? FileManager.default.removeItem(at: sample.profile) }
+        try sample.prepare()
+        try runMCP(binary: binary, root: sample.profile, forbidden: forbidden, archivedID: archivedID, router: sample)
+    }
+
+    private func runMCP(binary: URL, root: URL, forbidden: [String], archivedID: String, router: ContextFixture? = nil) throws {
         typealias Row = [String: Any]
-        let thread = try codexSources(root)
+        let thread = try router == nil ? codexSources(root) : ""
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = binary
-        process.arguments = ["mcp"]
+        process.arguments = router == nil ? ["mcp"] : ["mcp", "--router"]
         process.currentDirectoryURL = root
         process.environment = ["MERIDIAN_TEST_HOME": root.path, "HOME": root.path,
                                "MERIDIAN_CONTEXT": "interactive",
@@ -51,6 +59,26 @@ extension Core {
         try frame("notifications/initialized", notify: true)
         let catalog = try frame("tools/list")["result"] as? Row
         let tools = catalog?["tools"] as? [Row]
+        func finish() throws {
+            try input.fileHandleForWriting.close()
+            equal(output.fileHandleForReading.readDataToEndOfFile().count, 0)
+            process.waitUntilExit()
+            equal(process.terminationStatus, 0)
+        }
+        if let router {
+            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context", "meridian_work_list"])
+            equal(tools?.allSatisfy { ($0["annotations"] as? Row)?["readOnlyHint"] as? Bool == true }, true)
+            let hits = try call("search_context", ["query": "Scanner"])["candidates"] as? [Row]
+            equal(hits?.first?.text("conversationId"), router.ag)
+            let messages = try call("read_transcript", ["client": "codex", "conversationId": router.codex])["messages"] as? [Row]
+            equal(messages?.last?.text("text"), "已调整")
+            equal((try call("work_list")["tasks"] as? [Row])?.first?.text("id"), "ongoing")
+            let rejected = try frame("tools/call", ["name": "meridian_codex_relay", "arguments": ["action": "new"]])
+            equal((rejected["error"] as? Row)?.number("code"), -32602)
+            try finish()
+            print("PASS Router MCP · only 3 read-only probes, no relay or account operations")
+            return
+        }
         equal(tools?.count, 10)
         let relay = tools?.first { $0.text("name") == "meridian_codex_relay" }
         let properties = (relay?["inputSchema"] as? Row)?["properties"] as? Row
@@ -109,10 +137,7 @@ extension Core {
         try call("open_surface", ["surface": "agent"], fails: true)
         equal((try frame("not/a/method")["error"] as? Row)?.number("code"), -32601)
         try frame("ping")
-        try input.fileHandleForWriting.close()
-        equal(output.fileHandleForReading.readDataToEndOfFile().count, 0)
-        process.waitUntilExit()
-        equal(process.terminationStatus, 0)
+        try finish()
         print("PASS MCP · 10 tools, clean stdio, read-only check-ins, archived questions and redaction, structured summary, explicit transcript, guarded actions")
     }
 
