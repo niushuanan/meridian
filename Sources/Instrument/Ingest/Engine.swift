@@ -72,6 +72,8 @@ public final class Engine: @unchecked Sendable {
     private var watch: Watch?
     private var ledger: Journal!
     private var catalog: Catalog!
+    private let metadata = [Input.threads.url.path, Input.summaries.url.path].flatMap { [$0, $0 + "-wal"] }
+    private var refreshPending = false
     private var pending = [String]()
     private let root: URL, fixture: URL?
     private let report: @Sendable (Result<LedgerPulse,Error>)->Void
@@ -98,7 +100,7 @@ public final class Engine: @unchecked Sendable {
             throw Problem("Missing isolated history fixture")
         }
         ledger = try Journal(root)
-        catalog = Catalog(local:fixture == nil)
+        catalog = Catalog(fixture == nil ? try? Database(.threads) : nil)
         if fixture == nil { try autoreleasepool { try catalog.refresh() } }
         try updateWatch()
         started = true
@@ -142,7 +144,10 @@ public final class Engine: @unchecked Sendable {
     private func notify(_ names: [String]) {
         guard started else { return }
         let schedule = pending.isEmpty
-        for name in names where !pending.contains(name) { pending.append(name) }
+        for name in names {
+            if metadata.contains(name) { scheduleRefresh() }
+            else if !pending.contains(name) { pending.append(name) }
+        }
         if schedule && !pending.isEmpty {
             queue.asyncAfter(deadline:.now()+0.025) {
                 guard self.started else { return }
@@ -151,15 +156,27 @@ public final class Engine: @unchecked Sendable {
             }
         }
     }
+    // Checkpoint writes can arrive in bursts. Coalesce just the watch list, never the usage events.
+    private func scheduleRefresh() {
+        guard !refreshPending else { return }
+        refreshPending = true
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.started else { return }
+            self.refreshPending = false
+            do {
+                try self.catalog.refresh()
+                try self.updateWatch()
+            } catch { self.report(.failure(error)) }
+        }
+    }
+
     private func updateWatch() throws {
         if let fixture {
             let paths = try FileManager.default.contentsOfDirectory(at:fixture,includingPropertiesForKeys:nil)
             try watch?.setHot(paths.filter(Rollout.allowed).prefix(8).map(\.path))
             return
         }
-        let db = [Input.threads.url.path,Input.summaries.url.path]
-        let active = catalog.recentFiles
-        try watch?.setHot(db.flatMap { [$0,$0+"-wal"] } + active)
+        try watch?.setHot(metadata + catalog.recentFiles)
     }
     private func flush(ready:Bool = true) {
         var pulse = ledger.index.snapshot()
@@ -184,13 +201,14 @@ public final class Engine: @unchecked Sendable {
                 catch { report(.failure(error)) }
             }
         }
-        let rescan = paths.contains("rescan")
-        let agents = rescan || paths.contains { $0.contains("conversation_summaries.db") }
-        if fixture == nil && (agents || paths.contains(where: { $0.contains(".sqlite") })) {
-            try catalog.refresh(includeAgents:agents)
-            try updateWatch()
+        if paths.contains("rescan") {
+            if fixture == nil {
+                try catalog.refresh()
+                try updateWatch()
+            }
+            try catchup()
+            return
         }
-        if rescan { try catchup(); return }
         var agentPaths = [String]()
         for path in paths {
             let url = URL(fileURLWithPath:path)
@@ -219,21 +237,23 @@ public final class Engine: @unchecked Sendable {
             }
         }
         list.sort { $0.name < $1.name }
+        let files = try catalog.threadPaths()
         for file in list {
-            try autoreleasepool { try readFile(URL(fileURLWithPath:file.path)) }
+            try autoreleasepool { try readFile(URL(fileURLWithPath:file.path), snapshot: files) }
         }
-        for s in catalog.agents {
+        guard fixture == nil else { return }
+        for s in try Catalog.agents() {
             let last = ledger.index.cursor("ag/"+s.id)
             if s.running || (s.updated >= ledger.history.cutoff && s.updated >= last.offset) {
                 try autoreleasepool { try readAG(s.id) }
             }
         }
     }
-    private func readFile(_ url:URL) throws {
+    private func readFile(_ url: URL, snapshot: [String: String]? = nil) throws {
         guard let id = Rollout.thread(url) else { return }
         let fd = try Rollout.openFile(url)
         defer { close(fd) }
-        let current = catalog.path(id)
+        let current = try catalog.path(id, in: snapshot)
         let path = !current.isEmpty && current != url.path ? "part/"+url.lastPathComponent : "codex/"+id
         var c = ledger.index.cursor(path)
         let old = c

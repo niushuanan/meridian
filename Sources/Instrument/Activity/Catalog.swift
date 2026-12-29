@@ -1,31 +1,48 @@
 import Foundation
 
-// Token ingestion tracks the most recent files and active billing sources.
+// A watch list is only a hint. A live rollout must use the current path even while a refresh is pending.
 final class Catalog {
     private let state: Database?
-    init(local: Bool = true) { state = local ? try? Database(.threads) : nil }
-    private(set) var agents = [(id: String, updated: UInt64, running: Bool)]()
     private(set) var recentFiles = [String]()
-    private var plain = [(id: String, file: String)]()
 
-    func refresh(includeAgents: Bool = true) throws {
-        if let state {
+    init(_ state: Database?) { self.state = state }
+
+    func refresh() throws {
+        guard let state else { return }
+        try state.changed {
             defer { state.releaseMemory() }
-            try state.changed {
-                var recent = [String]()
-                try state.query("SELECT rollout_path FROM threads WHERE rollout_path LIKE '%.jsonl' ORDER BY updated_at_ms DESC LIMIT 8") {
-                    let path = $0.text(0)
-                    if Rollout.allowed(URL(fileURLWithPath: path)) { recent.append(path) }
-                }
-                recentFiles = recent
-                plain.removeAll(keepingCapacity: true)
-                try state.query("SELECT id,rollout_path FROM threads WHERE rollout_path LIKE '%.jsonl' ORDER BY id") {
-                    plain.append(($0.text(0), $0.text(1)))
-                }
+            var recent = [String]()
+            try state.query("SELECT rollout_path FROM threads WHERE rollout_path LIKE '%.jsonl' ORDER BY updated_at_ms DESC LIMIT 8") {
+                let path = $0.text(0)
+                if Rollout.allowed(URL(fileURLWithPath: path)) { recent.append(path) }
             }
+            recentFiles = recent
         }
-        guard includeAgents, Input.summaries.url.exists else { return }
-        agents = try Database.readSQLite(.summaries) { ag in
+    }
+
+    // Bulk reads are cheaper during catch-up. Release the table as soon as the walk ends.
+    func threadPaths() throws -> [String: String] {
+        guard let state else { return [:] }
+        defer { state.releaseMemory() }
+        var files = [String: String]()
+        try state.query("SELECT id, rollout_path FROM threads WHERE rollout_path LIKE '%.jsonl'") {
+            files[$0.text(0)] = $0.text(1)
+        }
+        return files
+    }
+
+    func path(_ id: String, in snapshot: [String: String]? = nil) throws -> String {
+        if let snapshot { return snapshot[id] ?? "" }
+        var file = ""
+        try state?.query("SELECT rollout_path FROM threads WHERE id = ? AND rollout_path LIKE '%.jsonl'", binding: id) {
+            file = $0.text(0)
+        }
+        return file
+    }
+
+    static func agents() throws -> [(id: String, updated: UInt64, running: Bool)] {
+        guard Input.summaries.url.exists else { return [] }
+        return try Database.readSQLite(.summaries) { ag in
             var rows = [(String, UInt64, Bool)]()
             try ag.query("""
                 SELECT conversation_id, CAST(strftime('%s',last_modified_time) AS INTEGER)*1000,
@@ -35,10 +52,5 @@ final class Catalog {
             }
             return rows
         }
-    }
-
-    func path(_ id: String) -> String {
-        let i = plain.lower { $0.id < id }
-        return i < plain.count && plain[i].id == id ? plain[i].file : ""
     }
 }
