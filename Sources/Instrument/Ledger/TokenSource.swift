@@ -64,7 +64,9 @@ package actor TokenSource {
         names = history?.clients ?? Self.clients
         local = []
         if online && samples.allSatisfy({ $0.date == today }) { return }
-        let dashboard = report.flatMap { try? DailyReport.read($0, clientTotalsOnly: clientTotalsOnly) }
+        let dashboard = report.flatMap {
+            try? DailyReport.recent($0, after: lock, clientTotalsOnly: clientTotalsOnly, cache: cache)
+        }
         var dates = samples.map(\.date)
         for day in dashboard?.days ?? [] where day > lock && day <= today && !dates.contains(day) { dates.append(day) }
         for date in dates.sorted() {
@@ -110,6 +112,26 @@ package actor TokenSource {
 }
 
 extension DailyReport {
+    private struct Unlocked: Codable {
+        let after: String
+        let report: DailyReport
+    }
+
+    // The offline report is a column store. Closed dates already come from Locked.
+    static func recent(_ url: URL, after lock: String, clientTotalsOnly: Bool, cache: URL) throws -> Self {
+        if clientTotalsOnly || lock.isEmpty { return try read(url, clientTotalsOnly: clientTotalsOnly) }
+        let disk = LedgerCache<Unlocked>(cache.appending(path: "recent.json"), inputs: [FileStamp(url)])
+        if let saved = disk.read(), saved.after == lock { return saved.report }
+        let source = try read(url, clientTotalsOnly: false)
+        let start = source.days.firstIndex { $0 > lock } ?? source.days.count
+        guard start > 0 else { return source }
+        func suffix(_ series: Series) -> Series { series.mapValues { Array($0.dropFirst(start)) } }
+        let report = Self(days: Array(source.days.dropFirst(start)), modelCatalog: source.modelCatalog,
+                          dailyModels: source.dailyModels.mapValues(suffix), dailyClients: source.dailyClients.mapValues(suffix))
+        disk.save(Unlocked(after: lock, report: report))
+        return report
+    }
+
     // The resident needs only per-client totals. DSH emits them before the large model series.
     // A changed key order or pretty-printed report falls back to the ordinary full decoder.
     static func read(_ url: URL, clientTotalsOnly: Bool) throws -> DailyReport {

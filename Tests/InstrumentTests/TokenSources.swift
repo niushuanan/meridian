@@ -42,10 +42,10 @@ extension Core {
         equal(prices.find("runtime")?.input, 2)
         equal(prices.find("gemini-4-neon")?.input, 3)
         equal(prices.find("gemini-4-hydrogen-tiered-high")?.input, 1.5)
-        let series = #"{"inputTokens":[100],"cacheReadTokens":[8],"cacheWriteTokens":[12],"calls":[2],"cost":[3]}"#
+        let series = #"{"inputTokens":[1,100],"cacheReadTokens":[0,8],"cacheWriteTokens":[0,12],"calls":[1,2],"cost":[0,3]}"#
         let reportURL = folder.appending(path: dsh + "a/dashboard.data.json")
         let reportData = """
-        {"days":["\(date)"],"modelCatalog":[{"model":"\(model)","provider":"openai","client":"codex","label":"\(model)"}],
+        {"days":["\(yesterday)","\(date)"],"modelCatalog":[{"model":"\(model)","provider":"openai","client":"codex","label":"\(model)"}],
         "dailyClients":{"codex":\(series)},"dailyModels":{"\(model)":\(series)}}
         """
         try Data(reportData.utf8).write(to: reportURL)
@@ -53,6 +53,11 @@ extension Core {
         equal(compact.dailyModels.isEmpty, true)
         let full = try DailyReport.read(reportURL, clientTotalsOnly: false)
         equal(full.dailyModels.count, 1)
+        for _ in 0..<2 {
+            let openDays = try DailyReport.recent(reportURL, after: yesterday, clientTotalsOnly: false, cache: folder.ledgerCache)
+            equal(openDays.days, [date])
+            equal(openDays.day(date, through: ms)?.lines.first?.usage, full.day(date, through: ms)?.lines.first?.usage)
+        }
         let slot = (0..<24).map { ["tokens": $0 == 2 ? 120 : 0] }
         let hourly: [String: Any] = ["date": date, "hours": ["codex": slot], "totals": ["codex": ["tokens": 120]],
                                      "observedThrough": ms]

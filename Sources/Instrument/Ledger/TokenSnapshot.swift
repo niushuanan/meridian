@@ -203,8 +203,8 @@ package struct ActiveSlot: Decodable, Sendable {
     package func directory(_ folder: URL) -> URL { folder.appending(path: slot) }
 }
 
-package struct DailyReport: Decodable, Sendable {
-    struct Model: Decodable { let model, provider, client, label: String }
+package struct DailyReport: Codable, Sendable {
+    struct Model: Codable { let model, provider, client, label: String }
     typealias Series = [String: [Double?]]
     package let days: [String]
     let modelCatalog: [Model]
