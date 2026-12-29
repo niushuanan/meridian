@@ -16,7 +16,8 @@ struct DecisionDrawer: View {
                 StageCaption(stage: item.latest.stage)
                 WorkBadge(state: item.state)
                 ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情")
-            }.padding(.horizontal, 18).frame(height: Theme.headerHeight).ruled()
+            }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
+                .background { WindowHandle() }.ruled()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(item.title).ui(17, .semibold).fixedSize(horizontal: false, vertical: true)

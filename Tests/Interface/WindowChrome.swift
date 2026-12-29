@@ -97,6 +97,44 @@ extension InterfaceChecks {
             try checkHeader(window, collapsed: false)
             print("PASS Chrome · \(size) · 44pt / 22pt · four pages, search, switcher, both toggle paths, full timeline")
         }
+
+        // Keep the decision card and today's completed row in view together at 960×640.
+        model.delivery.project = "Limix"
+        try await clickTop("时间线")
+        try await checkDrawer(window, model.delivery)
+        try await Capture.click(window, "expand-work-0")
+        try await Capture.click(window, "today-fold")
+        for collapsed in [true, false] {
+            try await clickTop("sidebar-toggle")
+            try require(model.sidebarCollapsed == collapsed && (Capture.frame(window, "broadcast-feed") != nil) == collapsed,
+                        "Timeline did not cross the compact breakpoint")
+            let card = try headerFrame(window, "expand-work-0")
+            try require(Capture.frame(window, "展开") == card, "Sidebar reopened a folded decision card")
+            try require(Capture.frame(window, "queue-work-5") != nil, "Sidebar hid today's completed work")
+        }
+        print("PASS Compact timeline · drawer drag area and dismissal · both folds survive sidebar toggles")
+    }
+
+    private func checkDrawer(_ window: NSWindow, _ state: DeliveryState) async throws {
+        try await Capture.click(window, "queue-work-0")
+        try await Capture.settle(window)
+        let drawer = try headerFrame(window, "decision-drawer")
+        let point = NSPoint(x: drawer.midX, y: window.frame.height - Theme.headerHeight / 2)
+        guard let root = window.contentView?.superview,
+              let handle = root.hitTest(root.convert(point, from: nil)) as? WindowHandle.Handle else {
+            throw Problem("Drawer header lost window dragging")
+        }
+        try require(handle.bounds.size == CGSize(width: drawer.width, height: Theme.headerHeight),
+                    "Drag area must cover only the drawer header")
+        try await Capture.click(window, "关闭任务详情")
+        try require(state.inspected == nil, "Drawer handle intercepted close")
+        try await Capture.settle(window)
+        try await Capture.click(window, "queue-work-0")
+        try await Capture.settle(window)
+        try require(state.inspected != nil, "Drawer did not reopen")
+        try await Capture.focusForGesture(window)
+        try await Capture.click(window, x: drawer.minX - 30, y: drawer.midY)
+        try require(state.inspected == nil, "Clicking the backdrop did not close the drawer")
     }
 
     private func checkSidebarPreference() throws {
