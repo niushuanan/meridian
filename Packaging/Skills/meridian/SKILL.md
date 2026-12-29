@@ -1,6 +1,6 @@
 ---
 name: meridian
-description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴验收图，也可查用量、内存、账号额度并按页面策略由 AI 自主操控切号。
+description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴验收图，也可查用量、内存、监控画板自主巡检上板，及按页面策略由 AI 自主操控切号。
 ---
 
 接到开发、调研、设计、文档或运维任务时，在下面四个节点打卡。纯问答、只读复审或禁用工具时跳过。只写一句真实进展，别贴日志、隐私或密钥。
@@ -23,7 +23,7 @@ description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴�
 ## 按需查询与渐进式披露
 
 - 任务用 `meridian work list --json`，播报用 `meridian work feed --hours 3`，周进展用 `meridian work stats --days 7` 或 `meridian digest week`，看板用 `meridian open pipeline`。
-- 监控画板写入用 `meridian board add --title "..." --env "线上主站" --kind frontend|backend --media "图|说明" --json`，查避坑记忆用 `meridian board memories --json`，完结采集用 `meridian board run-finish --id ID --count N`，打开画板用 `meridian open board`。
+- **监控画板（按需加载）**：执行定时/手动线上日志巡检、代码溯源、生图上板，或承接画板拍板任务时，**先读取同目录 `references/monitor-board.md`**，再发挥主观能动性自主排查并调用 `meridian board` 写入；打开画板用 `meridian open board`。
 - 用量用 `meridian token summary --range today --json`，内存用 `meridian memory --top 10 --json`。
 - 账号与策略用 `meridian accounts list --json`、`meridian accounts current --json`、`meridian accounts policy --json`；查单线程限额用 `meridian accounts check-limit --thread 线程ID --json`。
 - **账号切换（按需加载）**：遇到 Codex 额度耗尽、触达页面阈值，或需要切回官方号 / 评估中转兜底时，**先读取同目录 `references/account-switching.md`**，由外部 Antigravity 读取 Meridian 页面策略与实时状态自主决策并执行（运行中的 Codex 只查不切，不自行重启）。

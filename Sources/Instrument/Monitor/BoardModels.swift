@@ -38,7 +38,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var kind: BoardPinKind
     package var title, summary: String
     package var metrics: [BoardMetric]
-    package var evidence, proposal, modules, rawSample: String
+    package var evidence, origin, proposal, modules, rawSample: String
     package var media: [WorkMedia]
     package var status: BoardPinStatus
     package var declinedReason, userNote: String
@@ -48,7 +48,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
 
     package init(id: String, day: String, environment: String, kind: BoardPinKind, title: String,
                  summary: String = "", metrics: [BoardMetric] = [], evidence: String = "",
-                 proposal: String = "", modules: String = "", rawSample: String = "",
+                 origin: String = "", proposal: String = "", modules: String = "", rawSample: String = "",
                  media: [WorkMedia] = [], status: BoardPinStatus = .unread,
                  declinedReason: String = "", userNote: String = "",
                  linkedTaskID: String = "", conversationID: String = "",
@@ -56,16 +56,42 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
                  createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id; self.day = day; self.environment = environment; self.kind = kind
         self.title = title; self.summary = summary; self.metrics = metrics
-        self.evidence = evidence; self.proposal = proposal; self.modules = modules; self.rawSample = rawSample
+        self.evidence = evidence; self.origin = origin; self.proposal = proposal; self.modules = modules; self.rawSample = rawSample
         self.media = media; self.status = status; self.declinedReason = declinedReason
         self.userNote = userNote; self.linkedTaskID = linkedTaskID; self.conversationID = conversationID
         self.posX = posX; self.posY = posY; self.createdAt = createdAt; self.updatedAt = updatedAt
     }
 
+    package init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        day = try c.decode(String.self, forKey: .day)
+        environment = try c.decode(String.self, forKey: .environment)
+        kind = try c.decode(BoardPinKind.self, forKey: .kind)
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        metrics = try c.decodeIfPresent([BoardMetric].self, forKey: .metrics) ?? []
+        evidence = try c.decodeIfPresent(String.self, forKey: .evidence) ?? ""
+        origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? ""
+        proposal = try c.decodeIfPresent(String.self, forKey: .proposal) ?? ""
+        modules = try c.decodeIfPresent(String.self, forKey: .modules) ?? ""
+        rawSample = try c.decodeIfPresent(String.self, forKey: .rawSample) ?? ""
+        media = try c.decodeIfPresent([WorkMedia].self, forKey: .media) ?? []
+        status = try c.decodeIfPresent(BoardPinStatus.self, forKey: .status) ?? .unread
+        declinedReason = try c.decodeIfPresent(String.self, forKey: .declinedReason) ?? ""
+        userNote = try c.decodeIfPresent(String.self, forKey: .userNote) ?? ""
+        linkedTaskID = try c.decodeIfPresent(String.self, forKey: .linkedTaskID) ?? ""
+        conversationID = try c.decodeIfPresent(String.self, forKey: .conversationID) ?? ""
+        posX = try c.decodeIfPresent(Double.self, forKey: .posX) ?? 0.52
+        posY = try c.decodeIfPresent(Double.self, forKey: .posY) ?? 0.44
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+    }
+
     package var record: [String: Any] {
         ["id": id, "day": day, "environment": environment, "kind": kind.rawValue, "kindLabel": kind.label,
          "title": title, "summary": summary, "metrics": metrics.map(\.record), "evidence": evidence,
-         "proposal": proposal, "modules": modules, "rawSample": rawSample,
+         "origin": origin, "proposal": proposal, "modules": modules, "rawSample": rawSample,
          "media": media.map { ["path": $0.path, "caption": $0.caption, "kind": $0.kind.rawValue] },
          "status": status.rawValue, "statusLabel": status.label, "declinedReason": declinedReason,
          "userNote": userNote, "linkedTaskID": linkedTaskID, "conversationID": conversationID,
@@ -108,6 +134,7 @@ package struct BoardPinInput: Sendable {
     package var summary = ""
     package var metrics = [BoardMetric]()
     package var evidence = ""
+    package var origin = ""
     package var proposal = ""
     package var modules = ""
     package var rawSample = ""

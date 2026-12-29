@@ -24,6 +24,7 @@ extension Meridian {
                 return m
             }
             input.evidence = args["evidence"] ?? ""
+            input.origin = args["origin"] ?? ""
             input.proposal = args["proposal"] ?? ""
             input.modules = args["modules"] ?? ""
             input.rawSample = args["raw-sample"] ?? ""

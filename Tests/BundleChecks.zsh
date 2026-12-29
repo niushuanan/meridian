@@ -14,6 +14,7 @@ templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"
 /usr/bin/cmp -s Packaging/Skills/meridian/references/account-switching.md "$bundle/Contents/Resources/Skills/meridian/references/account-switching.md"
+/usr/bin/cmp -s Packaging/Skills/meridian/references/monitor-board.md "$bundle/Contents/Resources/Skills/meridian/references/monitor-board.md"
 [[ ! -e "$bundle/Contents/Resources/Skills/antigravity/meridian_quota_recover.py" ]]
 codesign --verify --strict "$bundle/Contents/Helpers/MeridianDashboard"
 for binary in "$release" "$cli"; do

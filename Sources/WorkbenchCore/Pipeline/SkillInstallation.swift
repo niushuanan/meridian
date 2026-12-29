@@ -18,7 +18,7 @@ package struct SkillInstallation: Sendable {
     }
 
     private func files(_ client: WorkClient) -> [String] {
-        ["SKILL.md", "references/account-switching.md"]
+        ["SKILL.md", "references/account-switching.md", "references/monitor-board.md"]
     }
 
     private func retiredFiles(_ client: WorkClient) -> [String] {

@@ -28,6 +28,7 @@ struct BoardPinSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(pin.title).ui(17, .semibold).fixedSize(horizontal: false, vertical: true)
                     evidenceBlock
+                    if !pin.origin.isEmpty { originBlock }
                     visualStage
                     if showRawSample && !pin.rawSample.isEmpty {
                         Text(pin.rawSample).ui(11.5, .regular, Theme.control)
@@ -93,6 +94,19 @@ struct BoardPinSheet: View {
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .insetWell(radius: 10, color: Theme.inset)
+    }
+
+    private var originBlock: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("代码溯源")
+                .ui(11, .medium, Theme.control).padding(.horizontal, 7).frame(height: 21)
+                .insetWell(radius: 5, color: Theme.inset)
+            Text(pin.origin).ui(12.5, .regular, Theme.ink2).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surfaceCard(radius: 10)
     }
 
     @ViewBuilder
