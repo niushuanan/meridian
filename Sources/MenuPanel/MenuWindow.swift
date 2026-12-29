@@ -33,6 +33,11 @@ import AppKit
     }
 
     override package var canBecomeKey: Bool { true }
+    override package func close() {
+        panel.cancelFinish()
+        super.close()
+    }
+
     // The shadow can extend behind the menu bar. Keep the visible content anchored.
     override package func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
@@ -66,10 +71,9 @@ import AppKit
             if event.keyCode == 53 { close(); return }
             if panel.performKeyEquivalent(with: event) { return }
         }
-        if (event.type == .leftMouseDown || event.type == .rightMouseDown),
-           !surface.frame.contains(event.locationInWindow) {
-            close()
-            return
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            guard surface.frame.contains(event.locationInWindow) else { close(); return }
+            if contentView?.hitTest(event.locationInWindow) === panel { panel.cancelFinish() }
         }
         super.sendEvent(event)
     }

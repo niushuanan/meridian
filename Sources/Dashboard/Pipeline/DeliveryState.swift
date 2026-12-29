@@ -18,14 +18,13 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var data = FactorySnapshot() {
         didSet {
             if !project.isEmpty && !data.projects.contains(project) { project = projectName(project) }
+            if let id = finishPrompt?.id { finishPrompt = activeTask(id) }
         }
     }
     var installed = [WorkClient]()
     var now: Date
     var tab = DeliveryTab.timeline {
-        didSet {
-            if tab != oldValue { resetQueue() }
-        }
+        didSet { if tab != oldValue { resetQueue() } }
     }
     var project = "" {
         didSet {
@@ -35,6 +34,8 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var filter: WorkState?
     var selected: String?
     var preview: MediaPreview?
+    private(set) var finishPrompt: WorkItem?
+    private(set) var finishing = false
     var windowVisible = true {
         didSet { if !windowVisible { preview?.player.suspend() } }
     }
@@ -127,12 +128,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             guard !Task.isCancelled else { return }
             // A digest can show a working step from a task completed on a later day.
             func justFinished(_ id: String) -> Bool {
-                snapshot.tasks.contains { $0.id == id && $0.state == .done } &&
-                    data.tasks.contains { $0.id == id && $0.state != .done }
+                activeTask(id) != nil && snapshot.tasks.contains { $0.id == id && $0.state == .done }
             }
-            if let selected, tab == .factory || tab == .timeline, justFinished(selected) {
-                self.selected = nil
-            }
+            if let selected, tab == .factory || tab == .timeline, justFinished(selected) { self.selected = nil }
             if let preview {
                 if justFinished(preview.item.id) {
                     dismissPreview()
@@ -170,14 +168,26 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         }
     }
 
-    func canFinish(_ item: WorkItem) -> Bool {
-        // A past summary can still show a question that has since been resolved.
-        item.state != .done && (tab != .digest || data.tasks.contains { $0.id == item.id && $0.state != .done })
+    private func activeTask(_ id: String) -> WorkItem? {
+        data.tasks.first { $0.id == id && $0.state != .done }
     }
 
-    func finish(_ item: WorkItem) {
-        guard let ledger, canFinish(item) else { return }
+    func canFinish(_ item: WorkItem) -> Bool {
+        item.state != .done && (tab != .digest || activeTask(item.id) != nil)
+    }
+
+    func requestFinish(_ item: WorkItem) {
+        guard ledger != nil, !finishing else { return }
+        finishPrompt = activeTask(item.id)
+    }
+
+    func cancelFinish() { if !finishing { finishPrompt = nil } }
+
+    func confirmFinish() {
+        guard let ledger, let item = finishPrompt, !finishing else { return }
+        finishing = true
         Task {
+            defer { finishing = false; finishPrompt = nil }
             do {
                 try await ledger.finish(item.id)
                 if preview?.item.id == item.id { dismissPreview() }

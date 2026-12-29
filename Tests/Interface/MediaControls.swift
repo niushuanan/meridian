@@ -70,10 +70,26 @@ extension InterfaceChecks {
         try await press("\u{1b}", 53)
         try require(state.preview == nil && state.selected == saved.taskID, "Esc 误关了详情")
         try await Capture.openMedia(window, state, "gallery-0")
+        let reviewing = state.preview
         try await Capture.click(window, "media-finish")
+        try require(state.finishPrompt?.id == saved.taskID && Capture.frame(window, "finish-confirm-dialog") != nil &&
+                    state.preview === reviewing, "收工确认未浮在验收预览上")
+        try await press("\u{f703}", 124)
+        try require(reviewing?.index == 0, "确认框下的验收图被切换")
+        try await press("\u{1b}", 53)
+        try require(try ledger.histories() == [[saved]] && state.finishPrompt == nil && state.preview === reviewing &&
+                    state.selected == saved.taskID && state.queue.first?.id == saved.taskID, "Esc 误收工或关掉了预览")
+        try await Capture.click(window, "media-finish")
+        try await Capture.click(window, "close-media")
+        try require(try ledger.histories() == [[saved]] && state.finishPrompt == nil && state.preview === reviewing,
+                    "遮罩点击穿透到验收预览或写入了收工记录")
+        try await Capture.click(window, "media-finish")
+        try await Capture.click(window, "confirm-finish")
         await state.reload().value
-        try require(state.preview == nil && state.selected == nil && state.history.first?.media == saved.media &&
-                    state.history.first?.events.count == 2, "验收收工没有保留附件或关闭预览")
+        try require(state.finishPrompt == nil && state.preview == nil && state.selected == nil && state.queue.isEmpty &&
+                    state.history.first?.media == saved.media && state.history.first?.events.count == 2 &&
+                    state.launch?.title == "已标记收工" && Capture.frame(window, "launch-toast") != nil,
+                    "验收收工未保留附件、关闭预览或显示提示")
         try await Capture.click(window, "历史交付")
         try await Capture.click(window, "history-" + saved.taskID)
         try await Capture.settle(window)
@@ -119,17 +135,25 @@ extension InterfaceChecks {
         input.title = "另一项任务"
         input.media = []
         try ledger.append(input)
-        let state = Workspace(profile: nil, root: root).delivery
+        let model = Workspace(profile: nil, root: root)
+        model.navigate(.pipeline)
+        let state = model.delivery
         await state.reload().value
         state.project = "nova-chat"
         state.showTask("a")
         guard let original = state.inspected else { throw Problem("找不到原任务") }
+        state.requestFinish(original)
+        model.navigate(.token)
+        try require(state.finishPrompt == nil, "离开流水线后仍有收工确认框")
+        model.navigate(.pipeline)
         state.present(original, file: first.media[0])
         state.showTask("b")
         try require(state.preview == nil && state.selected == "b", "同项目切任务时残留旧灯箱")
         state.showTask("a")
         state.filter = .working
         state.present(original, file: first.media[0])
+        state.requestFinish(original)
+        try require(state.finishPrompt?.id == first.taskID, "未进入待确认状态")
         let preview = state.preview
         input.id = "c"
         input.project = "NovaChat"
@@ -144,11 +168,12 @@ extension InterfaceChecks {
         revision.rework = true
         let extra = try ledger.append(revision)
         await state.reload().value
-        try require(state.preview?.item.media == first.media + extra.media && state.preview?.current == first.media[0],
-                    "返工后未更新附件或切走了当前图")
+        try require(state.preview?.item.media == first.media + extra.media && state.preview?.current == first.media[0] &&
+                    state.finishPrompt?.latest.id == extra.id, "返工后未更新附件和收工对象，或切走了当前图")
         try await ledger.finish("a")
         await state.reload().value
-        try require(state.preview == nil && state.selected == nil, "后台收工未收起当前验收")
+        try require(state.preview == nil && state.selected == nil && state.finishPrompt == nil && state.launch == nil,
+                    "后台收工未收起当前验收和确认框，或误报了手动收工")
         state.tab = .digest
         state.present(original, file: first.media[0])
         try ledger.append(input)
