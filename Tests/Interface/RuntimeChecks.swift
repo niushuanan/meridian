@@ -8,6 +8,16 @@ extension InterfaceChecks {
         let root = work.appending(path: "visibility")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let vault = root.appending(path: "Accounts")
+        try PrivateFile.directory(vault)
+        let ticket = Reservation(from: nil, target: "saved", reopen: false, relay: nil)
+        try PrivateFile.replace(vault.appending(path: "pending.json"), with: JSONEncoder().encode(ticket))
+        let silent = Workspace(profile: root, root: root)
+        silent.setWindowVisible(false)
+        await silent.start()
+        silent.stop()
+        try require(silent.accounts.pending == ticket.target && silent.accounts.awaitingList,
+                    "Silent launch missed a reservation or loaded the full account list")
         var empty = Bytes()
         empty.put("2026-12-15")
         empty.put(UInt32(0))

@@ -35,6 +35,7 @@ import MenuPanel
         guard !sample, !running else { return }
         running = true
         delivery.start()
+        if !delivery.windowVisible { accounts.pending = await accounts.coordinator?.pending ?? "" }
         accounts.reservationChanged = { [weak self] in self?.scheduleClock() }
         updateActivity()
         if delivery.windowVisible { readAccounts() }
