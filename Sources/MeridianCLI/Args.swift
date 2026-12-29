@@ -4,7 +4,7 @@ struct Args {
     static let commands = [
         "status": [""], "memory": [""], "mcp": [""], "ask": [""], "run": [""],
         "token": ["summary", "models", "forecast"],
-        "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit", "auto-switch"],
+        "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit"],
         "work": ["update", "done", "list", "feed", "stats"],
         "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect"],
         "digest": ["day", "week", "month"],
@@ -24,7 +24,6 @@ struct Args {
     meridian accounts policy [--switch-mode confirm|restart|later] [--auto-switch on|off] [--threshold 0-99]
                              [--account-floor ID:0-99] [--relay-fallback on|off] [--preferred-relay ID]
     meridian accounts check-limit --thread ID
-    meridian accounts auto-switch [--thread ID] [--dry-run] [--force] [--allow-relay] [--no-restart]
     meridian work update [--id ID] [--project 产品或项目名] --title 任务 --client antigravity|codex|claude-code|dsh
         [--conversation ID] [--conversation-title 标题] [--state working|needs_you|blocked|done|paused]
         [--stage code|check|deploy|verify|ok|tokyo|ci|other] [--step 步骤] [--step-outcome active|done|rejected|waiting] [--progress 0-100] [--note 进展]
@@ -74,7 +73,6 @@ struct Args {
         case "accounts.policy": keys = ["auto-switch", "relay-fallback", "preferred-relay", "switch-mode",
                                         "threshold", "account-floor"]
         case "accounts.switch": flags = ["restart", "later", "no-restart", "confirm-new-thread", "restore-official", "dry-run"]
-        case "accounts.auto-switch": keys = ["thread"]; flags = ["force", "allow-relay", "dry-run", "no-restart"]
         case "accounts.check-limit": keys = ["thread"]
         case "ask", "run":
             keys = ["model", "effort", "session"]

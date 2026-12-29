@@ -8,11 +8,7 @@ extension Core {
         defer { try? FileManager.default.removeItem(at: f.root) }
         let active = try store.storeCurrent(), file = try f.desktopLimit()
         try store.updateSettings { $0.autoSwitchOnLimit = true; $0.switchThresholdPercent = 10 }
-        let reader = QuotaReader(store, transport: { _ in
-            let body = #"{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":92}}}"#
-            return QuotaResponse(Data(body.utf8), 200)
-        })
-        let engine = AutoSwitcher(store, coordinator: SwitchCoordinator(store, running: { false }), reader: reader)
+        let engine = AutoSwitcher(store)
         func check() throws -> LimitCheck { try engine.checkLimit(threadID: "desktop") }
         let start = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#
         let close = #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"latest"}}"#
@@ -42,17 +38,10 @@ extension Core {
         try Data(("{\"timestamp\":\"\(earlier)\"," + finish.dropFirst()).utf8).write(to: file)
         equal(try check().needsQuotaCheck, false)
         try Data(finish.utf8).write(to: file)
-        do {
-            _ = try await engine.autoSwitch(threadID: "desktop", dryRun: true)
-            throw Problem("Preview fetched the quota")
-        } catch let error as SwitchFailure { equal(error.code, "not_limited") }
+        equal(try check().needsQuotaCheck, true)
+        equal(try check().triggerReason, "none")
         equal(store.quotaAllowed(active, now: Date()), true)
-        let result = try await engine.autoSwitch(threadID: "desktop", noRestart: true)
-        equal(result.target, f.bobID)
-        equal(result.check.remaining, 8)
-        equal(result.nextAction, "ready_for_next_task")
-        equal(store.quotaAllowed(active, now: Date()), false)
-        print("PASS Turn completion · quota failure, overload, safety, history, new turn, 12% to 8% and offline preview")
+        print("PASS Turn completion · quota failure, overload, safety, history, new turn, threshold and stale check")
     }
 
     func testAutoSwitchThresholds() async throws {
@@ -82,69 +71,48 @@ extension Core {
             INSERT INTO thread_turns VALUES ('stop','t',1,'interrupted','{"message":"usage limit reached"}');
             INSERT INTO thread_turns VALUES ('running','t',1,'inProgress',NULL);
             """)
-        let reader = QuotaReader(store, transport: { _ in
-            let body = #"{"rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":80}}}"#
-            return QuotaResponse(Data(body.utf8), 200)
-        })
-        let engine = AutoSwitcher(store, coordinator: SwitchCoordinator(store, running: { false }), reader: reader)
-        func refuse(_ id: String, _ code: String = "not_limited") async throws {
-            do {
-                _ = try await engine.autoSwitch(threadID: id, dryRun: true)
-                throw Problem("Unexpected automatic switch for \(id)")
-            } catch let error as SwitchFailure { equal(error.code, code) }
+        let engine = AutoSwitcher(store)
+        func noTrigger(_ id: String) throws {
+            let result = try engine.checkLimit(threadID: id)
+            try require(!result.limitExceeded && !result.thresholdReached, "Unexpected trigger for \(id)")
         }
 
         try store.cache(Quota([.init(18000, remaining: 0)]), for: active)
-        try await refuse("done")
+        try noTrigger("done")
         try store.updateSettings { $0.switchThresholdPercent = 10 }
         equal(try engine.checkLimit(threadID: "done").thresholdReached, true)
         try store.cache(Quota([.init(18000, remaining: 95), .init(604800, remaining: 20)]), for: active)
-        try await refuse("done")
+        try noTrigger("done")
         try store.updateSettings { $0.accountQuotaFloors = [active: 20, f.bobID: 68] }
         let check = try engine.checkLimit(threadID: "done")
         equal(check.effectiveThreshold, 20)
         equal(check.limitExceeded, false)
         equal(check.triggerReason, "threshold_reached")
-        for id in ["busy", "safe", "stop", "running", "unknown"] { try await refuse(id) }
+        for id in ["busy", "safe", "stop", "running", "unknown"] { try noTrigger(id) }
         let rollout = try f.desktopLimit()
         let closing = #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"latest"}}"#
         let aborted = #"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"latest"}}"#
         try Data((aborted + "\n" + closing).utf8).write(to: rollout)
-        try await refuse("desktop")
+        try noTrigger("desktop")
         try Data(closing.utf8).write(to: rollout)
         try f.sql(f.history, "UPDATE thread_turns SET status='failed',error_json='{\"message\":\"servers overloaded\"}' WHERE thread_id='desktop'")
-        try await refuse("desktop")
-        try await refuse("done", "no_available_quota")
-        let relay = try await engine.autoSwitch(threadID: "done", dryRun: true, allowRelayOverride: true)
-        equal(relay.target, "other")
-        equal(relay.nextAction, "ready_for_next_task")
+        try noTrigger("desktop")
         equal(try engine.checkLimit(threadID: f.thread).triggerReason, "limit_exceeded")
-        try store.updateSettings { $0.switchThresholdPercent = 68; $0.accountQuotaFloors[f.bobID] = 0 }
-        try await refuse(f.thread, "no_available_quota")
-        try store.updateSettings { $0.switchThresholdPercent = 10 }
-        let preview = try await engine.autoSwitch(threadID: "done", dryRun: true)
-        equal(preview.target, f.bobID)
-        equal(preview.switched, false)
         equal(try PrivateFile.read(store.auth), f.alice)
 
         try store.cache(Quota([.init(18000, remaining: 0, reset: .distantPast),
                                .init(3600, remaining: 0), .init(604800, remaining: 21)]), for: active)
-        try await refuse("done")
+        try noTrigger("done")
         try store.cache(Quota([.init(18000, remaining: 0, reset: .distantPast)]), for: active)
         equal(try engine.checkLimit(threadID: "done").needsQuotaCheck, true)
-        try await refuse("done")
-        equal(store.quotaAllowed(active, now: Date()), true)
-        let switched = try await engine.autoSwitch(threadID: "done", noRestart: true)
-        equal(switched.check.thresholdReached, true)
+        equal(try await SwitchCoordinator(store, running: { false }).change(f.bobID, relay: false, mode: .confirm), .replaced(reopen: false))
         equal(try PrivateFile.read(store.auth), f.bob)
-        equal(store.quotaAllowed(active, now: Date()), false)
-        try await refuse(f.thread, "no_available_quota")
         try store.updateSettings { $0.accountQuotaFloors[f.bobID] = 12 }
         try store.backupSaved(active, remove: false)
         equal(try store.settings().floor(for: active), 20)
         try store.backupSaved(active, remove: true)
         equal(try store.settings().accountQuotaFloors, [f.bobID: 12])
-        print("PASS Thresholds · legacy policy, bounds, equality, both windows, exclusions, offline preview, current probe, cleanup")
+        print("PASS Thresholds · legacy policy, bounds, equality, both windows, exclusions, stale detection, cleanup")
         try await testActiveThreadAutoResume()
     }
 
@@ -276,12 +244,13 @@ extension Core {
         equal(await coordinator.lastResume.resumed + coordinator.lastResume.failed, [])
         _ = try await coordinator.cancel()
         equal(try await coordinator.change(f.bobID, relay: false, mode: .restart), .replaced(reopen: true))
-        let engine = AutoSwitcher(store, coordinator: coordinator)
-        let auto = try await engine.autoSwitch(threadID: "t-completed")
-        equal(auto.target, alice)
-        equal(auto.check.thresholdReached, true)
-        equal(auto.resume.resumed + auto.resume.failed, ["t-long", "t-live"])
-        precondition(!(auto.resume.resumed + auto.resume.failed).contains("t-completed"))
-        print("PASS Auto-resume · active detection, exclusions, queue CLI args, official switch order, relay skip, auto-switch coexistence")
+        equal(try await coordinator.change(f.bobID, relay: false, mode: .restart), .alreadyActive)
+        let engine = AutoSwitcher(store)
+        equal(try engine.checkLimit(threadID: "t-completed").thresholdReached, true)
+        equal(try await coordinator.change(alice, relay: false, mode: .restart), .replaced(reopen: true))
+        let resumed = await coordinator.lastResume
+        equal(resumed.resumed + resumed.failed, ["t-long", "t-live"])
+        precondition(!(resumed.resumed + resumed.failed).contains("t-completed"))
+        print("PASS Auto-resume · active detection, exclusions, queue CLI args, official switch order, relay skip, idempotent re-switch")
     }
 }

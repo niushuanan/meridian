@@ -47,6 +47,7 @@ extension Core {
         equal(limit.text("source"), "rollout")
         equal(limit.text("status"), "failed")
         equal(limit["limitExceeded"] as? Bool, true)
+        precondition(!limit.text("eventAt").isEmpty)
         let status = try run(["status"])
         equal(status.text("version"), "8.0")
         equal(status.number("todayToken"), 0)
@@ -61,7 +62,7 @@ extension Core {
         try run(["accounts", "refresh", f.bobID], 1)
         equal(try run(["accounts", "list"]).text("activeMode"), "official")
         equal(try run(["accounts", "check-limit", "--thread", f.thread])["limitExceeded"] as? Bool, true)
-        equal(try run(["accounts", "auto-switch", "--thread", f.thread], 4).text("code"), "policy_disabled")
+        try run(["accounts", "auto-switch", "--thread", f.thread], 2)
         equal(try run(["accounts", "switch", "Limix"], 4).text("code"), "confirmation_required")
         equal(try run(["accounts", "switch", "chat", "--confirm-new-thread"], 4).text("code"), "needs_proxy")
         try run(["accounts", "policy", "--auto-switch", "on", "--switch-mode", "confirm",
@@ -85,21 +86,34 @@ extension Core {
         equal(cards?.first?.number("effectiveThreshold"), 15)
         equal(cards?.last?.number("quotaFloor"), 68)
         equal(cards?.last?.number("effectiveThreshold"), 68)
-        equal(try run(["accounts", "auto-switch", "--thread", f.thread, "--dry-run"]).text("kind"), "relay")
         let cleared = try run(policy + ["--threshold", "0", "--account-floor", f.bobID + ":0"])
         equal(cleared["accountQuotaFloors"] as? [String: Int], [:])
-        let preview = try run(["accounts", "auto-switch", "--thread", f.thread, "--dry-run", "--allow-relay"])
+        let preview = try run(["accounts", "switch", f.bobID, "--dry-run"])
         equal(preview["switched"] as? Bool, false)
+        equal(preview["alreadyActive"] as? Bool, false)
         equal(preview.text("target"), f.bobID)
         equal(FileStamp(store.auth), original)
-        try run(["accounts", "switch", "Limix", "--confirm-new-thread", "--no-restart"])
-        equal(try run(["accounts", "current"]).text("mode"), "relay")
+        let toRelay = try run(["accounts", "switch", "Limix", "--confirm-new-thread", "--no-restart"])
+        equal(toRelay["switched"] as? Bool, true)
+        equal((toRelay["lastSwitch"] as? [String: Any])?.text("kind"), "relay")
+        let curRelay = try run(["accounts", "current"])
+        equal(curRelay.text("mode"), "relay")
+        equal((curRelay["lastSwitch"] as? [String: Any])?.text("to"), "limix")
         equal(FileStamp(store.auth), original)
+        let repeatRelay = try run(["accounts", "switch", "Limix", "--confirm-new-thread", "--no-restart"])
+        equal(repeatRelay["switched"] as? Bool, false)
+        equal(repeatRelay["alreadyActive"] as? Bool, true)
         try run(["accounts", "switch", "--restore-official", "--no-restart"])
         try require(try PrivateFile.read(store.config) == f.original, "CLI 还原配置有偏差。")
-        let switched = try run(["accounts", "auto-switch", "--thread", f.thread, "--no-restart"])
-        equal(switched.text("nextAction"), "resume_same_thread")
-        equal(try run(["accounts", "current"]).text("id"), f.bobID)
+        let switched = try run(["accounts", "switch", f.bobID, "--no-restart"])
+        equal(switched["switched"] as? Bool, true)
+        equal(switched["canResumeSameThread"] as? Bool, true)
+        let curBob = try run(["accounts", "current"])
+        equal(curBob.text("id"), f.bobID)
+        equal((curBob["lastSwitch"] as? [String: Any])?.text("to"), f.bobID)
+        let repeatBob = try run(["accounts", "switch", f.bobID, "--no-restart"])
+        equal(repeatBob["switched"] as? Bool, false)
+        equal(repeatBob["alreadyActive"] as? Bool, true)
         // The account fixture already contains real-format rollouts. They must never become tasks.
         try run(["work", "done", "--id", "missing", "--note", "收工啦。"], 1)
         equal(try run(["work", "list"]).number("count"), 0)
@@ -295,10 +309,20 @@ extension Core {
         equal(installed["codex"] as? Bool, true)
         equal(installed["antigravity"] as? Bool, true)
         let codex = f.root.appending(path: ".codex/skills/meridian")
+        let antigravity = f.root.appending(path: ".gemini/config/skills/meridian")
         let skill = codex.appending(path: "SKILL.md")
-        let shared = try Data(contentsOf: f.root.appending(path: ".gemini/config/skills/meridian/SKILL.md"))
+        let ref = codex.appending(path: "references/account-switching.md")
+        let shared = try Data(contentsOf: antigravity.appending(path: "SKILL.md"))
+        let sharedRef = try Data(contentsOf: antigravity.appending(path: "references/account-switching.md"))
         equal(try Data(contentsOf: skill), shared)
+        equal(try Data(contentsOf: ref), sharedRef)
         precondition(!codex.appending(path: "meridian_quota_recover.py").exists)
+        precondition(!antigravity.appending(path: "meridian_quota_recover.py").exists)
+        let legacy = antigravity.appending(path: "meridian_quota_recover.py")
+        try Data("旧脚本".utf8).write(to: legacy)
+        equal(try run(["skill", "check", "--target", "antigravity"], 3).text("code"), "skill_missing")
+        try run(["skill", "install", "--target", "antigravity"])
+        precondition(!legacy.exists)
         try Data("旧版".utf8).write(to: skill)
         equal(try run(["skill", "check", "--target", "all"], 3).text("code"), "skill_missing")
         try run(["skill", "check", "--target", "antigravity"])
@@ -310,41 +334,6 @@ extension Core {
         try FileManager.default.createDirectory(at: duplicate, withIntermediateDirectories: true)
         equal(try run(["skill", "check"], 4).text("code"), "duplicate_skill")
         equal(FileStamp(store.catalog.database), database)
-        if environment["MERIDIAN_RELEASE_BINARY"] != nil {
-            let controller = f.root.appending(path: ".gemini/config/skills/meridian/meridian_quota_recover.py")
-            try require(try Data(contentsOf: controller) == Data(contentsOf: Self.scratch.appending(path: controller.lastPathComponent)),
-                        "安装的切号脚本和源码不一致。")
-            try testSignedRecovery(binary, controller: controller)
-        }
-        print("PASS CLI · work update, handoff, feed, stats, summary, desktop task_complete, isolated binary, interactive DSH commands, statuses 0–4, no credentials, actual switch/restore, shared skill, repair and duplicate guard")
-    }
-
-    private func testSignedRecovery(_ binary: URL, controller: URL) throws {
-        let f = try RelayFixture(), store = f.store
-        defer { try? FileManager.default.removeItem(at: f.root) }
-        let active = try store.storeCurrent()
-        try store.cache(Quota([.init(18000, remaining: 0), .init(604800, remaining: 70)]), for: active)
-        try store.updateSettings { $0.autoSwitchOnLimit = true; $0.fallbackToRelay = true; $0.switchThresholdPercent = 15 }
-        try f.sql(f.history, """
-            INSERT INTO thread_turns VALUES ('busy', 'last', 1, 'failed', '{"message":"servers overloaded"}');
-            INSERT INTO thread_turns VALUES ('done', 'last', 1, 'completed', NULL);
-            """)
-        let child = Process(), pipe = Pipe()
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        child.arguments = ["QuotaRecoveryChecks.py", controller.path]
-        child.currentDirectoryURL = Self.scratch
-        child.environment = ["MERIDIAN_RELEASE_BINARY": binary.path, "MERIDIAN_TEST_HOME": f.root.path,
-                             "RECOVERY_THREAD": f.thread, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                             "HOME": f.root.path, "TMPDIR": FileManager.default.temporaryDirectory.path + "/",
-                             "PYTHONDONTWRITEBYTECODE": "1"]
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = pipe; child.standardError = pipe
-        try child.run()
-        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        child.waitUntilExit()
-        try require(child.terminationStatus == 0 && output.hasPrefix("PASS Quota recovery"), "外部限额恢复联测失败。")
-        try require(try PrivateFile.read(store.auth) == f.bob, "外部续跑没有保留目标官方登录。")
-        equal(store.discover().activeRelayID, "limix")
-        print("PASS Quota recovery · signed CLI, switch-only on completion, resume on limit, dry run, overload, simulated desktop and delivery")
+        print("PASS CLI · work update, handoff, feed, stats, summary, desktop task_complete, isolated binary, interactive DSH commands, statuses 0–4, no credentials, actual switch/restore/idempotent/lastSwitch, single progressive skill, repair and duplicate guard")
     }
 }

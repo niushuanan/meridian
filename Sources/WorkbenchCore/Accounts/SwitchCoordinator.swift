@@ -1,8 +1,9 @@
 import Foundation
+import Darwin
 import Instrument
 
 package enum SwitchOutcome: Sendable, Equatable {
-    case needsChoice, queued, replaced(reopen: Bool), cancelled
+    case needsChoice, queued, replaced(reopen: Bool), alreadyActive, cancelled
 }
 
 struct Reservation: Codable {
@@ -27,6 +28,7 @@ package actor SwitchCoordinator {
     private let quit: @MainActor @Sendable () throws -> Void
     private let reopen: @MainActor @Sendable () async throws -> Void
     private let autoResume: Bool
+    private let lockTimeout: Duration
     private let detect: (@MainActor @Sendable () -> [ActiveThread])?
     private let resume: (@Sendable ([ActiveThread]) -> ResumeReport)?
     package private(set) var lastResume = ThreadResumer.empty
@@ -36,18 +38,44 @@ package actor SwitchCoordinator {
         running = CodexClient.cliRunning
         quit = { try CodexClient.requestQuit() }
         reopen = { try await CodexClient.launchAndWait() }
-        autoResume = true; detect = nil; resume = nil
+        autoResume = true; lockTimeout = .seconds(30); detect = nil; resume = nil
     }
     package init(_ store: AccountStore, running: @escaping @Sendable () -> Bool,
          quit: @escaping @MainActor @Sendable () throws -> Void = {},
          reopen: @escaping @MainActor @Sendable () -> Void = {},
+         lockTimeout: Duration = .seconds(30),
          detectActive: (@MainActor @Sendable () -> [ActiveThread])? = nil,
          resumeActive: (@Sendable ([ActiveThread]) -> ResumeReport)? = nil) {
         self.store = store; self.running = running; self.quit = quit; self.reopen = reopen
+        self.lockTimeout = lockTimeout
         autoResume = false; detect = detectActive; resume = resumeActive
     }
 
     package var pending: String? { try? store.reservation()?.target }
+
+    private func acquireSwitchLock() async throws -> Int32? {
+        try PrivateFile.directory(store.vault)
+        let url = store.vault.appending(path: "switch.lock")
+        let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Problem("无法取得切号串行锁。") }
+        let deadline = ContinuousClock.now + lockTimeout
+        while true {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            if errno != EWOULDBLOCK || ContinuousClock.now >= deadline {
+                close(fd)
+                return nil
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    private func isAlreadyActive(_ id: String, relay: Bool) throws -> Bool {
+        let state = store.discover()
+        if relay { return state.activeRelayID == id }
+        guard state.activeRelayID == nil, let current = try store.diskLogin().credential else { return false }
+        let target = try store.credentials(id)
+        return target.identity.user == current.identity.user
+    }
 
     private func plan(_ id: String, relay: Bool, reopen: Bool) throws -> Reservation {
         try store.requireFileStorage()
@@ -91,6 +119,9 @@ package actor SwitchCoordinator {
     // A subprocess must finish the entire switch before the caller resumes the task.
     package func change(_ id: String, relay: Bool, mode: SwitchSettings.Mode) async throws -> SwitchOutcome {
         lastResume = ThreadResumer.empty
+        guard let lock = try await acquireSwitchLock() else { return .needsChoice }
+        defer { flock(lock, LOCK_UN); close(lock) }
+        if try isAlreadyActive(id, relay: relay) { return .alreadyActive }
         let item = try plan(id, relay: relay, reopen: mode == .restart)
         var active = [ActiveThread]()
         if running() {

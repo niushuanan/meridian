@@ -5,9 +5,11 @@ package struct LimitCheck: Sendable {
     package let status: String
     package let limitExceeded: Bool
     package let source: String
-    var completedAt: Date?
+    package var eventAt: Date?
+    package var completedAt: Date? { status == "completed" ? eventAt : nil }
     package var effectiveThreshold = 0
-    var remaining: Double?
+    package var remaining: Double?
+    package var quotaUpdatedAt: Date?
     var canCheckThreshold: Bool { status == "completed" && effectiveThreshold > 0 }
     package var needsQuotaCheck: Bool { canCheckThreshold && remaining == nil }
     package var thresholdReached: Bool {
@@ -24,7 +26,7 @@ struct LimitDetector {
     struct Turn {
         var id: String, status: String, error: [String: Any]
         var source = "history"
-        var completedAt: Date?
+        var eventAt: Date?
         // A closing task_complete must not turn a rejected or interrupted turn into success.
         var blocksSwitch: Bool {
             status == "interrupted" || (status == "failed" && !error.isEmpty && !LimitDetector.exhausted(error))
@@ -77,7 +79,7 @@ struct LimitDetector {
         latest = Self.merge(saved: latest, live: try tail(id))
         guard let turn = latest else { return LimitCheck(status: "unknown", limitExceeded: false, source: "none") }
         return LimitCheck(status: turn.status, limitExceeded: turn.status == "failed" && Self.exhausted(turn.error),
-                          source: turn.source, completedAt: turn.completedAt)
+                          source: turn.source, eventAt: turn.eventAt)
     }
 
     private func tail(_ id: String) throws -> Turn? {
@@ -96,7 +98,7 @@ struct LimitDetector {
         let length = try file.seekToEnd(), limit: UInt64 = 131072
         try file.seek(toOffset: length > limit ? length - limit : 0)
         let bytes = try file.read(upToCount: Int(limit)) ?? Data()
-        var turn: Turn?, completion = ""
+        var turn: Turn?, eventTime = ""
         for line in bytes.split(separator: 10) {
             guard let event = object(Data(line)), event.text("type") == "event_msg",
                   let payload = event["payload"] as? [String: Any] else { continue }
@@ -120,11 +122,14 @@ struct LimitDetector {
                                               payload["codex_error_info"] != nil) ? payload : [:])
             let next = Turn(id: turnID, status: status, error: error, source: "rollout")
             turn = Self.merge(saved: turn, live: next)
-            if status == "completed" { completion = event.text("timestamp") }
+            if ["completed", "failed", "interrupted"].contains(status) || type == "error" {
+                let ts = event.text("timestamp")
+                if !ts.isEmpty { eventTime = ts }
+            }
         }
-        if turn?.status == "completed" {
-            let style = Date.ISO8601FormatStyle(includingFractionalSeconds: completion.contains("."))
-            turn?.completedAt = (try? Date(completion, strategy: style)) ?? FileStamp(url).map {
+        if let status = turn?.status, ["completed", "failed", "interrupted"].contains(status) {
+            let style = Date.ISO8601FormatStyle(includingFractionalSeconds: eventTime.contains("."))
+            turn?.eventAt = (try? Date(eventTime, strategy: style)) ?? FileStamp(url).map {
                 Date(timeIntervalSince1970: Double($0.seconds) + Double($0.nanos) / 1e9)
             }
         }

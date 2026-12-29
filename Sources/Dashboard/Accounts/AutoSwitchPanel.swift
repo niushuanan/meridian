@@ -19,7 +19,7 @@ struct AutoSwitchPanel: View {
                 ToggleSwitch(title: "自动切号", value: Binding(
                     get: { state.settings.autoSwitchOnLimit },
                     set: { value in state.updatePolicy { $0.autoSwitchOnLimit = value } }))
-                Text(enabled ? "剩余额度触达阈值或耗尽时，优先切至可用官方账号" : "开启后由 Antigravity 在任务结束时检查额度")
+                Text(enabled ? "由 Antigravity 按此策略判断，优先切至官方号" : "开启后由 Antigravity 读取本页策略自主切号")
             }
             VStack(alignment: .leading, spacing: 10) {
                 Hairline()
@@ -78,7 +78,7 @@ struct AutoSwitchPanel: View {
                     }.scrollBounceBehavior(.basedOnSize).frame(height: CGFloat(min(cards.count, 4)) * 42)
                 }
             }.insetWell(radius: 8).hairline(radius: 8)
-            Text("按全局阈值与单号下限的较高值保护，选号自动跳过未达标账号").ui(10.5, .regular, Theme.control)
+            Text("按全局与单号较高值保护，AI 选号时跳过未达标账号").ui(10.5, .regular, Theme.control)
         }
     }
 

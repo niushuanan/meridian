@@ -1,6 +1,13 @@
 import Foundation
 import Instrument
 
+package struct LastSwitch: Codable, Sendable, Equatable {
+    package let at: Date
+    package let kind: String
+    package let from: String
+    package let to: String
+}
+
 extension AccountStore {
     struct DiskLogin {
         let raw: Data?
@@ -17,6 +24,19 @@ extension AccountStore {
     }
 
     var restoreFile: URL { vault.appending(path: "official-config-restore.json") }
+    var lastSwitchFile: URL { vault.appending(path: "last-switch.json") }
+
+    package func lastSwitch() -> LastSwitch? {
+        guard lastSwitchFile.exists, let data = try? PrivateFile.read(lastSwitchFile) else { return nil }
+        return try? JSONDecoder().decode(LastSwitch.self, from: data)
+    }
+
+    private func recordSwitch(kind: String, from: String, to: String) {
+        let item = LastSwitch(at: Date(), kind: kind, from: from, to: to)
+        if let data = try? JSONEncoder().encode(item) {
+            try? PrivateFile.replace(lastSwitchFile, with: data)
+        }
+    }
 
     func activeRoute(_ doc: TomlDocument, routes: [RelayRoute]) -> (id: String, host: String)? {
         guard !doc.provider.isEmpty, let host = RelayCatalog.host(doc.baseURL) else { return nil }
@@ -44,6 +64,8 @@ extension AccountStore {
     func switchRelay(to id: String, expected: Identity?, ready: () -> Bool,
                      validate: (Data) throws -> Void = { _ in }) throws {
         try transaction(expected: expected, ready: ready) { login in
+            let prior = discover()
+            var previous = prior.activeRelayID ?? prior.current?.id ?? ""
             let route = try catalog.direct(id)
             let old = config.exists ? try PrivateFile.read(config) : nil
             let patch = try TomlPatcher(old)
@@ -57,12 +79,16 @@ extension AccountStore {
                     try PrivateFile.replace(file, with: old)
                     try require(try PrivateFile.read(file) == old, "配置备份校验未通过。")
                 }
-                if let current = login.credential { _ = try save(current) }
+                if let current = login.credential {
+                    let savedID = try save(current)
+                    if prior.activeRelayID == nil { previous = savedID }
+                }
                 try PrivateFile.replace(restoreFile, with: JSONEncoder().encode(patch.snapshot))
             }
             do {
                 guard ready(), try diskLogin().raw == login.raw else { throw Problem("进程或登录发生变化，未切换。") }
                 try replace(config, from: old, to: replacement) { try validate(replacement) }
+                recordSwitch(kind: "relay", from: previous, to: id)
             } catch {
                 if first && (try? PrivateFile.read(config)) == old { try FileManager.default.removeItem(at: restoreFile) }
                 throw error
@@ -92,27 +118,34 @@ extension AccountStore {
     func switchLogin(to target: String, expected: Identity?, ready: () -> Bool,
                      validate: (Data) throws -> Void = { _ in }) throws {
         try transaction(expected: expected, ready: ready) { login in
+            let prior = discover()
+            var previous = prior.activeRelayID ?? prior.current?.id ?? ""
             let home = target == "current" ? codexHome : try folder(target)
             func install() throws {
                 let next = try credentials(target)
                 try next.requireSingleLogin()
                 if next.identity == login.credential?.identity {
-                    guard ready(), try diskLogin().raw == login.raw, discover().activeRelayID != nil else {
+                    guard ready(), try diskLogin().raw == login.raw, prior.activeRelayID != nil else {
                         throw Problem("该账号已在使用中。")
                     }
                     try restoreOfficial()
+                    recordSwitch(kind: "official", from: previous, to: target == "current" ? (prior.current?.id ?? "current") : target)
                     return
                 }
                 guard next.identity.user != login.credential?.identity.user else {
                     throw Problem("请在官方客户端切换同一账号的工作区。")
                 }
-                if let current = login.credential { _ = try save(current) }
+                if let current = login.credential {
+                    let savedID = try save(current)
+                    if prior.activeRelayID == nil { previous = savedID }
+                }
                 if let raw = login.raw { try backup(raw) }
                 guard ready() else { throw Problem("进程状态发生变化，未替换账号。") }
                 try replace(auth, from: login.raw, to: next.raw) {
                     try validate(next.raw)
                     try restoreOfficial()
                 }
+                recordSwitch(kind: "official", from: previous, to: target)
             }
             if target == "current" { try install() }
             else { try PrivateFile.lock(home.appending(path: "auth.lock"), install) }

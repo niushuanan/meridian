@@ -92,6 +92,9 @@ extension AccountState {
             case .replaced:
                 let resumed = await coordinator.lastResume
                 self.changed(reopen: false, relay: relay, resumed: resumed)
+            case .alreadyActive:
+                self.pending = ""
+                self.note = relay ? "该中转站已在使用中。" : "该账号已在使用中。"
             case .needsChoice, .queued:
                 if result == .needsChoice { try await coordinator.schedule(id, reopen: restart, relay: relay) }
                 self.pending = id
@@ -119,7 +122,7 @@ extension AccountState {
             switch try await coordinator.resumeIfReady() {
             case .replaced(let reopen): changed(reopen: reopen, relay: list.relays.contains { $0.id == pending })
             case .queued: return
-            case .cancelled, .needsChoice: break
+            case .alreadyActive, .cancelled, .needsChoice: break
             }
         } catch { note = error.localizedDescription; publish(.failed) }
         await load()
