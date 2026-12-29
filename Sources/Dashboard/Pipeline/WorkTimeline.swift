@@ -57,7 +57,7 @@ private struct AttentionQueue: View {
                 } else if state.filter == nil {
                     let done = state.completedToday
                     if !done.isEmpty {
-                        FoldHeader(title: "今日已搞定 \(done.count) 项 · " + (expanded ? "收起" : "展开"),
+                        FoldHeader(title: "今日已搞定 \(done.count) 项",
                                    expanded: expanded, fullWidth: true) {
                             withAnimation(reduced ? nil : FoldMotion.move) { expanded.toggle() }
                         }.padding(.horizontal, 12).insetWell(radius: 9, color: Theme.inset)
