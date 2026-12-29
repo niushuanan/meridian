@@ -145,12 +145,12 @@ extension InterfaceChecks {
         try require(model.accounts.prompt?.id == "standby" && model.accounts.store == nil, "Switch did not stop at confirmation")
         try await click("page-2")
         try require(model.page == .pipeline, "Pipeline navigation")
-        let tabs = ["时间线", "交付总览", "历史交付", "工作总结"]
-        let points = try tabs.map { try Capture.center(window, $0) }
+        let tabs = DeliveryTab.allCases.map(\.title)
+        let frames = try checkPipelineRow(window, collapsed: false)
         for i in tabs.indices {
             try await click(tabs[i])
-            let next = try tabs.map { try Capture.center(window, $0) }
-            try require(model.delivery.tab.rawValue == i && points == next && next.allSatisfy { abs($0.y - 26) < 1 },
+            let next = try checkPipelineRow(window, collapsed: false)
+            try require(model.delivery.tab.rawValue == i && frames == next,
                         "Pipeline header shifted at \(tabs[i])")
             if model.delivery.tab == .digest {
                 for hours in DigestWindow.supportedHours {

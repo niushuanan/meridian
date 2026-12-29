@@ -52,6 +52,8 @@ extension InterfaceChecks {
             model.delivery.tab = tab
             try await Capture.settle(window)
             if tab == .timeline && state == .done { try await Capture.click(window, "today-fold") }
+            // The queue animates inserted rows for 320 ms. The first 310 ms settle can still catch fading glyphs.
+            if tab == .timeline { try await Capture.settle(window) }
             guard let view = window.contentView else { throw Problem("Missing pipeline window") }
             let image = try Capture.raster(view)
             var titles = [CGRect](), emblems = [CGRect]()

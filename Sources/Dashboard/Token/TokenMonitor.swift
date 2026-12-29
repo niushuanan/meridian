@@ -37,7 +37,7 @@ struct TokenMonitor: View {
         GeometryReader { size in
             let compact = size.size.width < 910
             VStack(spacing: 0) {
-                header(compact)
+                header
                 if state.filtersOpen {
                     filters(compact)
                     if rateOpen { rateEditor }
@@ -64,9 +64,8 @@ struct TokenMonitor: View {
         }
     }
 
-    private func header(_ compact: Bool) -> some View {
-        HStack(spacing: compact ? 8 : 16) {
-            Text(Page.token.title).ui(14, .semibold).fixedSize().allowsHitTesting(false)
+    private var header: some View {
+        PageHeader(page: .token) { compact in
             InsetSeg(items: ["今天", "7 天", "30 天", "全部"], selected: $state.range, compact: compact)
             let suffix = conditions.isEmpty ? "" : " \(conditions.count)"
             Button {
@@ -96,7 +95,7 @@ struct TokenMonitor: View {
                     Text("\(title) · \(report.clients.count) 客户端").ui(12, .regular, Theme.control)
                 }.fixedSize().help(state.time + "\n" + state.sources + "\n\(report.total.missing.formatted()) Token 未计价")
             }
-        }.frame(height: 34).pageHeader()
+        }
     }
 
     private func filters(_ compact: Bool) -> some View {

@@ -4,6 +4,32 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    func headerFrame(_ window: NSWindow, _ id: String) throws -> CGRect {
+        guard let rect = Capture.frame(window, id) else { throw Problem("Missing toolbar item \(id)") }
+        return rect
+    }
+
+    @discardableResult
+    func checkPipelineRow(_ window: NSWindow, collapsed: Bool) throws -> [CGRect] {
+        let size = window.frame.size
+        let compact = size == DashboardWindow.compact
+        let titles = DeliveryTab.allCases.map(\.title)
+        let buttons = ["focus-needs_you", "focus-working", "focus-done", "pipeline-project", "刷新打卡记录"]
+        let tabs = try titles.map { try headerFrame(window, $0) }
+        let title = try headerFrame(window, collapsed ? "page-switcher" : "page-title")
+        let row = [title] + tabs + (try buttons.map { try headerFrame(window, $0) })
+        try require(row.allSatisfy { abs($0.midY - 22) <= 0.5 && $0.minY >= 0 && $0.maxY <= 44 &&
+                        $0.minX >= (collapsed ? 0 : Theme.sidebarWidth) && $0.maxX <= size.width } &&
+                    zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX },
+                    "Misaligned or clipped toolbar at \(size): \(row)")
+        for (label, rect) in zip(titles, tabs) {
+            let font = NSFont.systemFont(ofSize: compact ? 11.5 : 12.5, weight: .semibold)
+            let text = (label as NSString).size(withAttributes: [.font: font]).width
+            try require(rect.width >= text + 10 && rect.height == 27, "Clipped \(label)")
+        }
+        return tabs
+    }
+
     func testPipelineToolbar() async throws {
         let model = Scenes.make()
         let state = model.delivery
@@ -15,32 +41,18 @@ extension InterfaceChecks {
         defer { window.close() }
 
         let titles = DeliveryTab.allCases.map(\.title)
-        let buttons = ["focus-needs_you", "focus-working", "focus-done", "pipeline-project", "刷新打卡记录"]
-        func frame(_ id: String) throws -> CGRect {
-            guard let rect = Capture.frame(window, id) else { throw Problem("Missing toolbar item \(id)") }
-            return rect
-        }
         for size in [DashboardWindow.standard, DashboardWindow.compact] {
             window.setContentSize(size)
             state.tab = .timeline
             try await Capture.settle(window)
-            let tabs = try titles.map(frame)
-            let row = tabs + (try buttons.map(frame))
-            try require(row.allSatisfy { abs($0.midY - 26) <= 0.5 && $0.minX >= Theme.sidebarWidth && $0.maxX <= size.width }
-                        && zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX },
-                        "Misaligned or clipped toolbar at \(size): \(row)")
-            for (label, rect) in zip(titles, tabs) {
-                let font = NSFont.systemFont(ofSize: size == DashboardWindow.compact ? 11.5 : 12.5, weight: .semibold)
-                let text = (label as NSString).size(withAttributes: [.font: font]).width
-                try require(rect.width >= text + 10 && rect.height == 27, "Clipped \(label)")
-            }
+            let tabs = try checkPipelineRow(window, collapsed: false)
             if size == DashboardWindow.compact {
                 try await Capture.click(window, "实时播报流")
                 try require(state.compactPage == 1 && Capture.frame(window, "broadcast-feed") != nil, "No feed")
                 try await Capture.click(window, "注意力队列")
             } else {
-                let queue = try frame("attention-queue")
-                let feed = try frame("broadcast-feed")
+                let queue = try headerFrame(window, "attention-queue")
+                let feed = try headerFrame(window, "broadcast-feed")
                 try require(abs(queue.width / (queue.width + feed.width) - 0.58) < 0.01, "Unexpected timeline split")
             }
             try await Capture.click(window, "pipeline-project")
@@ -49,14 +61,14 @@ extension InterfaceChecks {
             try await Capture.settle(window)
             for (index, label) in titles.enumerated() {
                 try await Capture.click(window, label)
-                try require(state.tab.rawValue == index && (try titles.map(frame)) == tabs,
+                try require(state.tab.rawValue == index && (try titles.map { try headerFrame(window, $0) }) == tabs,
                             "Tab moved or failed to activate: \(label)")
             }
             try await Capture.click(window, "focus-done")
             try require(state.tab == .timeline && state.queue.count == 2 &&
                         state.queue.allSatisfy { $0.state == .done }, "Today filter includes old deliveries")
             try await Capture.click(window, "focus-done")
-            print("PASS Toolbar · \(Int(size.width))×\(Int(size.height)) · four tabs and three filters · 52pt")
+            print("PASS Toolbar · \(Int(size.width))×\(Int(size.height)) · four tabs and three filters · 44pt")
         }
     }
 

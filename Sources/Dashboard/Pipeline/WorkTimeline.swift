@@ -9,28 +9,34 @@ struct WorkTimeline: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        if compact {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if compact {
                 InsetSeg(items: ["注意力队列", "实时播报流"], selected: $state.compactPage)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 12)
-                if state.compactPage == 0 { AttentionQueue(state: state, compact: true) }
-                else { BroadcastFeed(state: state) }
-            }.animation(reduced ? nil : FactoryStyle.motion, value: state.compactPage)
-        } else {
+            }
             GeometryReader { bounds in
-                HStack(spacing: 0) {
-                    AttentionQueue(state: state).frame(width: floor(bounds.size.width * 0.58))
-                    Hairline(axis: .vertical, color: Theme.line)
-                    BroadcastFeed(state: state)
+                let split = floor(bounds.size.width * 0.58)
+                let feedOnly = compact && state.compactPage == 1
+                ZStack(alignment: .leading) {
+                    // Keep the queue and its card folds mounted when the sidebar changes the layout.
+                    AttentionQueue(state: state, compact: compact)
+                        .frame(width: compact ? bounds.size.width : split)
+                        .opacity(feedOnly ? 0 : 1).allowsHitTesting(!feedOnly).accessibilityHidden(feedOnly)
+                    if !compact || feedOnly {
+                        HStack(spacing: 0) {
+                            if !compact { Hairline(axis: .vertical, color: Theme.line) }
+                            BroadcastFeed(state: state)
+                        }.padding(.leading, compact ? 0 : split)
+                    }
                 }
             }
-        }
+        }.animation(reduced ? nil : FactoryStyle.motion, value: state.compactPage)
     }
 }
 
 private struct AttentionQueue: View {
     let state: DeliveryState
-    var compact = false
+    let compact: Bool
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 

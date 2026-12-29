@@ -12,7 +12,9 @@ struct PipelineView: View {
             let compact = bounds.size.width < 900
             ZStack(alignment: .trailing) {
                 VStack(spacing: 0) {
-                    FactoryToolbar(state: state, compact: compact)
+                    PageHeader(page: .pipeline) { compactHeader in
+                        FactoryToolbar(state: state, compact: compactHeader)
+                    }
                     if !state.notice.isEmpty {
                         Notice(title: state.notice)
                     } else if state.data.tasks.isEmpty && state.tab != .factory {
@@ -70,7 +72,6 @@ private struct FactoryToolbar: View {
     var body: some View {
         let items = state.items
         HStack(spacing: compact ? 5 : 9) {
-            if !compact { Text("交付流水线").ui(15, .semibold).fixedSize().padding(.trailing, 4) }
             TracklessSeg(items: DeliveryTab.allCases.map(\.title), selected: $state.tab.choiceIndex,
                          compact: compact, height: 27, filled: true)
             Spacer(minLength: 0)
@@ -86,8 +87,6 @@ private struct FactoryToolbar: View {
             ActionButton("", icon: "arrow.clockwise", spinning: state.loading) { state.reload() }
                 .help("刷新打卡记录").controlLabel("刷新打卡记录")
         }
-        .padding(.horizontal, compact ? 12 : 20).frame(height: 52)
-        .background { WindowHandle() }.ruled()
     }
 
     private func forState(_ kind: WorkState, _ label: String, _ n: Int) -> some View {
