@@ -6,7 +6,11 @@ import WorkbenchCore
 @Observable @MainActor final class MemoryState {
     enum Sort: String, CaseIterable { case bytes = "占用", name = "名称", pid = "PID" }
     let live: Bool
-    var snapshot: MemorySample?
+    @ObservationIgnored var active = true
+    private(set) var used: UInt64?
+    var snapshot: MemorySample? {
+        didSet { used = snapshot?.system.used }
+    }
     var selection = ""
     var query = ""
     var table = 0
@@ -23,17 +27,23 @@ import WorkbenchCore
     }
     init(live: Bool) { self.live = live }
 
+    func readBadge() {
+        guard live, let bytes = try? PhysicalMemory.read().used, used != bytes else { return }
+        used = bytes
+    }
+
     func sample() {
-        guard live, !sampling else { return }
+        guard active, live, !sampling else { return }
         Task { await load() }
     }
 
     func load() async {
-        guard live, !sampling else { return }
+        guard active, live, !sampling else { return }
         sampling = true
         defer { sampling = false }
         do {
             let next = try await MemorySample.read()
+            guard active else { return }
             MemoryArtwork.shared.retainIcons(for: next.apps)
             failure = ""
             snapshot = next
@@ -41,7 +51,9 @@ import WorkbenchCore
                 selection = current?.path ?? ""
             }
             if let target = quitting, target.pid != current?.pid { cancelConfirmation() }
-        } catch { failure = error.localizedDescription }
+        } catch {
+            if active { failure = error.localizedDescription }
+        }
     }
 
     func select(_ item: ApplicationUsage) {

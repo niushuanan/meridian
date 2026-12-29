@@ -39,6 +39,7 @@ import SwiftUI
                     try await testPanelRotation(measureIdle: true)
                     try await Task.detached { try IdleSample.measure(app) }.value
                 } else {
+                    try await testVisibility(work)
                     try await testNavigation()
                     try await testClicks()
                     try await testControls()
@@ -84,6 +85,17 @@ import SwiftUI
         try await Capture.settle(window)
         try require(window.frame.size == DashboardWindow.standard && window.minSize == DashboardWindow.compact,
                     "Default \(window.frame) · host \(controller.host.frame) · minimum \(window.minSize)")
+        func stack(in view: NSView) -> MountedPages.Stack? {
+            if let host = view as? MountedPages.Stack { return host }
+            for child in view.subviews {
+                if let host = stack(in: child) { return host }
+            }
+            return nil
+        }
+        guard let host = stack(in: controller.host), let first = host.subviews.first else {
+            throw Problem("No dashboard page")
+        }
+        try require(host.subviews.count == 1 && !first.isHidden, "Unvisited tabs mounted at launch")
         try await checkTitleBar(window, model)
         let state = model.commands
         func type(_ value: String, _ code: UInt16, cmd: Bool = false) {
@@ -95,6 +107,9 @@ import SwiftUI
             type("k", 40, cmd: true)
             try await Capture.settle(window)
             try require(state.visible && model.page == page, "⌘K changed the underlying page")
+            try require(host.subviews.count == page.rawValue + 1 && host.subviews.first === first &&
+                        host.subviews.filter { !$0.isHidden }.count == 1 && !host.subviews.last!.isHidden,
+                        "Inactive page still visible or an existing host was replaced")
             type("\u{1B}", 53)
             try require(!state.visible, "Escape did not dismiss commands")
         }

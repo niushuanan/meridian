@@ -24,8 +24,8 @@ extension Workspace {
 
     var choices: [Command] {
         let standby = accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty }
-        let tasks = delivery.data.tasks.filter { $0.state != .done }.map { lane in
-            Command(action: .task(lane.id), title: "查看\(lane.state.label) · \(lane.title)")
+        let tasks = delivery.activeEntries.map { lane in
+            Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
         }
         let today = Command(action: .today, title: "打开今日 Token 预测明细")
         let digest = Command(action: .digest, title: "查看工作总结")
@@ -33,8 +33,9 @@ extension Workspace {
             var list = [Command]()
             let action = commands.recommendation
             if let card = standby.first(where: { "account:" + $0.id == action }) { list.append(switchCommand(card)) }
-            if let lane = delivery.data.tasks.first(where: { "work:" + $0.id == action }) {
-                list.append(.init(action: .task(lane.id), title: "查看任务 · " + lane.title))
+            if let lane = delivery.activeEntries.first(where: { "work:" + $0.taskID == action }) ??
+                delivery.data.tasks.first(where: { "work:" + $0.id == action })?.latest {
+                list.append(.init(action: .task(lane.taskID), title: "查看任务 · " + lane.title))
             }
             for step in commands.steps where step.status == "completed" {
                 let next: Command

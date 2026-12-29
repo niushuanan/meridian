@@ -36,7 +36,11 @@ extension Metric {
     private let preferences: UserDefaults?
     private let feed = LedgerFeed()
     @ObservationIgnored private var loading = false
-    @ObservationIgnored private var reload = false
+    @ObservationIgnored private var scheduled: Task<Void, Never>?
+    @ObservationIgnored private var dirty = true
+    @ObservationIgnored private var forceNext = false
+    @ObservationIgnored private var lastRead = Date.distantPast
+    private(set) var visible = true
     private(set) var book: LedgerAnalytics?
     private(set) var analysis: TokenAnalysis?
     var report: AuditReport? { analysis?.reports.report }
@@ -150,34 +154,90 @@ extension Metric {
         self.unit = preferences.map(Display.savedUnit) ?? .million
     }
 
+    func setVisible(_ active: Bool) {
+        if visible != active { visible = active }
+        if active {
+            schedule(immediately: dirty)
+        } else {
+            scheduled?.cancel()
+            scheduled = nil
+        }
+    }
+
+    func batch() {
+        guard !dirty else { return }
+        dirty = true
+        schedule()
+    }
+
     func refresh(force: Bool = false) {
-        Task { await load(force: force) }
+        dirty = true
+        forceNext = forceNext || force
+        schedule(immediately: true)
+    }
+
+    // One wake-up covers both the trailing batch and the once-a-minute time refresh.
+    private func schedule(immediately: Bool = false) {
+        guard visible, !loading, root != nil else { return }
+        scheduled?.cancel()
+        let delay = immediately || forceNext ? 0 : lastRead.timeIntervalSinceNow + (dirty ? 5 : 60)
+        scheduled = Task { [weak self] in
+            if delay > 0 {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            await self?.load()
+        }
     }
 
     func load(force: Bool = false) async {
         guard let root else { return }
-        if loading { reload = true; return }
+        guard visible, !loading else { refresh(force: force); return }
+        scheduled = nil
         loading = true
+        dirty = false
+        lastRead = Date()
+        let forced = force || forceNext
+        forceNext = false
+        defer {
+            loading = false
+            schedule()
+        }
         do {
-            let data = try await feed.load(root: root, force: force)
+            let data = try await feed.load(root: root, force: forced)
             var selection = self.selection(in: data)
             let previous = analysis?.reports
             var daily: AuditReport?
-            while !Task.isCancelled {
+            while visible && !Task.isCancelled {
                 let reports = await Task.detached(priority: .userInitiated) { [selection, daily] in
                     TokenReports(data, selection, daily: daily, previous: previous)
                 }.value
+                guard visible, !Task.isCancelled else { break }
                 // A filter can change while the ledger or its comparison is being read.
                 selection = self.selection(in: data)
                 if reports.filter == selection {
                     install(data, reports)
-                    break
+                    return
                 }
                 daily = reports.daily
             }
-        } catch { failure = "账本暂时不可读，稍后可重新同步。" }
-        loading = false
-        if reload { reload = false; refresh() }
+            dirty = true
+        } catch {
+            if visible { failure = "账本暂时不可读，稍后可重新同步。" }
+            else { dirty = true }
+        }
+    }
+
+    // The panel can ask for a forecast while another page is open. Keep the UI snapshot untouched.
+    func refreshMenu() {
+        if visible { refresh(); return }
+        dirty = true
+        guard let root, let forecast else { return }
+        Task {
+            guard let data = try? await feed.load(root: root), !visible else { return }
+            let message = await Task.detached(priority: .utility) { Self.menuMessage(data) }.value
+            if !visible { forecast(message) }
+        }
     }
 
     func install(_ data: LedgerAnalytics, dailyReport: AuditReport? = nil) {

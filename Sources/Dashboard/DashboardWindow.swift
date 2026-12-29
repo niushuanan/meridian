@@ -94,12 +94,17 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         } else {
             window.orderBack(nil)
         }
+        updateVisibility()
         host.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
     }
-    func windowDidChangeOcclusionState(_ notification: Notification) {
-        model.delivery.windowVisible = window.occlusionState.contains(.visible)
+
+    private func updateVisibility() {
+        model.setWindowVisible(!window.isMiniaturized && window.occlusionState.contains(.visible))
     }
+    func windowDidChangeOcclusionState(_ notification: Notification) { updateVisibility() }
+    func windowDidMiniaturize(_ notification: Notification) { model.setWindowVisible(false) }
+    func windowDidDeminiaturize(_ notification: Notification) { updateVisibility() }
     func windowDidResize(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
     func windowDidResignKey(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
     func windowWillClose(_ notification: Notification) {
@@ -110,7 +115,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         closed()
     }
     func windowDidBecomeKey(_ notification: Notification) {
-        if !model.sample { Task { await model.accounts.load() } }
+        model.readAccounts()
     }
 }
 
@@ -164,8 +169,17 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             model.accounts.menuAddresses = Self.menuLabels
             model.accounts.onUpdate = { output.send($0) }
             model.token.forecast = { output.send($0) }
+            model.setWindowVisible(false)
         }
         await model.start()
+        if paired {
+            Channel.receive(.standardInput) { [weak self] message in self?.receive(message, model: model) }
+        } else {
+            attach(model).show(activate: true)
+        }
+    }
+
+    private func attach(_ model: Workspace) -> DashboardWindow {
         let controller = DashboardWindow(model)
         self.controller = controller
         model.delivery.revealForFeedback = { [weak controller, weak model] in
@@ -173,20 +187,32 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             controller.show(activate: !model.sample && !CommandLine.arguments.contains("--measure-root"))
         }
         controller.closed = { [weak self] in self?.finish() }
-        if paired {
+        if channel != nil {
             controller.requestQuit = { [weak self] in self?.channel?.send(Message(.quit)) }
-            Channel.receive(.standardInput) { [weak self] message in self?.receive(message) }
-        } else { controller.show(activate: true) }
+        }
+        return controller
     }
 
-    private func receive(_ message: Message?) {
-        guard let message, let controller, message.action != .close else {
-            controller?.window.performClose(nil)
+    private func receive(_ message: Message?, model: Workspace) {
+        guard let message, message.action != .close else {
+            if let controller { controller.window.performClose(nil) }
+            else { model.stop(); finish() }
             return
         }
-        if message.action == .quit { controller.quit(); return }
-        controller.model.handle(message)
+        if message.action == .quit { channel?.send(Message(.quit)); return }
+        // A cold menu choice needs the target card before acknowledging the confirmation.
+        if message.action == .account, model.accounts.store != nil, model.accounts.cards.isEmpty {
+            Task {
+                await model.accounts.load()
+                if !exiting { present(message, model: model) }
+            }
+        } else { present(message, model: model) }
+    }
+
+    private func present(_ message: Message, model: Workspace) {
+        model.handle(message)
         if [.open, .assistant, .account].contains(message.action) {
+            let controller = controller ?? attach(model)
             let silent = message.action == .open && message.id.hasPrefix("conversation:")
             if !silent {
                 controller.show(activate: !controller.model.sample && !CommandLine.arguments.contains("--measure-root"))
@@ -236,7 +262,8 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         state.publish()
         if fetch { state.refresh() }
         if action == "refresh", let book = try? await LedgerFeed().load(root: root) {
-            output.send(TokenState.menuMessage(book))
+            let message = await Task.detached(priority: .utility) { TokenState.menuMessage(book) }.value
+            output.send(message)
         }
         if fetch { await state.finish() }
         await output.finish()
