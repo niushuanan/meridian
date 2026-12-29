@@ -1,0 +1,88 @@
+import Foundation
+import Instrument
+import WorkbenchCore
+import MenuPanel
+
+struct Command: Identifiable {
+    enum Action: Equatable {
+        case page(Page), account(String), task(String), today, digest, ask
+    }
+    let action: Action
+    let title: String
+    var shortcut = ""
+    var detail = ""
+    var id: String { String(describing: action) }
+}
+
+extension Workspace {
+    private func switchCommand(_ card: LoginCard) -> Command {
+        let detail = card.quota?.windows.map { $0.label + " " + Display.percent($0.remaining) }.joined(separator: " · ")
+        let label = accounts.aliases[card.id].map { $0 + " · " } ?? ""
+        return Command(action: .account(card.id), title: "切换至 " + label + card.email + " (" + card.plan + ")",
+                       detail: detail ?? "额度未知")
+    }
+
+    var choices: [Command] {
+        let standby = accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty }
+        let tasks = delivery.data.tasks.filter { $0.state != .done }.map { lane in
+            Command(action: .task(lane.id), title: "查看\(lane.state.label) · \(lane.title)")
+        }
+        let today = Command(action: .today, title: "打开今日 Token 预测明细")
+        let digest = Command(action: .digest, title: "查看工作总结")
+        if commands.answer != nil {
+            var list = [Command]()
+            let action = commands.recommendation
+            if let card = standby.first(where: { "account:" + $0.id == action }) { list.append(switchCommand(card)) }
+            if let lane = delivery.data.tasks.first(where: { "work:" + $0.id == action }) {
+                list.append(.init(action: .task(lane.id), title: "查看任务 · " + lane.title))
+            }
+            for step in commands.steps where step.status == "completed" {
+                let next: Command
+                switch step.name {
+                case "meridian_token_stats": next = today
+                case "meridian_accounts_status": next = .init(action: .page(.accounts), title: "查看账号额度")
+                case "meridian_memory_snapshot": next = .init(action: .page(.memory), title: "查看内存占用明细")
+                case "meridian_digest": next = digest
+                case "meridian_work_inspect", "meridian_work_list":
+                    next = .init(action: .page(.pipeline), title: "查看交付流水线")
+                default: continue
+                }
+                if !list.contains(where: { $0.action == next.action }) { list.append(next) }
+            }
+            return list
+        }
+        var items = Page.allCases.map { page in
+            Command(action: .page(page), title: "打开" + page.title, shortcut: "⌘\(page.rawValue + 1)")
+        }
+        items += standby.map(switchCommand)
+        items += tasks
+        items += [today, digest]
+        let term = commands.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return items }
+        let words = term.split(whereSeparator: \.isWhitespace)
+        var matches = items.filter { item in
+            let text: String
+            if case .account = item.action { text = "切号 切换账号 Codex " + item.title }
+            else { text = item.title }
+            return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+        }
+        matches.append(.init(action: .ask, title: commands.issue.isEmpty ? "由 DSH 查证" : "重新提问"))
+        return matches
+    }
+
+    func submit() {
+        let options = choices
+        if options.indices.contains(commands.index) { execute(options[commands.index]) }
+    }
+    func execute(_ command: Command) {
+        guard !commands.busy else { return }
+        switch command.action {
+        case .page(let page): navigate(page)
+        case .account(let id): navigate(.accounts, id: id)
+        case .task(let id): navigate(.pipeline, id: "work:" + id)
+        case .today: token.reset(); navigate(.token)
+        case .digest: navigate(.pipeline, id: "digest")
+        case .ask: commands.ask(page: page, task: page == .pipeline ? (delivery.selected ?? "") : "")
+        }
+    }
+}

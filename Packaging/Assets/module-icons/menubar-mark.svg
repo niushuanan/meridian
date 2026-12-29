@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 1024 1024">
+  <!-- Meridian Fold (子午折翼) Monochrome Menu Bar Template (isTemplate=true) -->
+  <!-- 3 disjoint non-overlapping architectural polygons: left wing, right wing, central prime meridian axis -->
+  <path fill="#000000" fill-rule="evenodd" d="M 96 174 L 228 174 L 390 336 L 390 524 L 228 362 L 228 764 L 96 896 Z M 928 174 L 796 174 L 634 336 L 634 524 L 796 362 L 796 764 L 928 896 Z M 512 120 L 566 174 L 566 850 L 512 904 L 458 850 L 458 174 Z"/>
+</svg>

@@ -1,0 +1,246 @@
+import Foundation
+import SwiftUI
+import Instrument
+import WorkbenchCore
+import MenuPanel
+
+extension Metric {
+    var name: String { ["处理总量", "非缓存用量", "缓存命中率", "次调用", "API 等价成本"][rawValue] }
+    func value(_ amount: Amount) -> Double? {
+        switch self {
+        case .total: Double(amount.tokens)
+        case .fresh: Double(amount.fresh)
+        case .cache: amount.hitRate.map { $0 * 100 }
+        case .calls: Double(amount.calls)
+        case .cost: amount.missing > 0 && amount.missing == amount.tokens ? nil : amount.cost
+        }
+    }
+    func formatted(_ amount: Amount, fx: Double?, unit: TokenUnit = .million) -> String {
+        guard let value = value(amount) else { return "—" }
+        switch self {
+        case .cache: return String(format: "%.1f%%", value)
+        case .calls: return amount.calls.formatted(.number.locale(Locale(identifier: "en_US")))
+        case .cost: return Self.money(value, fx: fx)
+        default: return Display.count(value, unit: unit)
+        }
+    }
+    static func money(_ value: Double, fx: Double?, precision: Int = 2) -> String {
+        let number = (value * (fx ?? 1)).formatted(.number.locale(Locale(identifier: "en_US"))
+            .precision(.fractionLength(precision)))
+        return (fx == nil ? "$" : "¥") + number
+    }
+}
+
+@Observable @MainActor final class TokenState {
+    private let root: URL?
+    private let preferences: UserDefaults?
+    private let feed = LedgerFeed()
+    private var loading = false
+    private var reload = false
+    private(set) var book: LedgerAnalytics?
+    private(set) var report: AuditReport?
+    private(set) var daily: AuditReport?
+    private(set) var comparison: AuditReport?
+    var comparisonRange: String { range == 0 ? (grain == 0 ? "近 30 天" : "全部记录") : rangeName }
+    var forecast: ((Message) -> Void)?
+    var failure = ""
+    var range = 0 { didSet { if oldValue != range { update() } } }
+    var client = "" { didSet { if oldValue != client { update() } } }
+    var model = "" { didSet { if oldValue != model { update() } } }
+    var vendor = "" { didSet { if oldValue != vendor { update() } } }
+    var query = "" { didSet { if oldValue != query { update() } } }
+    var grain = 0 { didSet { if oldValue != grain { update() } } }
+    var filtersOpen = false
+    var openInsights = ["growth"]
+    var showBasis = false
+    var forecastView = 0
+    var hourly = false
+    var detailTab = 0
+    var structureTab = 0
+    var lifecycleTab = 0
+    var rhythmMode: RhythmMode = .usage
+    var rankMode: RankMode = .day { didSet { rankPage = 0; selectedRank = nil; rankExpanded = false } }
+    var rankPage = 0 { didSet { if oldValue != rankPage { selectedRank = nil } } }
+    var selectedRank: String?
+    var detailMode: DetailMode = .summary { didSet { detailsPage = 0; detailsExpanded = false } }
+    var detailMetric: DetailMetric = .tokens { didSet { detailsPage = 0 } }
+    var compositionMode: CompositionMode = .platforms
+    var growthMetric: GrowthMetric = .tokens
+    var heatMetric: HeatMetric = .tokens
+    var position = ScrollPosition(edge: .top)
+    var metric: Metric = .total
+    var detailsPage = 0
+    var detailsExpanded = false
+    var rankExpanded = false
+    var fx: Double?
+    var unit: TokenUnit {
+        didSet {
+            guard oldValue != unit else { return }
+            preferences?.set(unit.rawValue, forKey: Display.unitKey)
+            var message = Message(.batch)
+            message.unit = unit.rawValue
+            forecast?(message)
+        }
+    }
+    var rangeName: String { ["今日", "7 天", "30 天", "全部"][range] }
+    func count(_ value: Double, compact: Bool = false) -> String {
+        Display.count(value, unit: unit, compact: compact)
+    }
+    func count(_ value: UInt64, compact: Bool = false) -> String {
+        Display.count(Double(value), unit: unit, compact: compact)
+    }
+    func selectMetric(_ choice: Metric) {
+        metric = choice
+        if range == 0 || forecastView != 2 { forecastView = 0 }
+        rhythmMode = .usage
+    }
+
+    func totalCaption(_ report: AuditReport, compact: Bool) -> String {
+        if range != 0 {
+            let average = Double(report.total.tokens) / Double(max(1, report.days.count))
+            return "含缓存 · \(report.active) 天有用量 · 日均 \(count(average, compact: compact))"
+        }
+        guard let data = report.todayForecast, data.available else {
+            return report.total.partial > 0 ? "含缓存 · 部分模型未知" : "含缓存 · \(report.active) 天有用量"
+        }
+        let rest = compact ? "" : " · 剩 +" + count(data.predictedRemaining)
+        return "今日预计 " + count(data.predictedTotal) + rest
+    }
+    var filter: AuditFilter {
+        var filter = AuditFilter()
+        filter.range = [0, 1, 2, 4][range]
+        filter.grain = grain
+        filter.query = query
+        filter.vendor = vendor
+        filter.client = book?.clients.firstIndex(of: client) ?? -1
+        if !model.isEmpty { filter.modelNames = [model] }
+        return filter
+    }
+    var stamp: String {
+        guard let book else { return "" }
+        guard let date = [book.observedAt, book.nativeDate].compactMap({ $0 }).max() else { return "数据时间未知" }
+        let format = Display.date(date, "yyyy-MM-dd") == LocalDay.string(book.today) ? "HH:mm" : "MM/dd HH:mm"
+        return "截至 " + Display.date(date, format) + " · \(book.clients.count) 客户端"
+    }
+    var time: String {
+        guard let book else { return "" }
+        let sources = book.sources.values
+        let info: String
+        if sources.contains(where: { $0.hasPrefix("DSH 实时") }) { info = "DSH 实时" }
+        else if sources.contains(where: { $0.hasPrefix("DSH 本地快照") }) { info = "DSH 本地快照" }
+        else { info = "\(book.sources.count) 个客户端已同步" }
+        return stamp + " · " + info
+    }
+    var sources: String {
+        guard let book else { return "" }
+        let native = book.nativeDate.map { Display.date($0, "MM/dd HH:mm") } ?? "—"
+        let extra = book.observedAt.map { Display.date($0, "MM/dd HH:mm") } ?? "—"
+        return (["上海时间 · 最新增量 \(native) · DSH 基线 \(extra)"] + book.clients.map {
+            Self.clientName($0) + " · " + (book.sources[$0] ?? "今日尚未同步")
+        }).joined(separator: "\n")
+    }
+
+    init(root: URL?, preferences: UserDefaults? = nil) {
+        self.root = root
+        self.preferences = preferences
+        self.unit = preferences.map(Display.savedUnit) ?? .million
+    }
+
+    func refresh(force: Bool = false) {
+        Task { await load(force: force) }
+    }
+
+    func load(force: Bool = false) async {
+        guard let root else { return }
+        if loading { reload = true; return }
+        loading = true
+        do {
+            let data = try await feed.load(root: root, force: force)
+            let report = await Task.detached(priority: .userInitiated) {
+                Self.today(data)
+            }.value
+            install(data, dailyReport: report)
+        } catch { failure = "账本暂时不可读，稍后可重新同步。" }
+        loading = false
+        if reload { reload = false; refresh() }
+    }
+
+    nonisolated private static func today(_ data: LedgerAnalytics) -> AuditReport {
+        var today = AuditFilter()
+        today.range = 0
+        return AuditReport(data, today)
+    }
+
+    func install(_ data: LedgerAnalytics, dailyReport: AuditReport? = nil) {
+        book = data
+        failure = ""
+        let today = dailyReport ?? Self.today(data)
+        daily = today
+        forecast?(Self.menuMessage(data, today: today, unit: unit))
+        update(resetPages: false)
+    }
+
+    nonisolated static func menuMessage(_ book: LedgerAnalytics, today: AuditReport? = nil, unit: TokenUnit? = nil) -> Message {
+        let report = today ?? Self.today(book)
+        var message = Message(.batch, sequence: book.sequence)
+        message.forecast = report.todayForecast?.available == true ? report.remaining : []
+        message.cost = Metric.cost.value(report.total)
+        message.unit = unit?.rawValue
+        return message
+    }
+
+    func reset() {
+        position.scrollTo(edge: .top)
+        filtersOpen = false
+        openInsights = ["growth"]
+        showBasis = false
+        clearFilters()
+        forecastView = 0
+        rhythmMode = .usage
+        rankMode = .day
+        detailMode = .summary
+        detailMetric = .tokens
+        compositionMode = .platforms
+        growthMetric = .tokens
+        heatMetric = .tokens
+        range = 0
+        metric = .total
+        detailTab = 0
+        structureTab = 0
+        lifecycleTab = 0
+        hourly = false
+        detailsExpanded = false
+        detailsPage = 0
+    }
+    func clearFilters() {
+        grain = 0
+        vendor = ""
+        client = ""
+        model = ""
+        query = ""
+        fx = nil
+    }
+
+    private func update(resetPages: Bool = true) {
+        guard let book else { return }
+        if resetPages {
+            rankPage = 0
+            selectedRank = nil
+            detailsPage = 0
+        }
+        let selection = filter
+        report = range == 0 && grain == 0 && !selection.modelFiltered && client.isEmpty ? daily : AuditReport(book, selection)
+        // A trend needs more than one observation. Keep the same filters and label this window separately.
+        if range == 0 {
+            var baseline = selection
+            baseline.range = grain == 0 ? 2 : 4
+            comparison = AuditReport(book, baseline)
+        } else { comparison = report }
+    }
+
+    static func clientName(_ key: String) -> String {
+        ["codex": "Codex", "dsh": "DeepSeek Harness", "zcode": "Z Code", "workbuddy": "WorkBuddy",
+         "antigravity-extension": "Antigravity", "antigravity-cli": "Antigravity CLI",
+         "opencode": "OpenCode", "claude": "Claude Code"][key] ?? key
+    }
+}

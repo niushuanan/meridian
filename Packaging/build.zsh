@@ -1,0 +1,166 @@
+#!/bin/zsh
+set -euo pipefail
+if [[ -n "${MERIDIAN_DSH_DIR:-}" ]]; then export MERIDIAN_DSH_DIR="${MERIDIAN_DSH_DIR:A}"; fi
+cd "${0:A:h:h}"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+# Share repeated arm64 function prologues and epilogues without pruning runtime conformances.
+sizeFlags=(-Xlinker -mllvm -Xlinker -enable-merge-functions -Xlinker -mllvm -Xlinker -machine-outliner-reruns=3
+           -Xlinker -mllvm -Xlinker -homogeneous-prolog-epilog)
+build=(swift build -j 1 --scratch-path .build/packaging -c release --experimental-lto-mode full
+       -Xswiftc -Osize -Xswiftc -gnone
+       -Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 4
+       $sizeFlags
+       -Xswiftc -Xfrontend -Xswiftc -internalize-at-link -Xlinker -dead_strip -Xlinker -no_exported_symbols)
+$build --product Meridian
+$build --product MeridianDashboard -Xlinker -no_function_starts
+$build --target MeridianCLI
+bin="$($build --show-bin-path)"
+mkdir -p dist
+stage="$(mktemp -d "$PWD/dist/.build.XXXXXXXX")"
+app="$stage/Meridian.app"
+resident="$app/Contents/MacOS/Meridian"
+cli="$app/Contents/MacOS/meridian"
+dashboard="$app/Contents/Helpers/MeridianDashboard"
+
+resources="$app/Contents/Resources"
+icons="$stage/AppIcon.iconset"
+mkdir -p "${resident:h}" "${dashboard:h}" "$resources/Icons" "$icons"
+master=Packaging/Assets/app-icon-squircle.png
+for side in 16 32 128 256 512; do
+    for scale in 1 2; do
+        suffix=""
+        if (( scale == 2 )); then suffix="@2x"; fi
+        pixels=$(( side * scale ))
+        image="$icons/icon_${side}x${side}${suffix}.png"
+        if (( pixels == 1024 )); then
+            cp -X "$master" "$image"
+        else
+            sips -z "$pixels" "$pixels" "$master" --out "$image" > /dev/null
+        fi
+    done
+done
+iconutil -c icns "$icons" -o "$resources/AppIcon.icns"
+xcrun swiftc -j 1 -parse-as-library -swift-version 6 Packaging/Icon.swift -o "$stage/icon"
+for side in 128 256 512 1024; do
+    image="$icons/icon_${side}x${side}.png"
+    if (( side == 1024 )); then image="$master"; fi
+    sips -s format jp2 -s formatOptions 99 "$image" --out "$stage/$side.jp2" > /dev/null
+done
+"$stage/icon" "$resources/AppIcon.icns" --compact "$stage"
+for image in "$stage"/*.jp2; do unlink "$image"; done
+for image in "$icons"/icon_*.png; do unlink "$image"; done
+rmdir "$icons"
+moduleIcons=(Packaging/Assets/module-icons/*.{png,svg})
+install -m 644 $moduleIcons "$resources/Icons/"
+install -m 755 "$bin/Meridian" "$resident"
+# On a case-insensitive volume the lower-case entry already points to the host.
+if [[ -e "$cli" ]]; then cli="$app/Contents/Helpers/meridian"; fi
+# Link the two library targets as an archive. The CLI needs only part of their Codable models.
+# Keep runtime protocol records for every linked type, including models decoded only at run time.
+core="$stage/libMeridianCore.a"
+# Deleted sources can leave obsolete bitcode in a reused SwiftPM directory.
+coreObjects=()
+cliObjects=()
+for module in Instrument WorkbenchCore MeridianCLI; do
+    for file in Sources/$module/**/*.swift; do
+        object="$bin/$module.build/${file:t}.bc"
+        if [[ $module == MeridianCLI ]]; then cliObjects+=("$object"); else coreObjects+=("$object"); fi
+    done
+done
+xcrun libtool -static -o "$core" $coreObjects
+xcrun swiftc -j 1 -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full -emit-executable -module-name meridian \
+    -Xlinker -alias -Xlinker _MeridianCLI_main -Xlinker _main -Xlinker -dead_strip -Xlinker -no_exported_symbols \
+    -Xlinker -no_function_starts $sizeFlags $cliObjects "$core" -o "$cli"
+unlink "$core"
+/usr/bin/ditto --norsrc --noextattr Packaging/Harness "$resources/Harness"
+mkdir -p "$resources/Skills/meridian" "$resources/Skills/antigravity"
+install -m 644 Packaging/Skills/meridian/SKILL.md "$resources/Skills/meridian/"
+install -m 644 Packaging/Skills/AGENTS_SNIPPET.md "$resources/Skills/"
+install -m 644 Packaging/Antigravity/meridian_quota_recover.py "$resources/Skills/antigravity/"
+install -m 755 "$bin/MeridianDashboard" "$dashboard"
+install -m 644 Packaging/App.plist "$app/Contents/Info.plist"
+install -m 644 Packaging/LobeHub-LICENSE.txt "$app/Contents/Resources/LobeHub-LICENSE.txt"
+install -m 644 Packaging/Yetone-LICENSE.txt "$resources/Yetone-LICENSE.txt"
+plutil -lint "$app/Contents/Info.plist"
+[[ "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == "Meridian" ]]
+[[ "$(plutil -extract CFBundleName raw "$app/Contents/Info.plist")" == "Meridian" ]]
+[[ "$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")" == Meridian ]]
+for field in CFBundleShortVersionString CFBundleVersion CFBundleInfoDictionaryVersion; do
+    [[ "$(plutil -extract "$field" raw "$app/Contents/Info.plist")" == 8.0 ]]
+done
+[[ "$(plutil -extract LSUIElement raw "$app/Contents/Info.plist")" == false ]]
+[[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == app.bigbrother.mac ]]
+[[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" == AppIcon ]]
+for image in $moduleIcons; do
+    cmp -s "$image" "$resources/Icons/${image:t}"
+done
+for file in "$resident" "$dashboard" "$cli"; do
+    xcrun strip -S -x "$file"
+done
+
+for file in "$resident" "$cli"; do
+    links="$(otool -L "$file")"
+    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation)\.framework/' <<< "$links"; then
+        print -u2 "程序引入了不允许的界面框架"
+        exit 1
+    fi
+done
+otool -L "$dashboard" | grep -q '/Charts\.framework/'
+[[ -z "$(find "$app" -name '*.appex' -print -quit)" ]]
+identity="${MERIDIAN_SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+    identity="Meridian Local Signing"
+    /usr/bin/security find-identity -v -p codesigning | grep -Fq "\"$identity\"" || identity=-
+fi
+if [[ "$identity" == - ]]; then print '签名方式 · ad-hoc'; else print -r -- "签名身份 · $identity"; fi
+for target in "$cli" "$dashboard" "$app"; do
+    codesign --force --sign "$identity" "$target"
+done
+codesign --verify --strict "$cli"
+codesign --verify --strict "$dashboard"
+codesign --verify --strict "$resident"
+codesign --verify --strict --deep "$app"
+bytes="$(find "$app" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
+residentSize="$(stat -f %z "$resident")"
+cliSize="$(stat -f %z "$cli")"
+print "Meridian $residentSize B · meridian $cliSize B · MeridianDashboard $(stat -f %z "$dashboard") B"
+if (( residentSize >= 900000 || cliSize >= 1750000 )); then
+    print -u2 "宿主或 CLI 超出单文件体积预算，未替换旧包"
+    exit 1
+fi
+if (( bytes >= 7000000 )); then
+    print -u2 "应用共 $bytes 字节，超过 7 MB，未替换旧包"
+    exit 1
+fi
+
+"$stage/icon" "$resources/AppIcon.icns" "$stage/appicon-preview.png"
+unlink "$stage/icon"
+mkdir -p dist/Verification
+mv "$stage/appicon-preview.png" dist/Verification/
+probe='(version 1)(allow default)(deny file-write*)(deny network-outbound)
+(deny file-read* (subpath (string-append (param "HOME") "/.codex"))
+    (subpath (string-append (param "HOME") "/.cc-switch"))
+    (subpath (string-append (param "HOME") "/Library/Application Support/BigBrother")))'
+if [[ -n "${MERIDIAN_DSH_DIR:-}" ]]; then probe+='(deny file-read* file-write* (subpath (param "DSH")))'; fi
+[[ "$(sandbox-exec -D "HOME=$HOME" -D "DSH=${MERIDIAN_DSH_DIR:-}" -p "$probe" "$cli" --version)" == "meridian 8.0" ]]
+destination="$PWD/dist/Meridian.app"
+if [[ -e "$destination" ]]; then
+    previous="$(mktemp -d "$PWD/.build/prior-app.XXXXXXXX")"
+    mv "$destination" "$previous/"
+    if ! mv "$app" "$destination"; then
+        mv "$previous/Meridian.app" "$destination"
+        exit 1
+    fi
+else
+    mv "$app" "$destination"
+fi
+rmdir "$stage"
+codesign --verify --strict --deep "$destination"
+if [[ -e dist/BigBrother.app ]]; then
+    previous="$(mktemp -d "$PWD/.build/prior-app.XXXXXXXX")"
+    mv dist/BigBrother.app "$previous/"
+    print "V6.0 → $previous/BigBrother.app"
+fi
+print "PASS · signed helper, host and CLI · resident and CLI without SwiftUI or Charts · no .appex"
+print "$destination · $bytes bytes · $(du -sk "$destination" | awk '{print $1}') KiB on disk"

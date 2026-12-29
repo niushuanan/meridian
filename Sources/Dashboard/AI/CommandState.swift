@@ -1,0 +1,194 @@
+import AppKit
+import Observation
+import Instrument
+import WorkbenchCore
+import MenuPanel
+
+@Observable @MainActor final class CommandState {
+    let client: HarnessBridge?
+    var options = [HarnessModel.kimi]
+    var option = HarnessModel.kimi
+    var efforts = ["low", "high", "max"]
+    var effort = "high"
+    var access = AgentAccess.confirm
+    var visible = false
+    var query = "" {
+        didSet {
+            if oldValue != query {
+                resetAnswer()
+                index = 0
+            }
+        }
+    }
+    var index = 0
+    var busy = false
+    var loading = false
+    var ready = false
+    var thinking = false
+    var answer: String?
+    var recommendation = ""
+    var steps = [HarnessCall]()
+    var approvals = [HarnessCall]()
+    var issue = ""
+    private var sessionID: String?
+    @ObservationIgnored private var request: Task<Void, Never>?
+    @ObservationIgnored private var opening: Task<HarnessSession, Error>?
+
+    init(profile: URL?) { client = profile.map { HarnessBridge(home: $0) } }
+
+    private func install(_ session: HarnessSession) {
+        sessionID = session.id
+        options = session.models
+        option = session.model
+        efforts = session.efforts
+        effort = session.effort
+        ready = true
+    }
+
+    private func connection() async throws -> HarnessSession {
+        guard let client else { throw Problem("当前预览无法连接本机 DSH。") }
+        if let opening { return try await opening.value }
+        let job = Task { [sessionID] in try await client.open(resuming: sessionID) }
+        opening = job
+        loading = true
+        defer { opening = nil; loading = false }
+        do {
+            let session = try await job.value
+            install(session)
+            return session
+        } catch {
+            ready = false
+            sessionID = nil
+            throw error
+        }
+    }
+
+    func open() {
+        query = ""
+        index = 0
+        visible = true
+        guard client != nil else { return }
+        Task {
+            do { _ = try await connection() }
+            catch { if visible && !busy { issue = error.localizedDescription } }
+        }
+    }
+
+    func configure(_ key: String, value: String) {
+        guard let client, !busy && !loading else { return }
+        resetAnswer()
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let session = try await connection()
+                loading = true
+                install(try await client.configure(session.id, key, value))
+            } catch { issue = error.localizedDescription }
+        }
+    }
+
+    func resetAnswer() {
+        request?.cancel()
+        request = nil
+        busy = false
+        thinking = false
+        answer = nil
+        recommendation = ""
+        steps = []
+        approvals = []
+        issue = ""
+    }
+
+    func escape() {
+        if query.isEmpty && !busy && answer == nil && issue.isEmpty { close(); return }
+        if query.isEmpty { resetAnswer() } else { query = "" }
+    }
+
+    func close() {
+        visible = false
+        resetAnswer()
+    }
+
+    func move(_ delta: Int, count: Int) {
+        if count > 0 { index = (index + delta + count) % count }
+    }
+
+    func approve(_ decision: Approval, call: HarnessCall) {
+        guard let sessionID, let client else { return }
+        if decision == .copy {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(call.copyText, forType: .string)
+        }
+        approvals.removeAll { $0.id == call.id }
+        Task { await client.answer(sessionID, call: call.id, decision) }
+    }
+
+    func ask(page: Page, task: String) {
+        guard !busy else { return }
+        guard let client else { issue = "当前预览无法连接本机 DSH。"; return }
+        let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return }
+        resetAnswer()
+        busy = true
+        let prompt = """
+        你正在 Meridian 命令栏回答问题。当前页面是\(page.title)，所选任务 ID 为 \(task.isEmpty ? "无" : task)。
+        交付进度只查 meridian_work_list、meridian_work_inspect 和 meridian_digest，未打卡就说明没有记录。实时数据以本次查证为准。用自然中文回答，先讲结论，再给数字、依据和建议。
+        纯文本，不附链接。问哪个账号可用时，调用 meridian_accounts_status 核查两个窗口，在结尾另起一行写
+        [[account:建议的账号ID]]。如果建议查看具体任务，结尾写 [[work:任务ID]]。其他情况不用标记。
+        除非用户明确要求执行，建议操作只列出来。不要复述隐私信息或内部 ID。
+        用户问题：\(Evidence.redact(question))
+        """
+        request = Task {
+            defer {
+                if !Task.isCancelled {
+                    busy = false
+                    thinking = false
+                    approvals = []
+                    index = 0
+                }
+            }
+            do {
+                let session = try await connection()
+                try Task.checkCancellation()
+                try await client.prompt(session.id, prompt, access: access) { [weak self] event in
+                    guard let self, self.busy, self.query.trimmingCharacters(in: .whitespacesAndNewlines) == question else { return }
+                    self.receive(event)
+                }
+                try Task.checkCancellation()
+                if answer?.isEmpty != false { issue = "没有收到结论，请重新提问。" }
+            } catch {
+                guard !Task.isCancelled else { return }
+                issue = error.localizedDescription
+                ready = await client.memory != nil
+            }
+        }
+    }
+
+    private func receive(_ event: HarnessEvent) {
+        switch event {
+        case .thought: thinking = true
+        case .configuration(let session): install(session)
+        case .permission(let call): approvals.append(call)
+        case .text(let chunk):
+            thinking = false
+            var text = (answer ?? "") + chunk
+            if let start = text.range(of: "[[", options: .backwards),
+               let end = text.range(of: "]]", range: start.upperBound..<text.endIndex) {
+                let value = String(text[start.upperBound..<end.lowerBound])
+                if value.hasPrefix("account:") || value.hasPrefix("work:") {
+                    recommendation = value
+                    text.removeSubrange(start.lowerBound..<end.upperBound)
+                    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            answer = text
+        case .tool(var call):
+            thinking = false
+            // Keep the proof trail small even when a tool returned an entire conversation.
+            call.output = ""
+            if let i = steps.firstIndex(where: { $0.id == call.id }) { steps[i] = call }
+            else { steps.append(call) }
+        }
+    }
+}

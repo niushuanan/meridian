@@ -1,0 +1,148 @@
+import SwiftUI
+import Instrument
+
+// Resolve local SwiftUI frames through AppKit, then exercise ordinary mouse events.
+// No global Accessibility grant, pointer movement or synthetic action invocation.
+extension Capture {
+    // Only click tests and captures need native locators. Other runs use the ordinary view tree.
+    nonisolated static let needsControlFrames = CommandLine.arguments.contains("--capture-qa")
+
+    // SwiftUI also reads the pointer when laying out a new hover region. Keep the
+    // window on a display for native drawing, with all controls beyond its edge.
+    static func isolatePointer(in window: NSWindow) {
+        window.ignoresMouseEvents = true
+        if let edge = NSScreen.screens.map(\.frame.maxX).max() {
+            window.setFrameOrigin(.init(x: edge - 8, y: window.frame.minY))
+        }
+    }
+
+    // AppKit may consume the first drag for activation and move the window back on screen.
+    static func focusForGesture(_ window: NSWindow) async throws {
+        if window.isKeyWindow { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !window.isKeyWindow && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try require(window.isKeyWindow, "Test window could not receive gestures")
+        isolatePointer(in: window)
+    }
+
+    private static func target(_ window: NSWindow, _ key: String) -> NSView? {
+        @MainActor func visible(_ root: NSView) -> NSView? {
+            guard root.alphaValue > 0, !root.isHidden else { return nil }
+            if root is TargetView, root.identifier?.rawValue == key, !root.visibleRect.isEmpty { return root }
+            for child in root.subviews {
+                if let found = visible(child) { return found }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(visible)
+    }
+
+    static func frame(_ window: NSWindow, _ key: String) -> CGRect? {
+        guard let view = target(window, key) else { return nil }
+        let frame = view.convert(view.bounds, to: nil)
+        return CGRect(x: frame.minX, y: window.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    static func scroll(_ window: NSWindow, at key: String, dx: CGFloat = 0, dy: CGFloat = 0) async throws {
+        guard let scroll = target(window, key)?.enclosingScrollView,
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                  wheel1: -Int32(dy), wheel2: -Int32(dx), wheel3: 0),
+              let event = NSEvent(cgEvent: wheel) else {
+            throw Problem("无法滚动「\(key)」所在区域")
+        }
+        scroll.scrollWheel(with: event)
+        try await settle(window)
+    }
+
+    static func center(_ window: NSWindow, _ key: String) throws -> CGPoint {
+        if let f = frame(window, key) { return CGPoint(x: f.midX, y: f.midY) }
+        // The window also exposes system accessibility nodes for controls outside scroll areas.
+        @MainActor func accessibleFrame(_ value: Any) -> CGPoint? {
+            let node = value as AnyObject
+            if node.accessibilityIdentifier?() == key || node.accessibilityLabel?() == key,
+               let frame = node.accessibilityFrame?(), !frame.isEmpty, window.frame.contains(frame) {
+                return CGPoint(x: frame.midX - window.frame.minX, y: window.frame.maxY - frame.midY)
+            }
+            for child in node.accessibilityChildren?() ?? [] {
+                if let point = accessibleFrame(child) { return point }
+            }
+            return nil
+        }
+        for root in window.contentView?.subviews ?? [] {
+            if let point = accessibleFrame(root) { return point }
+        }
+        throw Problem("没有找到可见控件「\(key)」")
+    }
+
+    static func click(_ window: NSWindow, _ key: String) async throws {
+        let point = try center(window, key)
+        try await click(window, x: point.x, y: point.y)
+    }
+
+    static func click(_ window: NSWindow, x: CGFloat, y: CGFloat) async throws {
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            let location = NSPoint(x: x, y: window.frame.height - y)
+            return NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        NSApp.sendEvent(mouse(.leftMouseDown))
+        try await settle(window)
+    }
+
+    static func drag(_ window: NSWindow, chart: String, to fraction: CGFloat) async throws {
+        guard let rect = frame(window, "scrub-" + chart) else { throw Problem("未找到图表 \(chart)") }
+        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            let location = CGPoint(x: rect.minX + rect.width * x, y: window.frame.height - rect.midY)
+            return NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        try await focusForGesture(window)
+        NSApp.postEvent(event(.leftMouseUp, fraction), atStart: true)
+        NSApp.postEvent(event(.leftMouseDragged, fraction), atStart: true)
+        NSApp.postEvent(event(.leftMouseDragged, 0.46), atStart: true)
+        NSApp.sendEvent(event(.leftMouseDown, 0.25))
+        try await settle(window)
+    }
+
+    static func settle(_ window: NSWindow) async throws {
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(310))
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        CATransaction.flush()
+    }
+}
+
+// SwiftUI may expose a scroll area without its visible descendants to a local
+// accessibility client. Measure only their frames during native QA, never their actions.
+private final class TargetView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct TargetFrame: NSViewRepresentable {
+    let name: String
+    func makeNSView(context: Context) -> TargetView { TargetView() }
+    func updateNSView(_ view: TargetView, context: Context) { view.identifier = .init(name) }
+}
+
+extension View {
+    func controlID(_ name: String) -> some View {
+        accessibilityIdentifier(name).scrollTargetFrame(name)
+    }
+
+    func controlLabel(_ name: String) -> some View {
+        accessibilityLabel(name, isEnabled: !name.isEmpty).scrollTargetFrame(name)
+    }
+
+    func scrollTargetFrame(_ name: String) -> some View {
+        background { if Capture.needsControlFrames && !name.isEmpty { TargetFrame(name: name).allowsHitTesting(false) } }
+    }
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>app.bigbrother.mac</string>
+    <key>CFBundleName</key><string>Meridian</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleDisplayName</key><string>Meridian</string>
+    <key>CFBundleExecutable</key><string>Meridian</string>
+    <key>CFBundleURLTypes</key><array><dict>
+        <key>CFBundleURLName</key><string>app.bigbrother.mac</string>
+        <key>CFBundleURLSchemes</key><array><string>meridian</string></array>
+    </dict></array>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>8.0</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>8.0</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+    <key>CFBundleShortVersionString</key><string>8.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSUIElement</key><false/>
+</dict></plist>

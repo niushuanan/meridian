@@ -1,0 +1,328 @@
+import AppKit
+@testable import Instrument
+
+// Read the raw 2× sRGB samples. NSColor conversions would transform the PNG a second time.
+struct UsageSurfaceChecks {
+    static func handles(_ name: String) -> Bool {
+        ["01", "02", "04", "05", "07-", "07b", "07d", "07g", "07h", "07j", "08", "09", "10", "11"]
+            .contains { name.hasPrefix($0) }
+    }
+
+    let name: String
+    private let image: NSBitmapImageRep
+    private let bytes: UnsafeMutablePointer<UInt8>
+    private let width, height, stride, channels: Int
+
+    init(_ image: NSBitmapImageRep, _ name: String) throws {
+        guard image.bitsPerSample == 8, image.samplesPerPixel >= 3, !image.isPlanar,
+              let bytes = image.bitmapData else { throw Problem("Invalid RGB capture \(name)") }
+        self.name = name
+        self.image = image
+        self.bytes = bytes
+        width = image.pixelsWide
+        height = image.pixelsHigh
+        stride = image.bytesPerRow
+        channels = image.samplesPerPixel
+    }
+
+    private func color(_ x: Int, _ y: Int) -> Int {
+        let i = y * stride + x * channels
+        return Int(bytes[i]) * 65536 + Int(bytes[i + 1]) * 256 + Int(bytes[i + 2])
+    }
+
+    private func flat(_ xs: Range<Int>, _ ys: Range<Int>, _ expected: Int) throws {
+        for y in ys {
+            for x in xs where color(x, y) != expected {
+                throw Problem("\(name) \(x),\(y) px · " + String(format: "%06X ≠ %06X", color(x, y), expected))
+            }
+        }
+    }
+
+    private func ink(_ xs: Range<Int>, _ ys: Range<Int>) -> Int {
+        var total = 0
+        for y in ys {
+            for x in xs where color(x, y) >> 16 < 135 { total += 1 }
+        }
+        return total
+    }
+
+    // Check every scanline, including the command overlay. Only continuous pale surfaces
+    // are subject to the neutral-background rule. Text, artwork and editorial colors vary.
+    func coolSurfaces() throws {
+        // Only the V8 decision chip and the pure white → amber card highlight are intentional.
+        let factory = name.hasPrefix("v8-") || name == "07e-compact-history"
+        for y in 0..<height {
+            var warm = 0
+            for x in 0..<width {
+                let off = stride * y + x * channels
+                let red = bytes[off], green = bytes[off + 1], blue = bytes[off + 2]
+                if red > blue && blue >= 212 && green >= 215 && red - blue <= 32 {
+                    if factory && x > 424 && red == 255 &&
+                        ((green >= 251 && blue >= 245 && abs(5 * (255 - Int(green)) - 2 * (255 - Int(blue))) <= 4)
+                         || (green == 242 && blue == 218)) { warm = 0; continue }
+                    warm += 1
+                    if warm >= 64 { throw Problem("\(name) warm background at \(x),\(y) px") }
+                } else { warm = 0 }
+            }
+        }
+    }
+
+    func check() throws {
+        if name == "02j-accounts-relay-remove-confirm" || name == "02l-accounts-card-remove-confirm" {
+            return try removalDialog()
+        }
+        if name.hasPrefix("05") { return try menu(sparse: name.hasPrefix("05b")) }
+        try flat(5..<16, 100..<(height - 100), 0xF4F4F6)
+        try flat(423..<424, 40..<150, 0xE3E3E8)
+        try flat(423..<424, (height - 180)..<(height - 40), 0xE3E3E8)
+        try flat(424..<442, 12..<95, 0xFFFFFF)
+        try flat(424..<442, 95..<96, 0xECECF0)
+        if name == "07b-compact-accounts" || name == "02i-accounts-compact" {
+            try flat(424..<1920, 1192..<1193, 0xECECF0)
+            for x in [472..<720, 958..<1370, 1490..<1860] {
+                try require(ink(x, 1218..<1254) > 450, "\(name) missing single-row policy controls at \(x)")
+            }
+        }
+        switch name {
+        case "01-token-monitor": try tokenDashboard()
+        case "01c-cumulative-cny", "01n-cumulative-7d", "01o-cumulative-30d", "01p-cumulative-all":
+            try flat(510..<2270, 581..<582, 0xECECF0)
+            if name == "01o-cumulative-30d" {
+                let key = (355..<372).contains { y in
+                    (1900..<2050).contains { x in (0..<6).allSatisfy { color(x + $0, y) == 0xB4B4BC } }
+                }
+                try require(key, "Missing dashed comparison legend")
+            }
+            let rows = Swift.stride(from: 530, to: 2260, by: 32).compactMap { x in
+                (398..<591).first { color(x, $0) == 0x45474E }
+            }
+            try require(rows.count >= 48 && (rows.first ?? 0) > (rows.last ?? 0) + 80,
+                        "\(name) needs a rising cumulative line across the plot")
+        case "01h-cny-input":
+            try flat(1744..<1745, 223..<237, 0x63636B)
+            try flat(1733..<1744, 223..<237, 0xFFFFFF)
+        case "01d-dropdown-client-open", "01e-dropdown-model-open", "01f-dropdown-vendor-open":
+            guard let left = (440..<1500).first(where: { x in
+                (x..<(x + 12)).allSatisfy { color($0, 140) == 0xECECEF }
+            }) else {
+                throw Problem("Missing active filter")
+            }
+            try flat(left..<(left + 1), 135..<145, 0xECECEF)
+            try flat(left..<(left + 1), 215..<235, 0xE3E3E8)
+            try flat((left + 639)..<(left + 640), 215..<235, 0xE3E3E8)
+            try flat((left + 210)..<(left + 450), 288..<308, 0xECECEF)
+        case "01l-forecast-3h":
+            for i in 0..<8 {
+                let x = 610 + i * 223
+                try flat(x..<(x + 8), 561..<567, i < 4 ? 0xC3C4C6 : 0xEDEDEE)
+            }
+        case "01b-token-history", "01q-token-modular-forecast":
+            // A missing x-domain squeezes months of history against the right edge.
+            let columns = Swift.stride(from: 620, to: 2080, by: 32).filter { x in
+                (686..<902).contains { color(x, $0) == 0x45474E }
+            }
+            try require(columns.count >= 38, "\(name) cumulative chart squeezed or absent")
+            if name.hasPrefix("01q") {
+                let pin = (2219...2227).contains { x in
+                    (735..<895).allSatisfy { (0xE3...0xFA).contains(color(x, $0) >> 16) }
+                }
+                try require(pin && ink(2218..<2230, 702..<714) >= 50, "Missing forecast rule or 5pt anchor")
+                try require(ink(520..<1206, 970..<1012) > 550, "Missing forecast date or interval")
+                try flat(510..<2260, 1144..<1145, 0xE3E3E8)
+            }
+        case "02-codex-accounts", "07b-compact-accounts":
+            let x = width - 868
+            let first = width == 1920 ? 320 : 336, last = width == 1920 ? 708 : 740
+            try quotaTick(x + 106, first)
+            try flat(x + 8..<x + 84, first - 3..<first + 3, 0x45474E)
+            try flat(x + 164..<x + 188, first - 3..<first + 3, 0xF1F1F4)
+            try flat(x..<x + 192, last - 4..<last + 4, 0xFFFFFF)
+        case "02a-account-cards", "02g-accounts-cards-relay":
+            let relay = name.hasPrefix("02g")
+            try pairedCards(rows: relay ? 3 : 2)
+            if relay { try relayButtons(top: 1192) }
+            for x in [720, 1181, 1464, 2064] { try quotaTick(x, 366) }
+            try flat(512..<690, 363..<369, 0x45474E)
+        case "02h-accounts-list-relay-confirm":
+            try flat(425..<468, 100..<212, 0xF9F9FB)
+            try require(ink(2160..<2300, 130..<182) > 3600, "Missing relay confirmation button")
+            try relayTable(top: 853)
+            try require(ink(2100..<2180, 946..<981) > 220, "Missing switch confirmation in left slot")
+        case "02i-accounts-compact":
+            try relayTable(top: 767)
+            try relayButtons(top: 952)
+            try flat(516..<1820, 1120..<1121, 0xE3E3E8)
+            try flat(474..<1860, 1122..<1147, 0xFFFFFF)
+        case "02k-accounts-list-relay":
+            try relayTable(top: 714)
+            try relayButtons(top: 899)
+            try flat(2044..<2045, 818..<836, 0xE3E3E8)
+            try require((798..<818).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
+                        "Missing active relay next to name")
+        case "02f-account-sparse":
+            for y in [336, 538] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
+            try flat(1492..<1684, 433..<441, 0xFFFFFF)
+            try flat(1762..<1880, 434..<440, 0x45474E)
+        case "07d-compact-memory":
+            try require(ink(1740..<1860, 648..<676) > 200, "Missing Finder label")
+            try flat(520..<1820, 1231..<1232, 0xECECF0)
+        case "04-memory-board", "04b-memory-apps":
+            for x in [472, 970] { try flat(x..<(x + 1), 270..<730, 0xB4B4BC) }
+            for y in [228, 774] { try flat(509..<938, y..<(y + 1), 0xB4B4BC) }
+            try flat(480..<967, 518..<732, 0xF4F4F6)
+            try flat(980..<1336, 518..<732, 0xFFFFFF)
+            try flat(1345..<1346, 250..<743, 0xE3E3E8)
+            try flat(1512..<1772, 421..<485, 0xF9F9FB)
+        case "09d-ranking-day": try alignedRows(10)
+        case "11-model-summary", "07h-compact-details": try alignedRows(9)
+        default: break
+        }
+    }
+
+    private func removalDialog() throws {
+        // The overlay dims both the sidebar and the page. Its 396 pt sheet stays centered over both.
+        try flat(5..<16, 100..<(height - 100), 0xD9D9DC)
+        try flat(424..<442, 12..<95, 0xE3E3E4)
+        try flat(480..<498, 1000..<1045, 0xDEDEE0)
+        for x in [width / 2 - 396, width / 2 + 395] { try flat(x..<(x + 1), 551..<930, 0xE3E3E8) }
+        for y in [507, 973] { try flat(826..<1534, y..<(y + 1), 0xE3E3E8) }
+        try flat(820..<1540, 509..<542, 0xFFFFFF)
+        try flat(836..<842, 566..<584, 0xF6EFEE)
+        for y in [631, 738] { try flat(856..<1500, y..<(y + 1), 0xECECF0) }
+        try flat(894..<904, 644..<726, 0xF9F9FB)
+        try require(ink(904..<1260, 550..<600) > 900 && ink(906..<1296, 648..<722) > 650 &&
+                    ink(828..<1530, 762..<842) > 1800, "\(name) missing relay identity or deletion notice")
+        try flat(808..<1540, 869..<870, 0xECECF0)
+        try flat(804..<1290, 870..<959, 0xF9F9FB)
+        try flat(1316..<1370, 900..<906, 0xFFFFFF)
+        try flat(1388..<1404, 908..<938, 0xF9F9FB)
+        try flat(1420..<1522, 898..<906, 0xA9605A)
+        print("PASS \(name) · full backdrop, 396 pt centered dialog, target, notice and actions")
+    }
+
+    private func relayTable(top: Int) throws {
+        let edge = width - 76, usage = edge - (width == 1920 ? 560 : 632)
+        let middle = top + 209
+        try flat(516..<(edge - 24), top..<(top + 1), 0xE3E3E8)
+        try flat(516..<(edge - 24), (top + 63)..<(top + 64), 0xECECF0)
+        try flat(usage..<(usage + 290), (middle - 26)..<(middle - 14), 0xFFFFFF)
+        try flat(usage..<(usage + 290), (middle + 14)..<(middle + 26), 0xFFFFFF)
+        try require(ink(usage..<(usage + 285), (middle - 13)..<(middle + 13)) > 650 &&
+                    ink((usage + 267)..<(usage + 288), (middle - 13)..<(middle + 13)) > 30,
+                    "\(name) relay instruction clipped or off center")
+        try require(((middle + 85)..<(middle + 110)).contains { y in
+            (usage..<(usage + 190)).contains { color($0, y) == 0xAE7D53 }
+        }, "\(name) missing proxy instruction")
+    }
+
+    private func relayButtons(top: Int) throws {
+        let edge = width - 76
+        for (right, line) in [(edge - 104, 0xE3E3E8), (edge, 0xECECF0)] {
+            for y in [top, top + 47] { try flat((right - 68)..<(right - 20), y..<(y + 1), line) }
+            for x in [right - 88, right - 1] { try flat(x..<(x + 1), (top + 18)..<(top + 30), line) }
+            try require(ink((right - 70)..<(right - 18), (top + 8)..<(top + 40)) > 160, "\(name) missing action")
+        }
+        try flat((edge - 104)..<(edge - 88), (top + 12)..<(top + 36), 0xFFFFFF)
+    }
+
+    // Detect complete horizontal runs inside each column, independent of the row height.
+    private func pairedCards(rows: Int) throws {
+        for (x, span) in [(556, 220..<262), (500, 420..<474)] {
+            let bands = [x, x + 932].map { start in span.filter { y in ink(start..<(start + 280), y..<(y + 1)) > 0 } }
+            try require(!bands[0].isEmpty && bands[0] == bands[1], "\(name) first-row text shifted in \(span)")
+        }
+        func lines(x: Int, rgb: Int) -> [Int] {
+            (180..<(height - 100)).filter { y in
+                color(x, y) == rgb && (0..<780).allSatisfy { color(x + $0, y) == rgb }
+            }
+        }
+        let left = lines(x: 536, rgb: 0xE3E3E8), right = lines(x: 1468, rgb: 0xE3E3E8)
+        let dividers = lines(x: 536, rgb: 0xECECF0), other = lines(x: 1468, rgb: 0xECECF0)
+        try require(right.count == rows * 2 && left.prefix(rows * 2).elementsEqual(right) &&
+                    other.count == rows && dividers.prefix(rows).elementsEqual(other),
+                    "\(name) unaligned outer frames or inner rules · \(left) / \(right) · \(dividers) / \(other)")
+        for i in 0..<rows {
+            try require(other[i] > right[2 * i] && right[2 * i + 1] - other[i] == 92,
+                        "\(name) footer moved relative to the horizontal rule")
+        }
+        print("PASS \(name) · \(rows) paired rows · edges \(right) px · rules \(other) px · delta 0.0 pt")
+    }
+
+    private func tokenDashboard() throws {
+        try flat(476..<495, 170..<258, 0xFFFFFF)
+        for x in [981, 1491, 2001] { try flat(x..<(x + 1), 133..<286, 0xECECF0) }
+        try flat(506..<976, 292..<295, 0x45474E)
+        try flat(500..<2484, 569..<570, 0xECECF0)
+        var stacked = 0
+        for i in 0..<30 {
+            let x = 533 + 66 * i
+            let cap = (402..<560).contains { color(x, $0) == 0x45474E }
+            if cap && color(x, 558) == 0xC3C4C6 { stacked += 1 }
+        }
+        try require(stacked >= 27, "\(name) missing two-tone daily bars")
+        try alignedRows(6)
+    }
+
+    // Measure the tracks themselves, then check both trailing numeric columns per track.
+    private func alignedRows(_ count: Int) throws {
+        let edge = width - 76, x = edge - 475
+        let rows = (120..<(height - 8)).filter { y in
+            color(x, y) == 0xF1F1F4 && color(x, y - 1) != 0xF1F1F4 && color(x, y + 7) == 0xF1F1F4 &&
+                color(1042, y + 4) != 0xFFFFFF && color(x, y + 8) != 0xF1F1F4
+        }
+        try require(rows.count == count, "\(name) expected \(count) aligned tracks, got \(rows.count)")
+        for y in rows {
+            let region = y - 14..<y + 22
+            try require(ink(edge - 404..<edge - 211, region) > 30 && ink(edge - 183..<edge, region) > 30,
+                        "\(name) missing usage or cost at \(y)")
+        }
+    }
+
+    private func quotaTick(_ x: Int, _ y: Int) throws {
+        try flat(x..<(x + 1), y - 8..<y + 8, 0x68686F)
+        for side in [x - 1, x + 1] {
+            try require(color(side, y) != 0x68686F && color(side, y - 6) != 0x68686F,
+                        "\(name) elapsed mark wider than 1 px")
+        }
+    }
+
+    private func menu(sparse: Bool) throws {
+        try require(ink(728..<760, 30..<62) > 100 && (30..<62).contains { y in
+            (728..<760).contains { x in color(x, y) == 0x595959 }
+        }, "Missing or faded refresh glyph at 364,15 pt")
+        try flat(0..<1, 45..<(height - 45), 0xE3E3E8)
+        let shift = sparse ? 192 : 0
+        var start = 32
+        for y in [92, 328, 812 - shift, 1116 - shift, 1228 - shift] {
+            try flat(5..<32, start..<y, 0xFFFFFF)
+            try flat(4..<860, y..<(y + 1), 0xECECF0)
+            start = y + 1
+        }
+        try flat(5..<32, start..<(height - 32), 0xFFFFFF)
+        for i in 0..<8 {
+            let x = 81 + 99 * i
+            try flat(x..<(x + 6), 296..<299, i < 4 ? 0x45474E : 0xECECED)
+        }
+        try flat(52..<812, 302..<327, 0xFFFFFF)
+        if sparse {
+            try flat(484..<810, 452..<490, 0xFFFFFF)
+            try flat(36..<824, 484..<494, 0xFFFFFF)
+            try flat(228..<494, 571..<577, 0x5B8A74)
+            try flat(504..<603, 571..<577, 0x5B8A74)
+            try quotaTick(498, 574)
+            try flat(36..<824, 587..<614, 0xFFFFFF)
+        } else {
+            try quotaTick(248, 504)
+            try quotaTick(674, 504)
+            for (y, first, second) in [(504, 0x45474E, 0xAE7D53), (636, 0x5B8A74, 0x45474E), (768, 0xA9605A, 0xAE7D53)] {
+                try flat(44..<62, y - 3..<y + 3, first)
+                try flat(453..<480, y - 3..<y + 3, second)
+            }
+        }
+        let y = 897 - shift
+        try require(ink(84..<526, y..<(y + 22)) > 300 && ink(84..<400, y + 31..<y + 56) > 200,
+                    "\(name) the decision text must occupy both lines")
+        let filled = (84..<828).filter { color($0, 973 - shift) == 0x45474E }
+        try require(abs(Double(filled.count) / 744 - 0.80) < 0.015, "\(name) incorrect segmented progress")
+    }
+}

@@ -1,0 +1,46 @@
+import Foundation
+import Instrument
+import WorkbenchCore
+
+@MainActor enum MCPTools {
+    private static let text: Record = ["type": "string"]
+    private static let number: Record = ["type": "integer"]
+    private static let flag: Record = ["type": "boolean"]
+    private static func one(_ list: [String]) -> Record { ["type": "string", "enum": list] }
+
+    private static func fields(_ properties: Record, _ required: [String] = []) -> Record {
+        ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
+    }
+
+    static func catalog() -> [Record] {
+        var list = [Record]()
+        func add(_ name: String, _ description: String, _ properties: Record = [:],
+                 _ required: [String] = [], read: Bool = true) {
+            list.append(["name": "meridian_" + name, "description": description,
+                         "inputSchema": fields(properties, required), "annotations": ["readOnlyHint": read]])
+        }
+        add("work_list", "只看 AI 主动上报的活跃任务。可按项目、状态或交付环节筛选，已交付用 done。",
+            ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(WorkStage.allCases.map(\.rawValue))])
+        add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
+        add("digest", "按打卡记录汇总工作。默认今天，可选自然周、月、偏移量或最近几小时。",
+            ["period": one(["day", "week", "month"]), "offset": number, "hours": oneHours, "project": text])
+        add("token_stats", "查询处理量、净新增、标价、模型、客户端、每日用量及预测。可给出起止日期 YYYY-MM-DD。",
+            ["range": one(["today", "7d", "30d", "all"]), "client": text, "model": text, "start": text, "end": text])
+        add("accounts_status", "查看官方账号、中转站、可用额度及更新时间、切号策略。指定 thread 可核查是否限额。", ["thread": text])
+        add("memory_snapshot", "读取当前物理内存、压力、交换空间与占用最高的进程组。", ["top": number])
+        add("codex_threads", "按项目查找本机 Codex 线程，返回线程 ID、最近更新时间和会话标题。", ["project": text, "limit": number])
+        add("account_switch", "按账号 ID 安全切换，不强退 Codex。切入中转站需明确确认使用新线程。",
+            ["id": text, "confirmNewThread": flag, "later": flag], ["id"], read: false)
+        add("codex_relay", "read 默认返回最近 16 条消息，allMessages 为 true 时读取全部问答。steer 引导，resume 只续跑空闲线程，new 在指定项目新开。执行前核对目标和文案。按 delivered、queued_in_ui 和 via 报告投递状态，排队不能当作已引导。",
+            ["action": one(["read", "steer", "resume", "new"]), "thread": text, "project": text, "message": text,
+             "allMessages": flag, "mode": one(["plan", "execute"])], ["action"], read: false)
+        add("open_surface", "打开 Meridian 页面。pipeline 可指定任务 id，digest 可指定 period、offset 或 hours。",
+            ["surface": one(["token", "accounts", "pipeline", "memory", "digest", "commands"]),
+             "id": text, "period": one(["day", "week", "month"]), "offset": number,
+             "hours": oneHours, "project": text],
+            ["surface"], read: false)
+        return list
+    }
+
+    private static var oneHours: Record { ["type": "integer", "enum": DigestWindow.supportedHours] }
+}

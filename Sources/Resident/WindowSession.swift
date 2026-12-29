@@ -1,0 +1,120 @@
+import AppKit
+import Instrument
+
+@MainActor final class WindowSession {
+    static var helper: URL {
+        let bin = Bundle.main.executableURL!.deletingLastPathComponent()
+        if bin.lastPathComponent == "MacOS" {
+            return bin.deletingLastPathComponent().appending(path: "Helpers/MeridianDashboard")
+        }
+        return bin.appending(path: "MeridianDashboard")
+    }
+
+    static func capture(_ directory: String) throws -> Int32 {
+        let launch = Process()
+        launch.executableURL = helper
+        launch.arguments = ["--capture-qa", directory]
+        try launch.run()
+        launch.waitUntilExit()
+        return launch.terminationStatus
+    }
+
+    private let child = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private let channel: Channel
+    private(set) var closing = false
+    var running: Bool { child.isRunning }
+    var pid: pid_t { child.processIdentifier }
+
+    init(arguments: [String], receive: @escaping @MainActor (Message) -> Void,
+         finished: @escaping @MainActor (pid_t, Int32) -> Void) throws {
+        channel = Channel(input.fileHandleForWriting)
+        child.executableURL = Self.helper
+        child.arguments = arguments + (arguments.contains("--sample") || arguments.contains("--measure-root") ? [] : ["--menu-labels"])
+        child.standardInput = input
+        child.standardOutput = output
+        try child.run()
+        Channel.receive(output.fileHandleForReading) { [weak self] message in
+            guard let self else { return }
+            if let message {
+                if message.action == .close { closing = true }
+                receive(message)
+            } else {
+                let process = child
+                Task {
+                    await Task.detached { process.waitUntilExit() }.value
+                    finished(process.processIdentifier, process.terminationStatus)
+                }
+            }
+        }
+    }
+
+    func send(_ message: Message) {
+        guard running && !closing else { return }
+        if message.action == .close { closing = true }
+        channel.send(message)
+    }
+}
+
+@MainActor final class WindowLink {
+    private var live: WindowSession?
+    private var quick: WindowSession?
+    private var pendingOpen: Message?
+    private var nextQuick: Message?
+    var arguments = [String]()
+    var receive: (Message) -> Void = { _ in }
+    var failed: (String) -> Void = { _ in }
+    var exited: (pid_t, Int32) -> Void = { _, _ in }
+    var running: Bool { live != nil }
+    var closing: Bool { live?.closing == true || live?.running == false }
+    var pid: pid_t? { live?.pid }
+
+    func open(_ message: Message) {
+        if let live {
+            if live.closing || !live.running { pendingOpen = message }
+            else { live.send(message) }
+            return
+        }
+        do {
+            live = try WindowSession(arguments: ["--paired"] + arguments) { [weak self] value in
+                self?.receive(value)
+            } finished: { [weak self] pid, status in
+                guard let self else { return }
+                live = nil
+                if status != 0 { failed("Meridian 已退出，请重新打开。") }
+                exited(pid, status)
+                if let next = pendingOpen { pendingOpen = nil; open(next) }
+            }
+            live?.send(message)
+        } catch { failed("无法打开 Meridian，请检查应用包。") }
+    }
+
+    func notify(_ message: Message) { live?.send(message) }
+
+    func request(_ action: Message.Action, quota: Bool = false) {
+        guard arguments.isEmpty || (action == .refresh && arguments.contains("--measure-root")) else { return }
+        let request = Message(action, quota ? .accounts : nil)
+        if let live, !live.closing { live.send(request); return }
+        if quick != nil {
+            if action == .cancel || (quota && nextQuick?.action != .cancel) { nextQuick = request }
+            return
+        }
+        do {
+            quick = try WindowSession(arguments: ["--panel", action.rawValue] + (quota ? ["--quota"] : []) + arguments) { [weak self] value in
+                self?.receive(value)
+            } finished: { [weak self] pid, status in
+                guard let self else { return }
+                quick = nil
+                if status != 0 { failed("账号摘要暂时不可用，请重试。") }
+                if let next = nextQuick { nextQuick = nil; self.request(next.action, quota: next.page == .accounts) }
+            }
+        } catch { failed("无法读取账号摘要。") }
+    }
+
+    func close() {
+        pendingOpen = nil
+        nextQuick = nil
+        live?.send(Message(.close))
+    }
+}

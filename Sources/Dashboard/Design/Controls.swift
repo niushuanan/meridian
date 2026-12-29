@@ -1,0 +1,91 @@
+import SwiftUI
+import MenuPanel
+
+struct ActionButton: View {
+    enum Kind { case primary, outline, ghost, icon, remove }
+    let title: String
+    var icon: String?
+    var brand: BrandLogos?
+    var kind: Kind = .ghost
+    var tint: Color?
+    var height: CGFloat = 28
+    let spinning: Bool
+    let action: () -> Void
+    @State private var spinTrigger = 0
+    @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, icon: String? = nil, brand: BrandLogos? = nil, kind: Kind = .ghost,
+         tint: Color? = nil, height: CGFloat = 28, spinning: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.brand = brand
+        self.kind = title.isEmpty ? .icon : kind
+        self.tint = tint
+        self.height = height
+        self.spinning = spinning
+        self.action = action
+    }
+
+    private var background: Color {
+        if kind == .primary { return tint ?? (hover || brand != nil ? Theme.ink : Theme.graphite) }
+        if hover && enabled { return Theme.pill }
+        return kind == .outline ? Theme.canvas : .clear
+    }
+
+    var body: some View {
+        let radius: CGFloat = kind == .icon ? Theme.rowRadius : Theme.segRadius
+        let hot = hover && enabled
+        let foreground = tint ?? (kind == .remove && hot ? Theme.failed : kind == .outline || hot ? Theme.ink : Theme.control)
+        let edge = kind == .outline ? Theme.line : hot ? Theme.failed : tint?.opacity(0.28) ?? Theme.lineSoft
+        Button {
+            if icon == "arrow.clockwise" && !spinning { spinTrigger += 1 }
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                if let brand { BrandSymbol(brand: brand).frame(width: 15, height: 15) }
+                if let icon {
+                    if icon == "arrow.clockwise" {
+                        SpinningGlyph(name: icon, active: spinning, trigger: spinTrigger)
+                            .font(.system(size: 12, weight: .medium))
+                    } else { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
+                }
+                if !title.isEmpty { Text(title) }
+            }.ui(12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
+                .padding(.horizontal, kind == .icon ? 0 : kind == .ghost ? 7 : 10)
+                .frame(width: kind == .icon ? 26 : nil, height: kind == .icon ? 26 : height)
+                .insetWell(radius: radius, color: background)
+                .overlay { if kind == .outline || kind == .remove { Color.clear.hairline(radius: radius, color: edge) } }
+                .contentShape(Rectangle())
+        }.buttonStyle(ActionPress()).focusEffectDisabled().onHover { hover = $0 }
+            .controlLabel(title)
+    }
+
+    private struct ActionPress: ButtonStyle {
+        @Environment(\.accessibilityReduceMotion) var reduced
+        @Environment(\.isEnabled) var enabled
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(enabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed && !reduced ? 0.96 : 1)
+                .animation(reduced ? nil : .spring(duration: 0.2, bounce: 0.2), value: configuration.isPressed)
+        }
+    }
+}
+
+struct ToggleSwitch: View {
+    let title: String
+    @Binding var value: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        Button { value.toggle() } label: {
+            HStack {
+                Text(title).ui(12.5, .medium)
+                Spacer()
+                Capsule().fill(value ? Theme.ink : Theme.switchOff).frame(width: 32, height: 18)
+                    .overlay(alignment: value ? .trailing : .leading) {
+                        Capsule().fill(Theme.canvas).frame(width: 14, height: 14).padding(2)
+                    }.animation(reduced ? nil : .easeOut(duration: 0.16), value: value)
+            }.frame(height: Theme.rowHeight).contentShape(Rectangle())
+        }.buttonStyle(.plain).focusEffectDisabled().controlLabel(title).accessibilityValue(value ? "已开启" : "已关闭")
+    }
+}

@@ -1,0 +1,77 @@
+import Foundation
+import Instrument
+import WorkbenchCore
+
+@MainActor struct Meridian {
+    nonisolated static let version = "8.0"
+    let args: Args
+    let profile, root: URL
+    let store: AccountStore
+    let isolated: Bool
+
+    init(_ args: Args) throws {
+        self.args = args
+        if let value = ProcessInfo.processInfo.environment["MERIDIAN_TEST_HOME"] {
+            let directory = URL(fileURLWithPath: value).resolvingSymlinksInPath()
+            let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            guard directory.path.hasPrefix(temp.path + "/"), directory.exists,
+                  directory.appending(path: ".codex").resolvingSymlinksInPath().path.hasPrefix(directory.path + "/")
+            else { throw Failure(4, "invalid_sandbox", "测试目录必须独立。", "请使用系统临时目录。") }
+            profile = directory; isolated = true
+        } else { profile = home; isolated = false }
+        root = profile.appending(path: "Library/Application Support/BigBrother")
+        store = AccountStore(codexHome: profile.appending(path: ".codex"), vault: root.appending(path: "Accounts"))
+    }
+
+    func run() async throws -> Record {
+        switch args.group {
+        case "status": return try await status()
+        case "token": return try await token()
+        case "accounts": return try await accounts()
+        case "ask", "run": return try await ask()
+        case "work": return try work()
+        case "digest": return try digest()
+        case "memory": return try await memory(top: args.positive("top", fallback: 15))
+        case "open": return try await open(args.action)
+        case "skill": return try skill()
+        default: throw Failure.usage
+        }
+    }
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+let json = arguments.contains("--json")
+let words = arguments.filter { $0 != "--json" }
+if words.first == "mcp" {
+    do {
+        guard arguments == ["mcp"] else { throw Failure.usage }
+        try await MCPServer(Meridian(Args(arguments))).run()
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("meridian mcp 无法启动或传输中断。请检查参数、工作区和输入管道。\n".utf8))
+        exit(1)
+    }
+}
+if words == ["--version"] {
+    Output.send("version", json: json, data: ["version": Meridian.version, "text": "meridian " + Meridian.version])
+}
+if words.isEmpty || words.contains("--help") || words.contains("-h") {
+    Output.send("help", json: json, data: ["text": Args.usage])
+}
+var selected = "meridian"
+do {
+    let args = try Args(arguments)
+    selected = args.command
+    let result = try await Meridian(args).run()
+    Output.send(selected, json: json, data: result)
+} catch let problem as Problem {
+    Output.send(selected, json: json, error: Failure(1, "operation_failed", Evidence.redact(problem.localizedDescription),
+                                                    selected.hasPrefix("work.") ? "请用 meridian work list 核对已开工的任务。" : "请核对本机设置和数据来源。"))
+} catch let failure as Failure {
+    Output.send(selected, json: json, error: failure)
+} catch let failure as SwitchFailure {
+    Output.send(selected, json: json, error: Failure(failure.exit, failure.code, failure.message, failure.hint))
+} catch {
+    Output.send(selected, json: json, error: Failure(1, "operation_failed", "操作未完成。",
+                                                    "请在 Meridian 检查数据来源、文件权限和客户端状态。"))
+}

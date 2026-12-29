@@ -1,0 +1,28 @@
+# 由 run.zsh 在完整验证时加载，进程测试沿用这里核对过的宿主和命令。
+set -euo pipefail
+[[ ! -e dist/BigBrother.app ]]
+bundle="$PWD/dist/Meridian.app"
+cmp -s Packaging/App.plist "$bundle/Contents/Info.plist" ||
+    { print -u2 '缺少应用包或包内 Info.plist 与源码不符。日常验证请运行 zsh -f Tests/run.zsh --fast。'; exit 1; }
+release="$bundle/Contents/MacOS/Meridian"
+cli="$bundle/Contents/MacOS/meridian"
+if [[ -x "$bundle/Contents/Helpers/meridian" ]]; then cli="$bundle/Contents/Helpers/meridian"; fi
+[[ -x "$release" && -x "$cli" && -f "$bundle/Contents/Resources/Harness/setup.mjs" ]]
+[[ ! "$release" -ef "$cli" ]]
+/usr/bin/diff -qr Packaging/Harness "$bundle/Contents/Resources/Harness"
+templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
+(( $#templates == 1 ))
+/usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"
+codesign --verify --strict "$bundle/Contents/Helpers/MeridianDashboard"
+for binary in "$release" "$cli"; do
+    codesign --verify --strict "$binary"
+    links=$(/usr/bin/otool -L "$binary")
+    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts)\.framework/' <<< "$links"; then exit 1; fi
+    limit=900000
+    if [[ "$binary" == "$cli" ]]; then limit=1750000; fi
+    (( $(/usr/bin/stat -f %z "$binary") < limit ))
+done
+codesign --verify --strict --deep "$bundle"
+bytes=$(/usr/bin/find "$bundle" -type f -exec /usr/bin/stat -f %z {} + | /usr/bin/awk '{s+=$1} END {print s}')
+(( bytes < 7000000 ))
+print "PASS Signed bundle · $bytes B · host and CLI within limits and without SwiftUI/Charts"
