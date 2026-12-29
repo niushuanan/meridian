@@ -5,7 +5,15 @@ struct NavIcon: View {
     let page: Page
     let selected: Bool
 
+    var hovered = false
+    var visible = true
+
     var body: some View {
+        if page == .agent { SidebarSpriteIcon(selected: selected, hovered: hovered, visible: visible) }
+        else { artwork }
+    }
+
+    private var artwork: some View {
         Canvas { context, _ in
             let ink = selected ? Theme.ink : Theme.control
             let weight: CGFloat = selected ? 1.55 : 1.45
@@ -27,6 +35,7 @@ struct NavIcon: View {
                 stroke(path, width: width, opacity: opacity)
             }
             switch page {
+            case .agent: break
             case .token:
                 let bars: [(CGFloat, CGFloat, Double)] = [(2.5, 5, 0.42), (6.7, 8.2, 0.72), (10.9, 11.2, 1)]
                 for (x, height, alpha) in bars {

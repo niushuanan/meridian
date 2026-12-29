@@ -46,7 +46,7 @@ extension Core {
         }
         equal(HarnessModel.neon.id, "gemini-4-neon")
         equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
-        equal(Page.allCases.count, 5)
+        equal(Page.allCases.count, 6)
         precondition(Message.destination("agent") == nil && Message.destination("dsh") == nil)
         precondition(Message.destination(URL(string: "dsh://session")!) == nil)
         equal(Message.destination(URL(string: "meridian://pipeline?id=work-1")!)?.id, "work:work-1")
@@ -55,7 +55,7 @@ extension Core {
         precondition(!value.contains("sensitive") && !value.contains("@") && !value.contains("/Users"))
         try testFullConversation(root)
         try testCodexDelivery(root)
-        print("PASS ACP · read permissions, credential gates, approval targets, relay receipts, five pages, long conversations")
+        print("PASS ACP · read permissions, credential gates, approval targets, relay receipts, six pages, long conversations")
     }
 
     private func testFullConversation(_ root: URL) throws {

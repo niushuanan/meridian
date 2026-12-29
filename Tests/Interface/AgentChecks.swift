@@ -1,0 +1,133 @@
+import AppKit
+@testable import Dashboard
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension InterfaceChecks {
+    func testAgent(_ work: URL) async throws {
+        let model = Scenes.make()
+        model.navigate(.agent)
+        let state = model.agent
+        let controller = DashboardWindow(model)
+        let window = controller.window
+        controller.show(activate: false)
+        window.makeKey()
+        Capture.isolatePointer(in: window)
+        defer { window.close() }
+        try await Capture.settle(window)
+        func press(_ value: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                         context: nil, characters: value, charactersIgnoringModifiers: value,
+                                         isARepeat: false, keyCode: code)!
+            NSApp.sendEvent(event)
+        }
+        var keys = [Message.Action]()
+        state.recorder.notify = { keys.append($0.action) }
+        try await Capture.click(window, "agent-key")
+        try require(state.recorder.recording, "The keycap did not start recording")
+        press("", 61, .option, type: .flagsChanged)
+        press("", 61, [], type: .flagsChanged)
+        try require(state.recorder.binding.label == "Right ⌥" && keys == [.keyCapture, .keyResume], "Modifier release")
+        try await Capture.click(window, "agent-key")
+        press(" ", 49, .option)
+        try require(state.recorder.binding.label == "⌥ Space", "Combination not captured")
+        try await Capture.click(window, "agent-key")
+        press("\u{1B}", 53)
+        try require(state.recorder.binding.label == "⌥ Space" && !state.recorder.recording, "Cancel changed the binding")
+
+        try await Capture.click(window, "agent-hero")
+        try require(state.stage == .listening && !state.floating, "Page opened the desktop HUD")
+        press("A", 0)
+        try await Capture.settle(window)
+        try require(state.prompt == "A" && state.stage == .composing, "Keyboard fallback lost the first character")
+        Scenes.composed(state)
+        try await Capture.settle(window)
+        press("\t", 48)
+        try require(state.expanded && state.selected == 0, "Tab did not open the route selector")
+        press("\u{F701}", 125)
+        press("\r", 36)
+        try require(state.target?.client == .codex && !state.expanded && !state.sending, "Return sent while choosing a route")
+        press("\t", 48)
+        press("3", 20)
+        try require(state.target?.isNew == true, "Numeric route selection")
+        press("\t", 48)
+        press("\u{1B}", 53)
+        try require(!state.expanded && state.stage == .composing, "Escape lost a pending prompt")
+        try await Capture.click(window, "agent-editor")
+        guard let editor = state.editor, editor.window === window else { throw Problem("Missing prompt editor") }
+        window.makeFirstResponder(editor)
+        editor.setSelectedRange(.init(location: editor.string.utf16.count, length: 0))
+        state.streaming = true
+        state.promptBusy = true
+        try require(!state.canSend && !state.awaitingText, "Streaming prompt should be editable before send")
+        press("\r", 36, .shift)
+        editor.insertText("保留原功能", replacementRange: editor.selectedRange())
+        try require(state.prompt.hasSuffix("\n保留原功能") && !state.streaming && state.canSend,
+                    "Shift Return or Chinese editing did not take over the draft")
+        editor.setMarkedText("ni", selectedRange: .init(location: 2, length: 0), replacementRange: editor.selectedRange())
+        let confirm = key("\r", code: 36, cmd: false, window)
+        try require(editor.hasMarkedText() && !model.shortcut(confirm) && !state.sending, "IME confirmation triggered delivery")
+        editor.unmarkText()
+        state.delivered(Scenes.receipt)
+        try await Task.sleep(for: .milliseconds(950))
+        try await Capture.settle(window)
+        try require(state.flight.arrived != nil && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
+        try await Capture.click(window, "agent-pipeline")
+        try require(model.page == .pipeline && state.flight.receipt == nil, "Handoff did not open the pipeline")
+        model.handle(Message(.voiceToggle))
+        try await Capture.settle(window)
+        try require(state.floating && state.panel?.isVisible == true && model.page == .pipeline, "Global wake navigated the main window")
+        state.reset()
+        try require(state.panel == nil && state.stage == .idle, "Panel did not release its content")
+        try await testAgentDelivery(work)
+        print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
+    }
+
+    private func testAgentDelivery(_ work: URL) async throws {
+        let profile = work.appending(path: UUID().uuidString)
+        let state = AgentState(profile: profile, root: profile, client: nil, preferences: nil)
+        defer {
+            state.stop()
+            try? FileManager.default.removeItem(at: profile)
+        }
+        let desk = profile.appending(path: ".gemini/config/meridian-monitor")
+        try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
+        let paste = NSPasteboard.withUniqueName()
+        defer { paste.releaseGlobally() }
+        paste.setData(Data([11, 22, 33]), forType: .png)
+        Scenes.composed(state)
+        try require(state.attach(paste), "No screenshot on the pasteboard")
+        let file = profile.appending(path: "说明.txt")
+        try Data("说明".utf8).write(to: file)
+        state.add([file])
+        try require(!state.canSend, "The send action enabled during import")
+        await state.importing?.value
+        let files = state.attachments
+        let prompt = state.prompt
+        try require(files.count == 2 && files[0].isImage && files[1].name == "说明.txt" &&
+                    files.allSatisfy { $0.url.exists } && state.canSend, "Import did not preserve both attachments in order")
+        state.send()
+        await state.shipment?.value
+        try require(!state.issue.isEmpty && state.retry && !state.sending &&
+                    state.prompt == prompt && state.attachments == files, "Bridge failure lost the draft")
+        try Data().write(to: desk.appending(path: "dispatch-bridge.alive"))
+        state.send()
+        let queue = desk.appending(path: "queue")
+        let stop = ContinuousClock.now + .seconds(3)
+        var path: URL?
+        while path == nil && ContinuousClock.now < stop {
+            path = try? FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil)
+                .first { $0.pathExtension == "json" }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard let path else { throw Problem("Retry did not submit to the local queue") }
+        let parent = desk.appending(path: "receipts")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try Data(#"{"ok":true,"conversationId":"board","projectId":"sample","mode":"agentapi-as-user"}"#.utf8)
+            .write(to: parent.appending(path: path.lastPathComponent), options: .atomic)
+        await state.shipment?.value
+        try require(state.stage == .dispatched && state.flight.receipt?.conversationID == "board" &&
+                    state.flight.receipt?.taskID.isEmpty == false, "Confirmed request was not linked to its task")
+    }
+}

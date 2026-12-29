@@ -11,6 +11,7 @@ import MenuPanel
     let delivery: DeliveryState
     let memory: MemoryState
     let commands: CommandState
+    let agent: AgentState
     private(set) var page = Page.token
     private let preferences: UserDefaults?
     private static let sidebarKey = "sidebarCollapsed"
@@ -34,10 +35,13 @@ import MenuPanel
         }
         accounts = AccountState(store: store, online: codex?.appending(path: "auth.json"), now: now, preferences: preferences)
         commands = CommandState(profile: profile)
+        agent = AgentState(profile: profile, root: root, client: commands.client, preferences: self.preferences)
         board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
                                  actions: profile == nil ? Scenes.inertConversations : .init())
         memory = MemoryState(live: profile != nil)
+        agent.flight.activeCount = { [weak delivery] in delivery?.activeCount }
+        agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
     }
 
     func start() async {
@@ -137,6 +141,7 @@ import MenuPanel
         delivery.stop()
         accounts.cancelLogin()
         accounts.stopRefreshing()
+        agent.stop()
         commands.close()
     }
 
@@ -158,11 +163,16 @@ import MenuPanel
             if delivery.preview != nil { delivery.dismissPreview() }
         }
         if page != target {
+            if page == .agent, !agent.floating {
+                agent.recorder.cancel()
+                agent.expanded = false
+                if agent.stage == .listening { agent.interrupt() }
+            }
             page = target
             updateActivity()
         }
         switch target {
-        case .token: break
+        case .agent, .token: break
         case .accounts:
             if !id.isEmpty, let card = accounts.cards.first(where: { $0.id == id }), accounts.pending.isEmpty {
                 accounts.choose(card)
@@ -182,7 +192,7 @@ import MenuPanel
 
     func badge(for page: Page) -> String {
         if page == .board { return board.badgeText }
-        if page == .pipeline { return String(delivery.activeCount) }
+        if page == .pipeline { return String(agent.flight.previousCount ?? delivery.activeCount) }
         if page == .memory, let used = memory.used {
             return String(format: "%.1fG", Double(used) / 1_073_741_824)
         }
@@ -200,6 +210,10 @@ import MenuPanel
 
     func handle(_ message: Message) {
         switch message.action {
+        case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
+            agent.handle(message.action, onPage: page == .agent && delivery.windowVisible)
+        case .keyEnabled, .keyDisabled:
+            agent.recorder.available = message.action == .keyEnabled
         case .assistant: showCommands()
         case .open: if let target = message.page { navigate(target, id: message.id) }
         case .account: navigate(.accounts, id: message.id)
@@ -235,13 +249,14 @@ import MenuPanel
             if event.keyCode == 53 { memory.cancelConfirmation(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
+        if page == .agent, !agent.floating, !commands.visible, agent.shortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""
             if key == "\\" { sidebarCollapsed.toggle(); return true }
             if key == "k" { showCommands(); return true }
-            if let number = Int(key), let page = Page(rawValue: number - 1) {
-                navigate(page)
+            if let number = Int(key), Page.allCases.indices.contains(number - 1) {
+                navigate(Page.allCases[number - 1])
                 return true
             }
         }

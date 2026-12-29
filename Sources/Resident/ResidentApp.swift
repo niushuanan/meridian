@@ -12,6 +12,7 @@ import MenuPanel
     private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
     private var summary = MenuSummary()
     let link = WindowLink()
+    private let hotkey = HotkeyTap()
     private(set) var control: Channel?
     var terminating = false
     private var checking: Timer?
@@ -45,6 +46,7 @@ import MenuPanel
             control?.send(Message(.ready))
             return
         }
+        if control == nil { hotkey.start(link) }
         installAppMenu()
         engine = Engine(root: root, fixture: fixture) { [weak self] result in
             Task { @MainActor in self?.accept(result) }
@@ -82,6 +84,7 @@ import MenuPanel
         link.receive = { [weak self] message in
             guard let self else { return }
             switch message.action {
+            case .keyCapture, .keyResume: hotkey.capture(message.action == .keyCapture)
             case .status:
                 if let values = message.accounts {
                     data.accounts = values
@@ -107,6 +110,7 @@ import MenuPanel
                 control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
                 quit()
             case .ready:
+                hotkey.report()
                 var reply = message
                 reply.sequence = UInt64(link.pid ?? 0)
                 control?.send(reply)
@@ -120,6 +124,7 @@ import MenuPanel
         }
         link.exited = { [weak self] pid, status in
             guard let self else { return }
+            if control == nil && !link.running { hotkey.capture(false) }
             control?.send(Message(.close, id: "\(status)", sequence: UInt64(pid)))
             if terminating {
                 Task {
@@ -316,6 +321,7 @@ import MenuPanel
         refresh?.invalidate()
         panelTimer?.invalidate()
         checking?.invalidate()
+        hotkey.stop()
         link.close()
         do { _ = try engine?.finish() }
         catch { NSLog("账本写入未完成 · %@", error.localizedDescription) }

@@ -1,0 +1,153 @@
+import SwiftUI
+import WorkbenchCore
+
+struct AgentCapsules: View {
+    let state: AgentState
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        VStack(spacing: state.floating ? 8 : 10) {
+            RouteCapsule(state: state)
+                .overlay(alignment: .top) {
+                    if state.expanded {
+                        CandidateDropdown(state: state)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .offset(y: state.floating ? 46 : 48)
+                            .transition(reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                    }
+                }
+                .zIndex(20)
+            PromptCapsule(state: state)
+                .opacity(state.expanded ? 0.42 : 1)
+                .allowsHitTesting(!state.expanded)
+                .accessibilityHidden(state.expanded)
+        }
+        .frame(width: state.floating ? 448 : 480)
+        .animation(reduced ? nil : .spring(duration: 0.24, bounce: 0.14), value: state.expanded)
+        .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: state.attachments.count)
+        .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.18), value: state.awaitingText)
+    }
+}
+
+private struct RouteCapsule: View {
+    let state: AgentState
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let height: CGFloat = state.floating ? 40 : 42
+        Button(action: state.showCandidates) {
+            HStack(spacing: 8) {
+                if state.routeBusy {
+                    BusyLine(text: "正在定位目标对话")
+                } else {
+                    if let row = state.target {
+                        ClientMark(client: row.client)
+                        RouteLabel(row: row, compact: false)
+                        if row.isNew { Spacer(minLength: 0) }
+                        else {
+                            Text("-").ui(12.5, .regular, HudPalette.faint)
+                            Text(row.lastUserQuestion).ui(12.5, .regular, HudPalette.detail)
+                                .lineLimit(1).modifier(EdgeFade()).frame(height: 19)
+                        }
+                    } else {
+                        Text("找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
+                        Spacer()
+                    }
+                    Image(systemName: state.target == nil ? "arrow.clockwise" : "chevron.down")
+                        .ui(10, .semibold, HudPalette.muted).rotationEffect(.degrees(state.expanded ? 180 : 0))
+                        .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
+                }
+            }
+            .padding(.horizontal, 14).frame(height: height)
+            .modifier(HudSurface(floating: state.floating, radius: height / 2,
+                                 fill: hovered ? HudPalette.hover : HudPalette.surface, busy: state.routeBusy))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
+        .accessibilityLabel(state.target?.displayLabel ?? "选择对话")
+        .onHover { hovered = $0 }
+    }
+}
+
+private struct RouteLabel: View {
+    let row: RouterCandidate
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            let size = compact ? 12.0 : 12.5
+            Text(row.client.name).ui(size, .semibold, HudPalette.primary).fixedSize()
+            Text("/").ui(size, .regular, HudPalette.faint)
+            Text(row.folderName).ui(size, .medium, HudPalette.secondary)
+                .lineLimit(1).frame(maxWidth: 140, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+            if row.isNew {
+                Text("/").ui(size, .regular, HudPalette.faint)
+                Text("新对话").ui(11, .medium, HudPalette.soft)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .insetWell(radius: 6, color: HudPalette.accent.opacity(0.18))
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct CandidateDropdown: View {
+    let state: AgentState
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(state.candidates.indices, id: \.self) { index in
+                CandidateRow(state: state, item: state.candidates[index], index: index)
+            }
+        }
+        .padding(6)
+        .modifier(HudSurface(floating: state.floating, radius: 16, fill: HudPalette.elevated, edge: Color.white.opacity(0.16)))
+        .controlID("agent-list")
+    }
+}
+
+private struct CandidateRow: View {
+    let state: AgentState
+    let item: RouterCandidate
+    let index: Int
+
+    private var ago: String {
+        let minutes = Int(-item.updatedAt.timeIntervalSinceNow / 60)
+        if minutes < 1 { return "刚刚" }
+        if minutes < 60 { return "\(minutes)m 前" }
+        if minutes < 1440 { return "\(minutes / 60)h 前" }
+        return "\(minutes / 1440) 天前"
+    }
+
+    var body: some View {
+        let current = state.selected == index
+        let hot = state.highlighted == index
+        Button { state.select(index) } label: {
+            HStack(alignment: .center, spacing: 10) {
+                ClientMark(client: item.client)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 9) {
+                        RouteLabel(row: item, compact: true)
+                        if !item.isNew && item.updatedAt != .distantPast {
+                            Text(ago).ui(10.5, .regular, HudPalette.muted)
+                        }
+                    }
+                    Text(item.isNew ? "在此项目新开一段独立对话" : item.lastUserQuestion)
+                        .ui(11.5, .regular, HudPalette.muted).lineLimit(1).modifier(EdgeFade()).frame(height: 16)
+                }
+                if current { Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft) }
+                Text("\(index + 1)").ui(10.5, .medium, HudPalette.muted)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(minHeight: 46)
+            .insetWell(radius: 11, color: current ? HudPalette.selected : hot ? HudPalette.hover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusEffectDisabled().controlID("agent-candidate-\(index)")
+        .onHover { enter in
+            if enter { state.highlighted = index }
+            else if hot { state.highlighted = nil }
+        }
+    }
+}

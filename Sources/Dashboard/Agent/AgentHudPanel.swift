@@ -1,0 +1,167 @@
+import SwiftUI
+
+@MainActor final class AgentHudPanel: NSPanel {
+    static let stage = CGSize(width: 560, height: 460)
+    private let state: AgentState
+    private var regions = [HudRegion]()
+    private var global: Any?
+    private var local: Any?
+    private var acceptsKeys = true
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    init(_ state: AgentState) {
+        self.state = state
+        super.init(contentRect: CGRect(origin: .zero, size: Self.stage),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        isReleasedWhenClosed = false
+        isMovable = false
+        isRestorable = false
+        animationBehavior = .none
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let host = AgentHost(rootView: AgentHudView(state: state).workbenchStyle())
+        host.agent = state
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.frame = CGRect(origin: .zero, size: Self.stage)
+        contentView = host
+    }
+
+    func observe(_ view: HudRegion) {
+        regions.removeAll { $0.window !== self || $0 === view }
+        regions.append(view)
+    }
+
+    func containsSurface(_ point: CGPoint) -> Bool {
+        regions.contains { view in
+            guard view.window === self, !view.isHiddenOrHasHiddenAncestor else { return false }
+            let p = view.convert(point, from: nil)
+            return CGPath(roundedRect: view.bounds, cornerWidth: view.radius, cornerHeight: view.radius,
+                          transform: nil).contains(p)
+        }
+    }
+
+    func show() {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        setFrameOrigin(.init(x: screen.visibleFrame.midX - Self.stage.width / 2, y: screen.visibleFrame.maxY - Self.stage.height))
+        orderFrontRegardless()
+        contentView?.layoutSubtreeIfNeeded()
+        guard state.profile != nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown]
+        global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.mouse(event) }
+        local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.mouse(event)
+            return event
+        }
+        mouse(nil)
+        watchKeys()
+    }
+
+    private func mouse(_ event: NSEvent?) {
+        let hit = containsSurface(mouseLocationOutsideOfEventStream)
+        ignoresMouseEvents = !hit
+        guard event?.type == .leftMouseDown || event?.type == .rightMouseDown else { return }
+        acceptsKeys = hit
+        if !hit && state.expanded { state.showCandidates() }
+    }
+
+    // Before the user edits, the foreground app keeps its key window.
+    private func watchKeys() {
+        let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+                                     eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, type, event, ref in
+            let handled = MainActor.assumeIsolated {
+                let panel = Unmanaged<AgentHudPanel>.fromOpaque(ref!).takeUnretainedValue()
+                if type != .keyDown {
+                    if let tap = panel.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    return false
+                }
+                guard panel.acceptsKeys, !panel.isKeyWindow, !panel.state.held, let key = NSEvent(cgEvent: event) else { return false }
+                return panel.state.shortcut(key)
+            }
+            return handled ? nil : Unmanaged.passUnretained(event)
+        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
+        guard let port else { return }
+        tap = port
+        source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown {
+            if state.shortcut(event) { return }
+            if event.modifierFlags.contains(.command), let editor = firstResponder as? PromptText {
+                switch event.charactersIgnoringModifiers {
+                case "v": editor.paste(nil); return
+                case "a": editor.selectAll(nil); return
+                case "c": editor.copy(nil); return
+                case "x": editor.cut(nil); return
+                case "z": editor.undoManager?.undo(); return
+                default: break
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+
+    func hide() {
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        if let global { NSEvent.removeMonitor(global) }
+        if let local { NSEvent.removeMonitor(local) }
+        orderOut(nil)
+        contentView = nil
+        regions.removeAll()
+    }
+}
+
+struct AgentHudView: View {
+    let state: AgentState
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered = false
+    @State private var hovered = false
+
+    var body: some View {
+        let listen = state.stage == .listening
+        let smooth = !reduced && state.poster == nil
+        HStack(alignment: .top, spacing: listen ? 10 : 12) {
+            Button(action: state.listen) {
+                SpriteView(size: 56, phase: state.dragging ? .dragHover : state.pose, floating: true,
+                           rms: state.rms, pointer: state.dragPoint, hovered: hovered,
+                           candidate: state.expanded ? state.highlighted : nil, editing: state.editing,
+                           poster: state.poster)
+                    .background { HudFootprint(radius: 26, elevated: false) }
+            }
+            .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
+            .accessibilityLabel(listen ? "结束聆听" : "继续口述")
+            .padding(.top, listen ? 0 : 16)
+            Group {
+                if listen {
+                    VoicePulse(state: state).padding(.top, 8)
+                } else {
+                    AgentCapsules(state: state)
+                        .transition(.scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
+                }
+            }
+            .scaleEffect(x: entered || !smooth ? 1 : 0.65, y: 1, anchor: .leading)
+            .opacity(entered || !smooth ? 1 : 0)
+            .animation(smooth ? .spring(duration: 0.28, bounce: 0.22).delay(0.045) : nil, value: entered)
+        }
+        .padding(.top, 16)
+        .frame(width: AgentHudPanel.stage.width, height: AgentHudPanel.stage.height, alignment: .top)
+        .opacity(state.fading ? 0 : 1)
+        .scaleEffect(state.fading && smooth ? 0.92 : 1, anchor: .top)
+        .offset(y: state.fading && smooth ? -22 : 0)
+        .animation(smooth ? .spring(duration: 0.38, bounce: 0.16) : nil, value: listen)
+        .animation(.easeIn(duration: 0.18), value: state.fading)
+        .onAppear { entered = true }
+    }
+}

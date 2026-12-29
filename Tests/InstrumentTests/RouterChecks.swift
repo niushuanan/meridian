@@ -1,9 +1,11 @@
+import CoreGraphics
 import Foundation
 @testable import Instrument
 @testable import WorkbenchCore
 
 extension Core {
     @MainActor func testRouter() async throws {
+        testWake()
         let root = Self.scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let stub = try AgentFixture.install(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -60,6 +62,30 @@ extension Core {
         try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
         print("PASS Router · one process, concurrent sessions, isolated permissions, WAV, fallback, shutdown, delivery receipts")
+    }
+
+    private func testWake() {
+        var tap = WakeGesture(.standard)
+        equal(tap.handle(.flagsChanged, code: 60, flags: .maskShift), .voicePrepare)
+        equal(tap.handle(.flagsChanged, code: 60, flags: []), .voiceToggle)
+        for type: CGEventType in [.keyDown, .leftMouseDown, .flagsChanged] {
+            _ = tap.handle(.flagsChanged, code: 60, flags: .maskShift)
+            _ = tap.handle(type, code: 0, flags: .maskShift)
+            equal(tap.hold(), nil)
+            equal(tap.handle(.flagsChanged, code: 60, flags: []), nil)
+        }
+        _ = tap.handle(.flagsChanged, code: 60, flags: .maskShift)
+        equal(tap.hold(), .voiceStart)
+        equal(tap.handle(.keyDown, code: 8, flags: .maskShift), .voiceCancel)
+        equal(tap.handle(.flagsChanged, code: 60, flags: []), nil)
+        tap.binding = WakeKey(code: 49, flags: CGEventFlags.maskAlternate.rawValue, label: "⌥ Space")
+        equal(tap.handle(.keyDown, code: 49, flags: []), nil)
+        equal(tap.handle(.keyDown, code: 49, flags: .maskAlternate), .voicePrepare)
+        equal(tap.hold(), .voiceStart)
+        equal(tap.handle(.keyUp, code: 49, flags: .maskAlternate), .voiceStop)
+        _ = tap.handle(.keyDown, code: 49, flags: .maskAlternate)
+        equal(tap.handle(.flagsChanged, code: 58, flags: []), .voiceToggle)
+        equal(tap.handle(.keyUp, code: 49, flags: []), nil)
     }
 
     private func testDispatch(_ root: URL, fresh: RouterCandidate, target: RouterCandidate) async throws {

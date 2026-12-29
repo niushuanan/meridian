@@ -144,12 +144,12 @@ import AppKit
         state.index = action
         press("\r", code: 36)
         try require(!state.visible && model.page == .memory, "推荐操作没有打开内存看板。")
-        press("1", code: 18, command: true)
+        press("2", code: 19, command: true)
         try await Capture.settle(window)
         press("k", code: 40, command: true)
         try await Capture.settle(window)
         try require(state.visible && model.page == .token && state.effort == "low", "再次呼出命令栏后丢失了选择。")
-        log("PASS 推荐操作 · 回车进入内存看板，⌘1 返回，用 ⌘K 继续查证")
+        log("PASS 推荐操作 · 回车进入内存看板，⌘2 返回，用 ⌘K 继续查证")
         let file = "approval-test-\(getpid()).txt"
         let target = client.workspace.appending(path: file)
         try require(!target.exists, "验收目标已存在。")

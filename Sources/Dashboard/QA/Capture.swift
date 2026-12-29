@@ -115,6 +115,7 @@ import WorkbenchCore
         try await settle(window)
         model.token.position.scrollTo(id: "ranking", anchor: .top)
         try await shot("07h-compact-details")
+        try await agent(directory)
     }
 
     static func insights(_ state: TokenState, _ window: NSWindow, _ shot: (String) async throws -> Void) async throws {
@@ -322,7 +323,7 @@ import WorkbenchCore
     static func save(_ view: NSView, _ directory: URL, _ name: String) throws {
         let size = view.bounds.size
         let compact = name.hasPrefix("07") || name.hasSuffix("-compact")
-        let expected = (view as? StatusPanel)?.preferredSize ??
+        let expected = view.window is AgentHudPanel ? AgentHudPanel.stage : (view as? StatusPanel)?.preferredSize ??
             (compact ? DashboardWindow.compact : (name.hasSuffix("-wide") || name == "01-token-monitor") ? wide : DashboardWindow.standard)
         try require(size == expected, "\(name) 实际尺寸 \(size)，预期 \(expected)")
         let rep = try raster(view)
@@ -335,7 +336,6 @@ import WorkbenchCore
         }
         print("\(name).png \(image.pixelsWide) × \(image.pixelsHigh)")
     }
-
     static func raster(_ view: NSView) throws -> NSBitmapImageRep {
         let size = view.bounds.size
         let w = Int(size.width) * 2, h = Int(size.height) * 2

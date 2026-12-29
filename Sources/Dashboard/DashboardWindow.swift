@@ -52,8 +52,10 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         window.contentMinSize = Self.compact
         window.setContentSize(size)
         window.center()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown]) { [weak self] event in
             guard let self, event.window === window else { return event }
+            if model.agent.recorder.consume(event) { return nil }
+            if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {
                 // Commit the active field before a preset or reset button changes the same value.
                 if SelectSurface.current(in: window) != nil,
@@ -69,7 +71,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                     return nil
                 }
                 if !event.modifierFlags.contains(.command) { return event }
-                if ["\\", "k", "w", "q", "1", "2", "3", "4"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
+                if ["\\", "k", "w", "q", "1", "2", "3", "4", "5", "6"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
             }
             if model.shortcut(event) { return nil }
             if event.modifierFlags.contains(.command) {
@@ -123,7 +125,10 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         centerWindowButtons()
         SelectSurface.current(in: window)?.dismiss()
     }
-    func windowDidResignKey(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
+    func windowDidResignKey(_ notification: Notification) {
+        model.agent.recorder.cancel()
+        SelectSurface.current(in: window)?.dismiss()
+    }
     func windowWillClose(_ notification: Notification) {
         SelectSurface.current(in: window)?.dismiss()
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -141,6 +146,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     private var controller: DashboardWindow?
     private var channel: Channel?
     private var exiting = false
+    private var retire: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task {
@@ -185,6 +191,16 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             let output = Channel(.standardOutput)
             channel = output
             model.accounts.menuAddresses = Self.menuLabels
+            model.agent.recorder.notify = { output.send($0) }
+            model.agent.idle = { [weak self, weak model] in
+                guard let self, controller == nil, !exiting else { return }
+                retire?.cancel()
+                retire = Task { [weak self, weak model] in
+                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
+                    receive(nil, model: model)
+                }
+            }
             model.accounts.onUpdate = { output.send($0) }
             model.token.forecast = { output.send($0) }
             model.setWindowVisible(false)
@@ -204,7 +220,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             guard let controller, let model else { return }
             controller.show(activate: !model.sample && !CommandLine.arguments.contains("--measure-root"))
         }
-        controller.closed = { [weak self] in self?.finish() }
+        controller.closed = { [weak self] in self?.finish(model) }
         if channel != nil {
             controller.requestQuit = { [weak self] in self?.channel?.send(Message(.quit)) }
         }
@@ -214,7 +230,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     private func receive(_ message: Message?, model: Workspace) {
         guard let message, message.action != .close else {
             if let controller { controller.window.performClose(nil) }
-            else { model.stop(); finish() }
+            else { model.stop(); finish(model) }
             return
         }
         if message.action == .quit { channel?.send(Message(.quit)); return }
@@ -241,12 +257,13 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         }
     }
 
-    private func finish() {
+    private func finish(_ model: Workspace) {
         guard !exiting else { return }
         exiting = true
+        retire?.cancel()
         Task {
             channel?.send(Message(.close))
-            await controller?.model.finish()
+            await model.finish()
             await channel?.finish()
             NSApp.terminate(nil)
         }
