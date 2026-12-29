@@ -33,7 +33,8 @@ extension InterfaceChecks {
         }
 
         try await Capture.settle(window)
-        try await Capture.openMedia(window, state, "queue-media-" + saved.taskID + "-0")
+        try require(state.tab == .factory, "交付流水线默认未打开交付总览")
+        try await Capture.openMedia(window, state, "stage-media-" + saved.taskID + "-0")
         guard let preview = state.preview else { throw Problem("普通任务的验收图未打开") }
         let player = preview.player
         try require(player.image != nil && player.info?.width == 320 && player.info?.height == 200 &&
@@ -64,7 +65,7 @@ extension InterfaceChecks {
         try require(preview.index == 0 && player.info?.count == 6, "左键未返回 GIF")
         try await press("\u{1b}", 53)
         try require(state.preview == nil && !player.playing && player.image == nil, "关闭后仍有动画")
-        try await Capture.click(window, "queue-" + saved.taskID)
+        try await Capture.click(window, "stage-" + saved.taskID)
         try await Capture.settle(window)
         try await Capture.openMedia(window, state, "gallery-0")
         try await press("\u{1b}", 53)

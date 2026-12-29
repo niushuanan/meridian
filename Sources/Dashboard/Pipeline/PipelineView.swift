@@ -17,7 +17,7 @@ struct PipelineView: View {
                     }
                     if !state.notice.isEmpty {
                         Notice(title: state.notice)
-                    } else if state.data.tasks.isEmpty && state.tab != .factory {
+                    } else if state.data.tasks.isEmpty {
                         if state.loading { Notice(title: "正在读打卡记录") }
                         else { FactoryEmpty(state: state) }
                     } else {
@@ -54,8 +54,8 @@ struct PipelineView: View {
 
     @ViewBuilder private func content(_ compact: Bool) -> some View {
         switch state.tab {
-        case .timeline: WorkTimeline(state: state, compact: compact)
         case .factory: FactoryOverview(state: state, compact: compact)
+        case .timeline: WorkTimeline(state: state, compact: compact)
         case .history: HistoryView(state: state)
         case .digest: DigestView(state: state)
         }

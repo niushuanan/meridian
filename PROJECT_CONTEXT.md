@@ -30,7 +30,7 @@ meridian work done --id ID --note '试用清单验过啦。' --deliverable '访�
 | 状态 | `working` 正在做，`needs_you` 等用户本人拍板，`blocked` 卡住，`paused` 暂停，`done` 已收工。由 AI 按上下文判断是否真的在等人类用户本人（等 Antigravity 调度方、独立复审、审片官或其他 AI 接力时保持 `working`，不在程序里按客户端或正则硬拦截）。拍板后用 `--state working` 继续，旧问题保留在事件中。 |
 | 环节 | `work update`、`work done` 可带 `--stage`，填写下方英文名、两位编号或中文名。`work list --stage 05` 只查拍板环节。 |
 | 步骤 | `--step` 自由命名，`--step-outcome` 可取 `active`、`done`、`rejected`、`waiting`。同一端同一环节的连续播报更新摘要，换环节或换端保留前一步。打回用 `rejected`，其他返工用 `--rework`。 |
-| 交付 | `--progress` 为 0–100 的整数。`meridian work done --id ID` 自动把进度记为 100%，省略 `--note` 时记录「已标记收工」。可补充 `--deliverable`、`--workspace`、`--branch`、`--mr`，用 `--rework` 标记返工。目录、分支和 MR 可在详情中查看。 |
+| 交付 | `--progress` 为 0–100 的整数；省略时按当前环节推进默认进度（01–07 依次为 15%、35%、50%、65%、80%、90%、95%，外轨 15%），同环节或返工时不回退，旧账本里的 0 进度读取时按环节补齐。`meridian work done --id ID` 自动把进度记为 100%，省略 `--note` 时记录「已标记收工」。可补充 `--deliverable`、`--workspace`、`--branch`、`--mr`，用 `--rework` 标记返工。目录、分支和 MR 可在详情中查看。 |
 | 分支 | `--branch` 优先。普通接力沿用已有分支，显式切换 `--workspace` 时先读新工作区的 HEAD，读不到就沿用原分支。没有历史分支时，从指定工作区或当前目录向上查找 `.git`，支持 worktree，找不到就留空。 |
 
 ### 在 Meridian 里看验收图
@@ -92,8 +92,8 @@ meridian digest --hours 1 --project 门店体验 --json
 
 | 入口 | 操作 |
 | --- | --- |
-| [时间线](dist/QA/v8-timeline-wide.png) | 按 1–4 切换页签。左侧注意力队列优先显示等拍板和正在处理的任务，卡住和暂停的也保留。今日成果默认[收成一行](dist/QA/v8-idle-timeline-wide.png)，点汇总条[展开](dist/QA/v8-expanded-wide.png)，点顶部「今日搞定」只看今天的成果。右侧保留决策卡和播报流。[紧凑窗](dist/QA/v8-timeline-compact.png) 可在队列与播报间切换。 |
-| [交付总览](dist/QA/v8-stages-wide.png) | 默认显示七个环节和外轨。用触控板横滚或按 ← / → 看[后半段](dist/QA/v8-stages-late-wide.png)。输入文字或打开抽屉时，方向键留给当前操作。顶部数字可在本页筛选，再点一次取消。 |
+| [交付总览](dist/QA/v8-stages-wide.png) | 交付流水线默认首页，排在「时间线」左侧，按 1–4 切换页签。默认显示七个环节和外轨。用触控板横滚或按 ← / → 看[后半段](dist/QA/v8-stages-late-wide.png)。输入文字或打开抽屉时，方向键留给当前操作。顶部数字可在本页筛选，再点一次取消。 |
+| [时间线](dist/QA/v8-timeline-wide.png) | 左侧注意力队列优先显示等拍板和正在处理的任务，卡住和暂停的也保留。今日成果默认[收成一行](dist/QA/v8-idle-timeline-wide.png)，点汇总条[展开](dist/QA/v8-expanded-wide.png)，点顶部「今日搞定」只看今天的成果。右侧保留决策卡和播报流。[紧凑窗](dist/QA/v8-timeline-compact.png) 可在队列与播报间切换。 |
 | [项目车间](dist/QA/v8-factory-wide.png) | 也能[按状态](dist/QA/v8-status-wide.png)分列。点卡片打开 [400 pt 决策抽屉](dist/QA/v8-drawer-wide.png)，点品牌按钮直接回到会话。 |
 | [历史交付](dist/QA/v8-history-wide.png) | 搜索标题、项目、成果、备注、分支或 MR。选择任务可回看接力步骤。 |
 | [工作总结](dist/QA/v8-summary-wide.png) | 分项目看最近 1、3、6、12 或 [24 小时](dist/QA/v8-summary-24h-wide.png)的打卡。切到今日、本周或本月可以前后翻阅。 |
