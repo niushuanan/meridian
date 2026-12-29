@@ -81,7 +81,7 @@ enum Screens {
                 try pipeline(raster, name)
             }
         }
-        print("PASS Capture · \(names.count) native 2× PNGs · \(lines) scanlines · \(pixels) pixels · every scanline checked for warm surfaces, 7 chart scrubs, relay cards, auto switch, inline switch, centered removal dialogs, digest, compact and empty states, quotas, pipeline and timeline")
+        print("PASS Capture · \(names.count) native 2× PNGs · \(lines) scanlines · \(pixels) pixels · every scanline checked for warm surfaces, 7 chart scrubs, floating filters, relay cards, auto switch, centered confirm dialogs, digest, compact and empty states, quotas, pipeline and timeline")
     }
 
     private static func autoSwitch(_ image: NSBitmapImageRep, _ name: String) throws {
@@ -132,9 +132,9 @@ enum Screens {
         case "02-codex-accounts":
             try codex("sidebar", 51, image.pixelsHigh - 44)
             try codex("header", 490, 44)
-            try codex("official account row", 518, 308)
-        case "02a-account-cards", "02g-accounts-cards-relay": try codex("official account card", 1450, 252)
-        case "02e-account-hover": try codex("hovered account row", 518, 409)
+            try codex("official account row", 518, 226)
+        case "02a-account-cards", "02g-accounts-cards-relay": try codex("official account card", 1450, 170)
+        case "02e-account-hover": try codex("hovered account row", 518, 327)
         case "05-menubar-popover", "05b-menubar-sparse": try codex("StatusPanel", 52, 432)
         case "06-cmdk-focused-ai", "v8-command-wide", "v8-command-compact":
             try codex("account switch", image.pixelsWide / 2 - 579, image.pixelsHigh / 2 + 67)

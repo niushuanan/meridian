@@ -10,13 +10,10 @@ struct AccountsView: View {
 
     var body: some View {
         let cards = state.cards.filter(\.current) + state.cards.filter { !$0.current }
-        let pool = AccountPool(cards: cards, now: state.now)
         VStack(spacing: 0) {
             header
-            AccountActions(state: state)
             ScrollView {
                 VStack(alignment: .leading, spacing: width < 756 ? 6 : 9) {
-                    if pool.members > 0 && state.relayPrompt == nil { AccountPoolStrip(pool: pool).help(state.lastUpdate) }
                     if state.awaitingList {
                         Notice(title: "正在读取账号")
                     } else if cards.isEmpty {
@@ -39,6 +36,11 @@ struct AccountsView: View {
             }.scrollBounceBehavior(.basedOnSize)
             AccountPolicyBar(state: state, compact: width < 756)
         }
+        .overlay(alignment: .bottom) {
+            if !state.pending.isEmpty || !state.note.isEmpty || !state.list.issue.isEmpty {
+                AccountFloatingBanner(state: state).padding(.bottom, 56)
+            }
+        }
     }
 
     private var header: some View {
@@ -48,7 +50,7 @@ struct AccountsView: View {
             ActionButton(state.refreshing ? "停止刷新" : "刷新额度", icon: "arrow.clockwise", spinning: state.refreshing) {
                 if state.refreshing { state.stopRefreshing() } else { state.refresh() }
             }.disabled(state.cards.isEmpty || state.working).help(state.lastUpdate)
-            ActionButton("添加账号", icon: "plus", kind: state.inlinePrompting ? .ghost : .primary, action: state.add)
+            ActionButton("添加账号", icon: "plus", kind: .primary, action: state.add)
                 .help("通过官方 codex login 登录并保存至本地 0600 保管库")
                 .disabled(state.signingIn || state.working || state.prompting)
         }
@@ -69,7 +71,7 @@ struct AccountsView: View {
                     AccountQuota(card: card, now: state.now)
                     actions(card).frame(width: 132, alignment: .trailing)
                 }.padding(.vertical, 6).padding(.horizontal, 14).frame(minHeight: width < 756 ? 48 : 50)
-                    .background(showing(card) ? Theme.inset : Theme.canvas)
+                    .background(showing(card) || state.prompt?.id == card.id ? Theme.inset : Theme.canvas)
                     .contentShape(Rectangle()).onHover { hover($0, card) }
                 if card.id != cards.last?.id { Hairline() }
             }

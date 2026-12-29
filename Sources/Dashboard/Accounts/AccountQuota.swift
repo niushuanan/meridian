@@ -2,45 +2,9 @@ import SwiftUI
 import WorkbenchCore
 import MenuPanel
 
-// Average each window over its own respondents. Zero remaining is still a reading.
-struct AccountPool {
-    let members: Int
-    let windows: [(title: String, count: Int, remaining: Double)]
-
-    init(cards: [LoginCard], now: Date) {
-        let rows = cards.map { $0.readings(at: now) }.filter { !$0.isEmpty }
-        members = rows.count
-        let readings = rows.flatMap { $0 }
-        var periods = [Int]()
-        for window in readings where !periods.contains(window.seconds) { periods.append(window.seconds) }
-        windows = periods.sorted().map { duration in
-            let values = readings.filter { $0.seconds == duration }
-            let sum = values.reduce(0.0) { $0 + $1.remaining }
-            return (values[0].label, values.count, sum / Double(values.count))
-        }
-    }
-}
-
 extension LoginCard {
     func readings(at now: Date) -> [UsageWindow] {
         quota?.windows.filter { ($0.reset ?? .distantFuture) > now } ?? []
-    }
-}
-
-struct AccountPoolStrip: View {
-    let pool: AccountPool
-    var body: some View {
-        HStack(spacing: 16) {
-            Text("账号池均值（\(pool.members) 个官方账号）").ui(12, .medium, Theme.ink2)
-            Spacer(minLength: 0)
-            ForEach(pool.windows.indices, id: \.self) { i in
-                let item = pool.windows[i]
-                HStack(spacing: 8) {
-                    Text(item.title + " 均剩 " + Display.percent(item.remaining)).ui(11.5, .regular, Theme.control)
-                    ShareBar(fraction: item.remaining / 100, color: Theme.graphite).frame(width: 68)
-                }.help("\(item.count) 个账号提供了 \(item.title) 读数")
-            }
-        }.padding(.horizontal, 14).frame(minHeight: 32).insetWell(radius: 8, color: Theme.grouped)
     }
 }
 

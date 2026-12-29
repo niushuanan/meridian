@@ -7,10 +7,14 @@ struct WorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let removal = model.accounts.relayRemovePrompt
-        let preview = model.delivery.preview
         let finish = model.delivery.finishPrompt
-        let covered = removal != nil || model.commands.visible || preview != nil || finish != nil
+        let accountPrompt = model.accounts.prompt
+        let relaySwitch = model.accounts.relayPrompt
+        let removal = model.accounts.relayRemovePrompt
+        let memoryQuit = model.memory.quitting
+        let preview = model.delivery.preview
+        let covered = finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
+            || memoryQuit != nil || model.commands.visible || preview != nil
         ZStack {
             // Resize mounted hosts once. Only the sidebar slides over the new canvas.
             WorkbenchPages(model: model)
@@ -37,7 +41,10 @@ struct WorkspaceView: View {
                     .transition(reduced ? .identity : .opacity)
             }
             if let finish { FinishConfirmation(state: model.delivery, item: finish) }
+            else if let accountPrompt { AccountPromptDialog(state: model.accounts, card: accountPrompt) }
+            else if let relaySwitch { RelaySwitchDialog(state: model.accounts, relay: relaySwitch) }
             else if let removal { RelayRemoval(state: model.accounts, relay: removal) }
+            else if let memoryQuit { MemoryQuitDialog(state: model.memory, app: memoryQuit) }
             else if model.commands.visible { CommandPalette(model: model) }
         }
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: preview != nil)

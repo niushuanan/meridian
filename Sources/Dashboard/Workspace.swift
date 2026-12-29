@@ -150,6 +150,7 @@ import MenuPanel
     func navigate(_ target: Page, id: String = "") {
         delivery.cancelFinish()
         if commands.visible { commands.close() }
+        if target != .token && token.filtersOpen { token.filtersOpen = false }
         if target != .accounts { accounts.dismissPrompt() }
         if target != .memory { memory.cancelConfirmation() }
         if target != .pipeline {
@@ -188,8 +189,12 @@ import MenuPanel
         return ""
     }
 
+    private var hasModal: Bool {
+        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil
+    }
+
     func showCommands() {
-        if commands.visible || accounts.relayRemovePrompt != nil || delivery.finishPrompt != nil { return }
+        if commands.visible || hasModal { return }
         commands.open()
     }
 
@@ -218,9 +223,17 @@ import MenuPanel
             if event.keyCode == 53 { delivery.cancelFinish(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
-        if accounts.relayRemovePrompt != nil {
-            if event.keyCode == 53, !accounts.working { accounts.dismissPrompt() }
-            return event.keyCode == 53
+        if accounts.prompting {
+            if event.keyCode == 53 {
+                if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+                if !accounts.working { accounts.dismissPrompt() }
+                return true
+            }
+            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
+        }
+        if memory.quitting != nil {
+            if event.keyCode == 53 { memory.cancelConfirmation(); return true }
+            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
@@ -245,8 +258,7 @@ import MenuPanel
             return true
         }
         if event.keyCode == 53 {
-            if page == .accounts && accounts.prompting { accounts.dismissPrompt(); return true }
-            if page == .memory && memory.quitting != nil { memory.cancelConfirmation(); return true }
+            if page == .token && token.filtersOpen { token.filtersOpen = false; return true }
         }
         if page == .board {
             let typing = event.window?.firstResponder is NSTextView

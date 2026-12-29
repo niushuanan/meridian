@@ -1,92 +1,201 @@
 import SwiftUI
+import MenuPanel
 import WorkbenchCore
 
-struct AccountActions: View {
+struct AccountPromptDialog: View {
     @Bindable var state: AccountState
+    let card: LoginCard
+
+    private var running: Bool { state.store != nil && CodexClient.desktop != nil }
+
+    private var activeCount: Int {
+        guard running, let store = state.store else { return 0 }
+        return ThreadResumer.detectActive(codexHome: store.codexHome, since: CodexClient.desktopLaunchDate).count
+    }
+
+    private var quotaSummary: String {
+        card.readings(at: state.now).map { $0.label + " " + Display.percent($0.remaining) }.joined(separator: " · ")
+    }
+
+    private var subtitle: String {
+        [card.plan, state.aliases[card.id] ?? "", card.workspace].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var switchDetail: String {
+        if running {
+            return activeCount > 0
+                ? "当前有 \(activeCount) 条运行中对话，重启 Codex 后将自动衔接。切换前会自动备份当前登录。"
+                : "切换会正常退出并重启 Codex，切换前会自动备份当前登录。"
+        }
+        if state.policy == .later {
+            return "切换前会自动备份当前登录。若还有 Codex 进程，会在退出后自动切换。"
+        }
+        return "切换前会自动备份当前登录，确认后立即生效。"
+    }
 
     var body: some View {
-        if let relay = state.relayPrompt {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("切换至备用中转站 · \(relay.name)（\(relay.host)）").ui(13, .semibold)
-                    Text("官方旧对话无法续聊，切换后需新开对话。官方登录和 config.toml 的其余配置会原样保留。")
-                        .ui(12, .regular, Theme.ink2)
-                    if state.store != nil, CodexClient.desktop != nil {
-                        Text(state.policy == .later ? "将在 Codex 退出后切换。" : "确认后会重启 Codex，请先保存进度。")
-                            .ui(11.5, .medium, Theme.graphite)
-                    }
-                }.fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                ActionButton("取消", action: state.dismissPrompt)
-                ActionButton("确认切换", kind: .primary) { state.confirmRelay(relay) }
-            }.padding(.horizontal, 24).padding(.vertical, 12).background(Theme.inset).ruled()
-                .disabled(state.working)
-        } else if let card = state.prompt {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(card.email + " · " + card.workspace).ui(13, .semibold)
-                    Spacer()
-                    Button("取消") { state.prompt = nil }.ui(12.5, .medium, Theme.ink2).focusEffectDisabled()
-                }
-                switch state.intent {
-                case .rename:
-                    HStack {
-                        WorkbenchTextField("本地备注，留空可清除", text: $state.draft, icon: nil, focusOnAppear: true,
-                                           submit: { state.saveAlias(card) }, cancel: { state.prompt = nil })
-                        ActionButton("保存备注", kind: .primary) { state.saveAlias(card) }
-                    }
-                case .remove:
-                    HStack {
-                        Text("只移除保管库中的登录，保留 0600 备份和独立 CLI 的其他文件。").ui(12, .regular, Theme.ink2)
-                        Spacer()
-                        ActionButton("备份后移除", tint: Theme.failed) { state.backup(card, remove: true) }
-                    }
-                case .change: choice(card)
-                }
+        switch state.intent {
+        case .change:
+            ConfirmDialog(
+                title: "切换 Codex 账号？",
+                detail: switchDetail,
+                dialogID: "account-switch-dialog",
+                busy: state.working,
+                dismiss: state.dismissPrompt
+            ) {
+                accountSummary
+            } actions: {
+                switchActions
             }
-            .padding(.horizontal, 22).padding(.vertical, 15).ruled()
-            .disabled(state.working)
-        }
-        if !state.pending.isEmpty {
-            let target = state.cards.first { $0.id == state.pending }?.email
-                ?? state.list.relays.first { $0.id == state.pending }?.name ?? "目标账号"
-            HStack {
-                Text("已预约切换至 \(target)，等待 ChatGPT 和 Codex 进程退出。").ui(12, .regular, Theme.ink2)
-                Spacer()
-                Button("取消预约") { state.cancel() }.focusEffectDisabled().ui(12, .medium)
-            }.padding(.horizontal, 22).frame(minHeight: 38).ruled()
-        }
-        if !state.note.isEmpty || !state.list.issue.isEmpty {
-            HStack(spacing: 12) {
-                Text(state.note.isEmpty ? state.list.issue : state.note).ui(12, .regular, Theme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if state.signingIn { Button("取消登录") { state.cancelLogin() }.focusEffectDisabled() }
-                else if !state.note.isEmpty {
-                    Button { state.note = "" } label: { Image(systemName: "xmark").ui(11) }.focusEffectDisabled()
+        case .rename:
+            ConfirmDialog(
+                title: "修改本地备注",
+                dialogID: "account-rename-dialog",
+                busy: state.working,
+                dismiss: state.dismissPrompt
+            ) {
+                VStack(alignment: .leading, spacing: 10) {
+                    accountSummary
+                    WorkbenchTextField("本地备注，留空可清除", text: $state.draft, icon: nil, height: 30, focusOnAppear: true,
+                                       submit: { state.saveAlias(card) }, cancel: state.dismissPrompt)
                 }
-            }.padding(.horizontal, 22).padding(.vertical, 10).ruled()
+            } actions: {
+                Spacer()
+                ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                    .controlID("cancel-account-prompt")
+                ActionButton("保存备注", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                    state.saveAlias(card)
+                }.controlID("confirm-account-rename")
+            }
+        case .remove:
+            ConfirmDialog(
+                title: "备份后移除该账号？",
+                detail: "只移除保管库中的登录，保留 0600 备份和独立 CLI 的其他文件。",
+                dialogID: "account-remove-dialog",
+                busy: state.working,
+                dismiss: state.dismissPrompt
+            ) {
+                accountSummary
+            } actions: {
+                Spacer()
+                ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                    .controlID("cancel-account-prompt")
+                ActionButton("备份后移除", kind: .primary, tint: Theme.failed, height: 32, radius: 8) {
+                    state.backup(card, remove: true)
+                }.controlID("confirm-account-remove")
+            }
         }
     }
 
-    @ViewBuilder private func choice(_ card: LoginCard) -> some View {
-        let running = state.store != nil && CodexClient.desktop != nil
-        let activeCount = running ? ThreadResumer.detectActive(codexHome: state.store!.codexHome, since: CodexClient.desktopLaunchDate).count : 0
-        let message = running ?
-            (activeCount > 0 ? "当前有 " + String(activeCount) + " 条运行中对话，" : "重启会中断桌面任务，") +
-            "重启后会自动发送继续指令衔接。Meridian 只请求正常退出，所有 Codex 进程退出后才备份并更换默认登录。" :
-            "切换前会备份当前登录。若还有 Codex 进程，会等它们退出后再切换。"
-        Text(message).ui(12, .regular, Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-        HStack {
-            Spacer()
-            if running || state.policy == .later {
-                ActionButton("预约退出后切换", kind: state.policy == .later ? .primary : .outline) {
-                    state.confirm(card, policy: .later)
-                }.disabled(!state.list.issue.isEmpty)
-            }
-            ActionButton(running ? "退出并切换，重启 ChatGPT" : "确认切换", kind: state.policy == .later ? .outline : .primary) {
-                state.confirm(card, policy: .confirm, restart: running)
-            }.disabled(!state.list.issue.isEmpty)
+    private var accountSummary: some View {
+        HStack(spacing: 10) {
+            BrandSymbol(brand: .codex).frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(card.email).ui(13, .semibold, Theme.ink).lineLimit(1)
+                if !subtitle.isEmpty || !quotaSummary.isEmpty {
+                    HStack(spacing: 8) {
+                        if !subtitle.isEmpty { Text(subtitle).ui(11.5, .regular, Theme.control).lineLimit(1) }
+                        Spacer(minLength: 0)
+                        if !quotaSummary.isEmpty { Text(quotaSummary).ui(11.5, .medium, Theme.control).fixedSize() }
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder private var switchActions: some View {
+        let blocked = !state.list.issue.isEmpty
+        if running || state.policy == .later {
+            if state.policy == .later {
+                ActionButton(running ? "重启并切换" : "立即切换", height: 32, radius: 8) {
+                    state.confirm(card, policy: .confirm, restart: running)
+                }.disabled(blocked).padding(.leading, -7).controlID("confirm-account-switch-now")
+                Spacer(minLength: 0)
+                ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                    .controlID("cancel-account-prompt")
+                ActionButton("退出后再切", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                    state.confirm(card, policy: .later)
+                }.disabled(blocked).controlID("confirm-account-switch")
+            } else {
+                ActionButton("退出后再切", height: 32, radius: 8) {
+                    state.confirm(card, policy: .later)
+                }.disabled(blocked).padding(.leading, -7).controlID("schedule-account-switch")
+                Spacer(minLength: 0)
+                ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                    .controlID("cancel-account-prompt")
+                ActionButton("重启并切换", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                    state.confirm(card, policy: .confirm, restart: true)
+                }.disabled(blocked).controlID("confirm-account-switch")
+            }
+        } else {
+            Spacer(minLength: 0)
+            ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                .controlID("cancel-account-prompt")
+            ActionButton("确认切换", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                state.confirm(card, policy: .confirm, restart: false)
+            }.disabled(blocked).controlID("confirm-account-switch")
+        }
+    }
+}
+
+struct RelaySwitchDialog: View {
+    let state: AccountState
+    let relay: RelayCard
+
+    private var detail: String {
+        var text = "官方旧对话无法续聊，切换后需新开对话。官方登录和其余配置会原样保留。"
+        if state.store != nil, CodexClient.desktop != nil {
+            text += state.policy == .later ? "将在 Codex 退出后切换。" : "确认后会重启 Codex。"
+        }
+        return text
+    }
+
+    var body: some View {
+        ConfirmDialog(
+            title: "切换至备用中转站？",
+            detail: detail,
+            dialogID: "relay-switch-dialog",
+            busy: state.working,
+            dismiss: state.dismissPrompt
+        ) {
+            HStack(spacing: 10) {
+                RelayIdentity(route: relay)
+                Text("Responses 直连").ui(11.5, .medium, Theme.control).fixedSize()
+            }
+        } actions: {
+            Spacer()
+            ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.dismissPrompt)
+                .controlID("cancel-relay-switch")
+            ActionButton("确认切换", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                state.confirmRelay(relay)
+            }.controlID("confirm-relay-switch")
+        }
+    }
+}
+
+struct AccountFloatingBanner: View {
+    let state: AccountState
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if !state.pending.isEmpty {
+                let target = state.cards.first { $0.id == state.pending }?.email
+                    ?? state.list.relays.first { $0.id == state.pending }?.name ?? "目标账号"
+                FloatingToast(text: "已预约切换至 \(target)，等待 Codex 进程退出。") {
+                    ActionButton("取消预约", kind: .outline, height: 24, action: state.cancel)
+                }
+            }
+            if !state.note.isEmpty || !state.list.issue.isEmpty {
+                let message = state.note.isEmpty ? state.list.issue : state.note
+                FloatingToast(text: message,
+                              tone: state.note.isEmpty ? Theme.waiting : Theme.ink2,
+                              dismiss: !state.signingIn && !state.note.isEmpty ? { state.note = "" } : nil) {
+                    if state.signingIn {
+                        ActionButton("取消登录", kind: .outline, height: 24, action: state.cancelLogin)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 24)
     }
 }

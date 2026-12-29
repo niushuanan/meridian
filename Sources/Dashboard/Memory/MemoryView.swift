@@ -36,39 +36,65 @@ struct MemoryBoardView: View {
                 Notice(title: state.failure.isEmpty ? "正在读取进程占用" : state.failure)
             }
         }
+        .overlay(alignment: .bottom) {
+            if state.snapshot != nil && (!state.failure.isEmpty || !state.message.isEmpty) {
+                let text = state.failure.isEmpty ? state.message : state.failure
+                let close: (() -> Void)? = state.pending ? nil : { state.clearMessage() }
+                FloatingToast(text: text,
+                              tone: state.failure.isEmpty ? Theme.ink2 : Theme.failed,
+                              dismiss: close)
+                    .padding(.bottom, 18)
+            }
+        }
     }
 
     private func tools(_ app: ApplicationUsage) -> some View {
         @Bindable var state = state
-        return VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if let candidate = state.quitting {
-                    AppMark(app: app, size: 20)
-                    Text("强制退出 \(candidate.name)？未保存的内容可能会丢失。").ui(13, .medium).lineLimit(2)
-                    Spacer(minLength: 0)
-                    ActionButton("取消") { state.cancelConfirmation() }
-                    ActionButton("确认强制退出", kind: .outline, tint: Theme.failed) { state.quit(force: true) }
-                } else {
-                    Text(app.name).ui(12.5, .semibold).lineLimit(1)
-                        .help(app.name + " · " + MemoryState.size(app.bytes))
-                    TracklessSeg(items: ["子进程", "全部应用"], selected: $state.table,
-                                 counts: [app.processes.count, nil], compact: true)
-                    Spacer(minLength: 0)
-                    ActionButton("复制路径") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(app.path, forType: .string)
-                    }.disabled(app.background || app.path.isEmpty).help(app.path)
-                    ActionButton("安全退出") { state.quit() }.disabled(!app.canQuit || state.pending)
-                    ActionButton("强制退出", tint: Theme.failed) { state.requestForce() }
-                        .disabled(!app.canQuit || state.pending)
-                    WorkbenchTextField("搜索应用或进程", text: $state.query, height: 28).frame(width: 146)
+        return HStack(spacing: 6) {
+            Text(app.name).ui(12.5, .semibold).lineLimit(1)
+                .help(app.name + " · " + MemoryState.size(app.bytes))
+            TracklessSeg(items: ["子进程", "全部应用"], selected: $state.table,
+                         counts: [app.processes.count, nil], compact: true)
+            Spacer(minLength: 0)
+            ActionButton("复制路径") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(app.path, forType: .string)
+            }.disabled(app.background || app.path.isEmpty).help(app.path)
+            ActionButton("安全退出") { state.quit() }.disabled(!app.canQuit || state.pending)
+            ActionButton("强制退出", tint: Theme.failed) { state.requestForce() }
+                .disabled(!app.canQuit || state.pending)
+            WorkbenchTextField("搜索应用或进程", text: $state.query, height: 28).frame(width: 146)
+        }.padding(.horizontal, 14).frame(height: 46)
+            .background(alignment: .bottom) { Hairline() }
+    }
+}
+
+struct MemoryQuitDialog: View {
+    let state: MemoryState
+    let app: ApplicationUsage
+
+    var body: some View {
+        ConfirmDialog(
+            title: "强制退出 \(app.name)？",
+            detail: "强制退出会立即终止进程，未保存的内容可能会丢失。",
+            dialogID: "memory-quit-dialog",
+            busy: state.pending,
+            dismiss: state.cancelConfirmation
+        ) {
+            HStack(spacing: 10) {
+                AppMark(app: app, size: 22)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(app.name).ui(13, .semibold, Theme.ink).lineLimit(1)
+                    Text("PID \(app.pid) · 占用 \(MemoryState.size(app.bytes))").ui(11.5, .regular, Theme.control)
                 }
-            }.padding(.horizontal, 14).frame(height: 46)
-                .background(alignment: .bottom) { Hairline() }
-            if !state.failure.isEmpty || !state.message.isEmpty {
-                Text(state.failure.isEmpty ? state.message : state.failure)
-                    .ui(12, .medium, state.failure.isEmpty ? Theme.ink2 : Theme.failed).padding(.bottom, 8)
             }
+        } actions: {
+            Spacer()
+            ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.cancelConfirmation)
+                .controlID("cancel-memory-quit")
+            ActionButton("确认强制退出", kind: .primary, tint: Theme.failed, height: 32, radius: 8) {
+                state.quit(force: true)
+            }.controlID("confirm-memory-quit")
         }
     }
 }

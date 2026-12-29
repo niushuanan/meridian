@@ -84,7 +84,6 @@ struct RelayAccounts: View {
         return HStack(spacing: 8) {
             Group {
                 if active { restore }
-                else if state.relayPrompt?.id == route.id { Text("待确认").ui(12, .medium, Theme.graphite) }
                 else {
                     ActionButton("切换", kind: .outline, height: 24) { state.chooseRelay(route) }
                         .disabled(route.needsProxy || state.relayBusy).controlID("relay-" + route.id)
