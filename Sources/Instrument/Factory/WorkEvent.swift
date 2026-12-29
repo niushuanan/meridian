@@ -29,21 +29,22 @@ package enum WorkState: String, Codable, Sendable, CaseIterable {
 package enum WorkStage: String, Codable, Sendable, CaseIterable {
     case code, check, deploy, verify, ok, tokyo, ci, other
 
-    private var details: (number: String, label: String, hint: String, alias: String?) {
+    private var details: (number: String, label: String, hint: String, alias: String?, progress: Int) {
         switch self {
-        case .code: ("01", "设计开发", "调研、UI 与代码", "改代码")
-        case .check: ("02", "自检复审", "单测与独立复审", "本机轻检")
-        case .deploy: ("03", "部署上线", "测试站、装包与主站", "热修测试站")
-        case .verify: ("04", "实测验收", "录屏、实拍与核验", "验收录屏")
-        case .ok: ("05", "确认拍板", "等你确认", nil)
-        case .tokyo: ("06", "送审预检", "东京 5 项", "东京预检")
-        case .ci: ("07", "合入交付", "串行合入与发布", "ci合入")
-        case .other: ("外轨", "外轨", "汇报与日常事务", nil)
+        case .code: ("01", "设计开发", "调研、UI 与代码", "改代码", 15)
+        case .check: ("02", "自检复审", "单测与独立复审", "本机轻检", 35)
+        case .deploy: ("03", "部署上线", "测试站、装包与主站", "热修测试站", 50)
+        case .verify: ("04", "实测验收", "录屏、实拍与核验", "验收录屏", 65)
+        case .ok: ("05", "确认拍板", "等你确认", nil, 80)
+        case .tokyo: ("06", "送审预检", "东京 5 项", "东京预检", 90)
+        case .ci: ("07", "合入交付", "串行合入与发布", "ci合入", 95)
+        case .other: ("外轨", "外轨", "汇报与日常事务", nil, 15)
         }
     }
     package var number: String { details.number }
     package var label: String { details.label }
     package var hint: String { details.hint }
+    package var defaultProgress: Int { details.progress }
 
     package init?(input: String) {
         let key = input.filter { !$0.isWhitespace }.lowercased()
@@ -138,7 +139,8 @@ extension WorkEvent: DecodableWithConfiguration {
         let prior = previous?.taskID == taskID ? previous?.stage : nil
         stage = try row.decodeIfPresent(WorkStage.self, forKey: .stage) ?? WorkStage.infer(step: step, state: state, previous: prior)
         outcome = try row.decode(StepOutcome.self, forKey: .outcome)
-        progress = try row.decode(Int.self, forKey: .progress)
+        let recorded = try row.decode(Int.self, forKey: .progress)
+        progress = recorded == 0 && state != .done ? stage.defaultProgress : recorded
         note = try row.decode(String.self, forKey: .note)
         ask = try row.decode(String.self, forKey: .ask)
         deliverable = try row.decode(String.self, forKey: .deliverable)
@@ -198,7 +200,12 @@ package struct WorkUpdate: Sendable {
         let newBranch = switched && !checkout.branch.isEmpty ? checkout.branch : nil
         let branch = branch ?? newBranch ?? history.last(where: { !$0.branch.isEmpty })?.branch ?? checkout.branch
         let stepName = step ?? (last?.stage == stage ? last?.step : nil) ?? (stage == .other ? "开工" : stage.label)
-        let progress = state == .done ? 100 : progress ?? last?.progress ?? 0
+        let fallback = if let last, last.progress > 0 {
+            last.stage == stage ? last.progress : max(last.progress, stage.defaultProgress)
+        } else {
+            stage.defaultProgress
+        }
+        let progress = state == .done ? 100 : progress ?? fallback
         guard (0...100).contains(progress) else { throw Problem("进度请填 0 到 100 的整数。") }
         let question = state == .needsYou ? ask ?? last?.ask ?? "" : ""
         let note = note ?? ask ?? deliverable ?? step ?? state.label
