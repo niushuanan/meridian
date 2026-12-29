@@ -5,7 +5,7 @@ import MenuPanel
 
 struct Trends: View {
     @Bindable var state: TokenState
-    @State private var cursor: Int?
+    @State private var cursor = ChartCursor()
 
     var body: some View {
         let values = state.rhythm
@@ -33,21 +33,12 @@ struct Trends: View {
         let count = data.rows.count
         let end = Double(count) - 0.5
         let ticks = data.ticks
-        let selected = cursor.flatMap { data.rows.indices.contains($0) ? data.rows[$0] : nil }
         let line = state.rhythmMode == .usage && count > 1
         return Chart {
             if line {
                 ForEach(data.rows) { row in
                     LineMark(x: .value("期", row.id), y: .value("用量", row.primary), series: .value("项目", "用量"))
                         .interpolationMethod(.monotone).foregroundStyle(Theme.graphite).lineStyle(.init(lineWidth: 1.5))
-                }
-            } else {
-                ForEach(data.bars) { bar in
-                    RectangleMark(xStart: .value("起", Double(bar.index) - data.halfWidth),
-                                  xEnd: .value("止", Double(bar.index) + data.halfWidth),
-                                  yStart: .value("底", bar.bottom), yEnd: .value("顶", bar.top))
-                        .foregroundStyle(bar.color.opacity(selected == nil || bar.index == cursor ? 1 : 0.60))
-                        .cornerRadius(count > 70 || bar.bottom > 0 ? 0 : 2)
                 }
             }
             ForEach(data.rows) { row in
@@ -56,9 +47,6 @@ struct Trends: View {
                         .interpolationMethod(.monotone).foregroundStyle(Theme.done)
                         .lineStyle(.init(lineWidth: 1.6, dash: state.rhythmMode == .usage ? [5, 3] : []))
                 }
-            }
-            if let selected {
-                RuleMark(x: .value("查看", selected.id)).lineStyle(.init(lineWidth: Theme.pixel)).foregroundStyle(Theme.line)
             }
         }
         .chartXScale(domain: -0.5...end, range: .plotDimension(startPadding: 0, endPadding: 0))
@@ -83,9 +71,40 @@ struct Trends: View {
             }
         }
         .chartLegend(.hidden)
+        .chartPlotStyle { marks in
+            marks.background { if !line { bars(data) } }
+        }
         .chartOverlay { proxy in
-            ScrubOverlay(proxy: proxy, name: "rhythm", anchor: line ? selected.map { (Double($0.id), $0.primary) } : nil) {
-                cursor = ChartScrub.nearest($0, count: count)
+            CursorLayer(cursor: cursor) { index in
+                let selected = index.flatMap { data.rows.indices.contains($0) ? data.rows[$0] : nil }
+                let anchor = line ? selected.map { (Double($0.id), $0.primary) } : nil
+                ScrubOverlay(proxy: proxy, name: "rhythm", anchor: anchor, ruleX: selected.map { Double($0.id) }) {
+                    cursor.move(ChartScrub.nearest($0, count: count))
+                }
+            }
+        }
+    }
+
+    // Keep the reference line above the column highlight. The bars only change with data or size.
+    private func bars(_ data: RhythmPlot) -> some View {
+        GeometryReader { geo in
+            let step = geo.size.width / CGFloat(data.rows.count)
+            let scale = geo.size.height / max(1, data.high)
+            Canvas { context, size in
+                for bar in data.bars {
+                    let rect = CGRect(x: (Double(bar.index) + 0.5 - data.halfWidth) * step,
+                                      y: size.height - bar.top * scale, width: data.halfWidth * 2 * step,
+                                      height: (bar.top - bar.bottom) * scale)
+                    let radius: CGFloat = data.rows.count > 70 || bar.bottom > 0 ? 0 : 2
+                    context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(bar.color))
+                }
+            }.overlay {
+                CursorLayer(cursor: cursor) { index in
+                    if let index, data.rows.indices.contains(index) {
+                        let rect = CGRect(x: CGFloat(index) * step, y: 0, width: step, height: geo.size.height)
+                        ColumnFocus(rect: rect, opacity: 0.4)
+                    }
+                }
             }
         }
     }
@@ -114,14 +133,17 @@ struct Trends: View {
                     Legend(label: "单次 Token · 右轴", color: Theme.done)
                 }
                 Spacer(minLength: 0)
-                if let row = data.rows.indices.contains(cursor ?? -1) ? data.rows[cursor!] : data.rows.last {
-                    HStack(spacing: 7) {
-                        Text(row.label)
-                        Text(value(row.primary))
-                        if let second = row.secondary {
-                            Text(data.dual ? data.secondaryLabel(second) : "均线 " + value(second)).foregroundStyle(Theme.done)
-                        }
-                    }.ui(11, .medium, Theme.ink2).lineLimit(1).fixedSize()
+                CursorLayer(cursor: cursor) { index in
+                    let row = index.flatMap { data.rows.indices.contains($0) ? data.rows[$0] : nil } ?? data.rows.last
+                    if let row {
+                        HStack(spacing: 7) {
+                            Text(row.label)
+                            Text(value(row.primary))
+                            if let second = row.secondary {
+                                Text(data.dual ? data.secondaryLabel(second) : "均线 " + value(second)).foregroundStyle(Theme.done)
+                            }
+                        }.ui(11, .medium, Theme.ink2).lineLimit(1).fixedSize()
+                    }
                 }
             }.frame(height: 15)
         }
@@ -132,8 +154,8 @@ private struct RhythmPlot {
     struct Row: Identifiable {
         let id: Int, label: String, primary: Double, secondary: Double?
     }
-    struct Bar: Identifiable {
-        let id, index: Int, bottom, top: Double, color: Color
+    struct Bar {
+        let index: Int, bottom, top: Double, color: Color
     }
 
     private(set) var rows = [Row]()
@@ -174,7 +196,7 @@ private struct RhythmPlot {
                 var base = 0.0
                 for (j, part) in p.platforms.enumerated() where part.tokens > 0 {
                     let top = base + Double(part.tokens)
-                    bars.append(Bar(id: bars.count, index: i, bottom: base, top: top, color: Theme.series[j % Theme.series.count]))
+                    bars.append(Bar(index: i, bottom: base, top: top, color: Theme.series[j % Theme.series.count]))
                     base = top
                 }
             case .cache:
@@ -186,9 +208,9 @@ private struct RhythmPlot {
             }
             if mode != .platforms && (mode != .usage || points.count == 1) {
                 let base = Double(p.read ?? 0)
-                bars.append(Bar(id: bars.count, index: i, bottom: 0, top: mode == .cache ? base : primary, color: Theme.graphite))
+                bars.append(Bar(index: i, bottom: 0, top: mode == .cache ? base : primary, color: Theme.graphite))
                 if mode == .cache && primary > base {
-                    bars.append(Bar(id: bars.count, index: i, bottom: base, top: primary, color: Theme.series[2]))
+                    bars.append(Bar(index: i, bottom: base, top: primary, color: Theme.series[2]))
                 }
             }
             high = max(high, primary)

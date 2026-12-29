@@ -12,7 +12,7 @@ struct WorkspaceView: View {
         let finish = model.delivery.finishPrompt
         let covered = removal != nil || model.commands.visible || preview != nil || finish != nil
         ZStack {
-            // Resize the four mounted hosts once. Only the sidebar slides over the new canvas.
+            // Resize mounted hosts once. Only the sidebar slides over the new canvas.
             WorkbenchPages(model: model)
                 .padding(.leading, model.sidebarCollapsed ? 0 : Theme.sidebarWidth)
                 .background(Theme.grouped)
@@ -57,14 +57,36 @@ extension View {
     }
 }
 
-// Keep the four hosting trees mounted at the same size. Switching pages changes native
-// visibility once, without propagating a new SwiftUI layout through the hidden charts.
-private struct MountedPages: NSViewRepresentable {
+// Create each native host on its first visit. Reuse it so the page keeps its scroll and input state.
+struct MountedPages: NSViewRepresentable {
     let model: Workspace
     let selected: Page
 
     final class Stack: NSView {
         private var active: NSView?
+        private var pages = [NSView?](repeating: nil, count: Page.allCases.count)
+
+        private func host(for page: Page, in model: Workspace) -> NSView {
+            if let host = pages[page.rawValue] { return host }
+            func mount(_ body: some View) -> NSView {
+                let host = NSHostingView(rootView: body.environment(model).workbenchStyle())
+                host.sizingOptions = []
+                host.safeAreaRegions = []
+                host.wantsLayer = true
+                host.frame = bounds
+                host.autoresizingMask = [.width, .height]
+                addSubview(host)
+                return host
+            }
+            let host = switch page {
+            case .token: mount(TokenMonitor(state: model.token))
+            case .accounts: mount(AccountsView(state: model.accounts))
+            case .pipeline: mount(PipelineView(state: model.delivery))
+            case .memory: mount(MemoryBoardView(state: model.memory))
+            }
+            pages[page.rawValue] = host
+            return host
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             active?.hitTest(convert(point, from: superview))
@@ -72,50 +94,47 @@ private struct MountedPages: NSViewRepresentable {
 
         override func accessibilityChildren() -> [Any]? { active.map { [$0] } }
 
-        func show(_ page: Page) {
-            let target = subviews[page.rawValue]
+        func show(_ page: Page, in model: Workspace) {
+            let target = host(for: page, in: model)
             guard target !== active else { return }
-            if let active {
-                if let editor = window?.firstResponder as? NSTextView, editor.isDescendant(of: active) {
-                    window?.makeFirstResponder(nil)
-                }
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
-                fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                fade.fromValue = 1
-                fade.toValue = 0
-                active.alphaValue = 0
-                active.layer?.add(fade, forKey: "page")
-                fade.fromValue = 0
-                fade.toValue = 1
-                target.layer?.add(fade, forKey: "page")
-            }
-            target.alphaValue = 1
+            let previous = active
             active = target
+            target.isHidden = false
+            target.alphaValue = 1
+            guard let previous else { return }
+            if let editor = window?.firstResponder as? NSTextView, editor.isDescendant(of: previous) {
+                window?.makeFirstResponder(nil)
+            }
+            previous.alphaValue = 0
+            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                previous.isHidden = true
+                return
+            }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.duration = 0.12
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak previous] in
+                // Switching back before the fade ends supersedes this completion.
+                if let previous, previous.alphaValue == 0 { previous.isHidden = true }
+            }
+            fade.fromValue = 1
+            fade.toValue = 0
+            previous.layer?.add(fade, forKey: "page")
+            fade.fromValue = 0
+            fade.toValue = 1
+            target.layer?.add(fade, forKey: "page")
+            CATransaction.commit()
         }
     }
 
     func makeNSView(context: Context) -> Stack {
         let stack = Stack()
         stack.wantsLayer = true
-        func mount(_ body: some View) {
-            let page = NSHostingView(rootView: body.environment(model).workbenchStyle())
-            page.sizingOptions = []
-            page.safeAreaRegions = []
-            page.wantsLayer = true
-            page.frame = stack.bounds
-            page.autoresizingMask = [.width, .height]
-            page.alphaValue = 0
-            stack.addSubview(page)
-        }
-        mount(TokenMonitor(state: model.token))
-        mount(AccountsView(state: model.accounts))
-        mount(PipelineView(state: model.delivery))
-        mount(MemoryBoardView(state: model.memory))
         return stack
     }
 
-    func updateNSView(_ view: Stack, context: Context) { view.show(selected) }
+    func updateNSView(_ view: Stack, context: Context) { view.show(selected, in: model) }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Stack, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions()
     }
@@ -127,7 +146,6 @@ private struct WorkbenchPages: View {
         MountedPages(model: model, selected: model.page)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.canvas)
-            .task(id: model.page) { await model.activate(model.page) }
     }
 }
 
@@ -215,7 +233,8 @@ private struct SidebarAccount: View {
                             Text(card.summary.title + " · " + card.plan).fixedSize()
                             Text("官方账号")
                         }.help(label)
-                    } else { Text(accounts.legacyLogin ? "API 密钥登录" : "Codex 未登录") }
+                    } else if model.accounts.awaitingList { Text("正在读取账号") }
+                    else { Text(accounts.legacyLogin ? "API 密钥登录" : "Codex 未登录") }
                     Spacer(minLength: 0)
                     if let quota = accounts.current?.readings(at: model.accounts.now).first {
                         Text(quota.label + " " + Display.percent(quota.remaining))

@@ -6,7 +6,15 @@ import WorkbenchCore
 @Observable @MainActor final class MemoryState {
     enum Sort: String, CaseIterable { case bytes = "占用", name = "名称", pid = "PID" }
     let live: Bool
-    var snapshot: MemorySample?
+    @ObservationIgnored var active = true
+    @ObservationIgnored private var lastBadge = Date.distantPast
+    private(set) var used: UInt64?
+    var snapshot: MemorySample? {
+        didSet {
+            used = snapshot?.system.used
+            if let snapshot { lastBadge = snapshot.system.generatedAt }
+        }
+    }
     var selection = ""
     var query = ""
     var table = 0
@@ -23,28 +31,34 @@ import WorkbenchCore
     }
     init(live: Bool) { self.live = live }
 
+    func readBadge() {
+        guard live, Date().timeIntervalSince(lastBadge) >= 15, let system = try? PhysicalMemory.read() else { return }
+        lastBadge = system.generatedAt
+        if used != system.used { used = system.used }
+    }
+
     func sample() {
-        guard live, !sampling else { return }
+        guard active, live, !sampling else { return }
         Task { await load() }
     }
 
     func load() async {
-        guard live, !sampling else { return }
+        guard active, live, !sampling else { return }
         sampling = true
         defer { sampling = false }
         do {
             let next = try await MemorySample.read()
-            for app in next.apps {
-                _ = MemoryArtwork.shared.icon(for: app)
-                await Task.yield()
-            }
+            guard active else { return }
+            MemoryArtwork.shared.retainIcons(for: next.apps)
             failure = ""
             snapshot = next
             if selection.isEmpty || !next.apps.contains(where: { $0.path == selection }) {
                 selection = current?.path ?? ""
             }
             if let target = quitting, target.pid != current?.pid { cancelConfirmation() }
-        } catch { failure = error.localizedDescription }
+        } catch {
+            if active { failure = error.localizedDescription }
+        }
     }
 
     func select(_ item: ApplicationUsage) {

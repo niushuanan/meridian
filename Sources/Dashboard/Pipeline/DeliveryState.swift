@@ -15,8 +15,17 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored var opening: Task<Void, Never>?
     @ObservationIgnored var revealForFeedback: (() -> Void)?
+    enum Scope { case hidden, sidebar, page }
+    @ObservationIgnored private var scope = Scope.page
+    @ObservationIgnored private var snapshotDirty = true
+    @ObservationIgnored private var summaryDirty = true
+    @ObservationIgnored private var requestedTask: String?
+    private var summary: [WorkEvent]?
     var data = FactorySnapshot() {
         didSet {
+            summary = nil
+            snapshotDirty = false
+            summaryDirty = false
             if !project.isEmpty && !data.projects.contains(project) { project = projectName(project) }
             if let id = finishPrompt?.id { finishPrompt = activeTask(id) }
         }
@@ -24,7 +33,10 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var installed = [WorkClient]()
     var now: Date
     var tab = DeliveryTab.timeline {
-        didSet { if tab != oldValue { resetQueue() } }
+        didSet {
+            requestedTask = nil
+            if tab != oldValue { resetQueue() }
+        }
     }
     var project = "" {
         didSet {
@@ -32,7 +44,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         }
     }
     var filter: WorkState?
-    var selected: String?
+    var selected: String? {
+        didSet { if selected != nil { requestedTask = nil } }
+    }
     var preview: MediaPreview?
     private(set) var finishPrompt: WorkItem?
     private(set) var finishing = false
@@ -61,7 +75,8 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         self.skills = profile.map { SkillInstallation(profile: $0, executable: Bundle.main.executableURL!) }
     }
 
-    var activeCount: Int { data.tasks.count { $0.state != .done } }
+    var activeCount: Int { summary?.count ?? data.tasks.count { $0.state != .done } }
+    var activeEntries: [WorkEvent] { summary ?? data.tasks.compactMap { $0.state == .done ? nil : $0.latest } }
     var items: [WorkItem] { data.items(project: project) }
     var completedToday: [WorkItem] {
         let day = DigestWindow(.day, now: now)
@@ -71,11 +86,6 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         if filter == .done { return completedToday }
         if let filter { return items.filter { $0.state == filter } }
         return items.filter { $0.state != .done }
-    }
-    private var filteredStage: Int? {
-        guard tab == .factory, layout == 0 else { return nil }
-        let matches = queue
-        return WorkStage.allCases.firstIndex { stage in matches.contains { $0.latest.stage == stage } }
     }
     var decision: WorkItem? { items.first { $0.state == .needsYou } }
     var inspected: WorkItem? {
@@ -101,8 +111,41 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
 
     func start() {
         guard let ledger else { return }
-        subscriptions = [ledger.observe { [weak self] in self?.reload() },
-                         ledger.observe(FactoryLedger.skillsChanged) { [weak self] in self?.reload() }]
+        subscriptions = [ledger.observe { [weak self] in self?.invalidate() },
+                         ledger.observe(FactoryLedger.skillsChanged) { [weak self] in self?.invalidate() }]
+    }
+
+    func invalidate() {
+        snapshotDirty = true
+        summaryDirty = true
+        display(scope)
+    }
+
+    // Outside the pipeline, the badge and command palette need only the latest active events.
+    func display(_ target: Scope) {
+        if scope != target {
+            request?.cancel()
+            if loading { loading = false }
+            scope = target
+        }
+        if target == .page {
+            if snapshotDirty { reload() }
+        } else if target == .sidebar {
+            requestedTask = nil
+            guard summaryDirty, let ledger else { return }
+            request?.cancel()
+            request = Task {
+                guard !Task.isCancelled else { return }
+                do {
+                    let rows = try await Task.detached(priority: .utility) { try ledger.active() }.value
+                    guard !Task.isCancelled else { return }
+                    summary = rows
+                    summaryDirty = false
+                } catch {
+                    if !Task.isCancelled { notice = "打卡记录读取失败，请检查本机 Factory 目录后刷新。" }
+                }
+            }
+        }
     }
 
     func stop() {
@@ -121,8 +164,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     }
 
     private func load() async {
-        guard let ledger else { return }
-        loading = true
+        guard let ledger, !Task.isCancelled else { return }
         do {
             let (snapshot, ready) = try await Self.read(ledger, skills, since: data)
             guard !Task.isCancelled else { return }
@@ -142,6 +184,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             now = Date()
             data = snapshot
             installed = ready
+            if let id = requestedTask { requestedTask = nil; showTask(id) }
             notice = ""
         } catch {
             guard !Task.isCancelled else { return }
@@ -151,7 +194,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     }
 
     @discardableResult func reload() -> Task<Void, Never> {
+        snapshotDirty = true
         request?.cancel()
+        loading = ledger != nil
         let next = Task { await load() }
         request = next
         return next
@@ -159,6 +204,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
 
     func showTask(_ id: String) {
         dismissPreview()
+        if snapshotDirty, ledger != nil { requestedTask = id; return }
         if let task = data.tasks.first(where: { $0.id == id }) {
             if !project.isEmpty && !WorkProject(project).matches(task.project) { project = "" }
             tab = task.state == .done ? .history : .timeline
@@ -197,64 +243,5 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
                 launch = LaunchFeedback(completing: item, failure: error.localizedDescription)
             }
         }
-    }
-
-    private func resetQueue() {
-        dismissPreview()
-        filter = nil
-        selected = nil
-        stageFocus = filteredStage
-    }
-
-    func focus(_ state: WorkState) {
-        if tab != .factory { tab = .timeline; compactPage = 0 }
-        selected = nil
-        filter = filter == state ? nil : state
-        if tab == .factory { stageFocus = filteredStage }
-    }
-
-    private func projectName(_ name: String) -> String {
-        let value = WorkProject(name)
-        return data.projects.first(where: value.matches) ?? value.displayName
-    }
-
-    func openSummary(_ id: String) {
-        tab = .digest
-        let parts = id.split(separator: ":", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 5 else { return }
-        project = projectName(parts[4])
-        let hours = DigestWindow.supportedHours
-        if let hour = Int(parts[3]), let index = hours.firstIndex(of: hour) {
-            period = index
-            offset = 0
-        } else {
-            period = hours.count + (DigestGranularity.allCases.firstIndex { $0.rawValue == parts[1] } ?? 0)
-            offset = max(-999, min(0, Int(parts[2]) ?? 0))
-        }
-    }
-
-    func shortcut(_ event: NSEvent) -> Bool {
-        if let preview {
-            if event.keyCode == 53 { dismissPreview(); return true }
-            if preview.shortcut(event.keyCode) { return true }
-        }
-        if event.keyCode == 53 {
-            if launch != nil { launch = nil }
-            else if selected != nil { selected = nil }
-            else if tab == .history && !query.isEmpty { query = "" }
-            else if filter != nil { resetQueue() }
-            else { return false }
-            return true
-        }
-        if tab == .factory, layout == 0, selected == nil, !event.modifierFlags.contains(.shift),
-           event.keyCode == 123 || event.keyCode == 124 {
-            let next = (stageFocus ?? firstVisibleStage) + (event.keyCode == 123 ? -1 : 1)
-            stageFocus = min(WorkStage.allCases.count - 1, max(0, next))
-            return true
-        }
-        let key = event.charactersIgnoringModifiers ?? ""
-        if let n = Int(key), let tab = DeliveryTab(rawValue: n - 1) { self.tab = tab; return true }
-        if key == "r" { reload(); return true }
-        return false
     }
 }

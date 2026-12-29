@@ -72,6 +72,37 @@ struct WorkBadge: View {
     }
 }
 
+// The same 1.55 s halo can run in the compositor without invalidating the timeline at display rate.
+private struct LiveHalo: NSViewRepresentable {
+    let diameter: CGFloat
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let halo = CALayer()
+        halo.backgroundColor = Daylight.series[1].withAlphaComponent(0.14).cgColor
+        view.layer = halo
+        view.wantsLayer = true
+        let zoom = CABasicAnimation(keyPath: "transform.scale")
+        zoom.fromValue = 1.05 / 1.56
+        zoom.toValue = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.88
+        fade.toValue = 0.25
+        for effect in [zoom, fade] {
+            effect.duration = 1.55
+            effect.autoreverses = true
+            effect.repeatCount = .infinity
+            effect.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            halo.add(effect, forKey: effect.keyPath)
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        view.layer?.cornerRadius = diameter / 2
+    }
+}
+
 struct ClientEmblem: View {
     let client: WorkClient
     var size: CGFloat = 17
@@ -81,13 +112,32 @@ struct ClientEmblem: View {
         BrandSymbol(brand: client.brand).frame(width: size, height: size)
             .background {
                 if live && animate {
-                    Capsule().fill(Theme.series[1].opacity(0.14))
-                        .phaseAnimator([false, true]) { halo, pulse in
-                            halo.scaleEffect(pulse ? 1.56 : 1.05).opacity(pulse ? 0.25 : 0.88)
-                        } animation: { _ in .easeInOut(duration: 1.55) }
+                    let diameter = size * 1.56
+                    LiveHalo(diameter: diameter).frame(width: diameter, height: diameter)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .geometryGroup()
+    }
+}
+
+struct LaunchEmblem: View {
+    let client: WorkClient
+    let rotating: Bool
+
+    var body: some View {
+        ClientEmblem(client: client, size: 25, live: true)
+            .frame(width: 38, height: 38)
+            .overlay {
+                Capsule().strokeBorder(Theme.line, lineWidth: 0.5)
+                if rotating {
+                    Capsule().trim(from: 0.05, to: 0.47)
+                        .stroke(Theme.series[1].opacity(0.72), style: .init(lineWidth: 1.5, lineCap: .round))
+                        .phaseAnimator([false, true]) { arc, phase in
+                            arc.rotationEffect(.degrees(phase ? 270 : -90))
+                        } animation: { _ in .easeInOut(duration: 1.5) }
+                }
+            }
     }
 }
 

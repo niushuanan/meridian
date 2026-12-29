@@ -31,8 +31,7 @@ struct TokenLenses: View {
     }
 
     private var structureSummary: String {
-        let data = report.pareto
-        guard let n = data.crossing80 else { return "所选范围暂无用量" }
+        guard let data = state.concentration, let n = data.crossing80 else { return "所选范围暂无用量" }
         return "前 \(n) 个模型占 \(Display.percent(data.share(ofTop: n) * 100)) · " + platform
     }
 

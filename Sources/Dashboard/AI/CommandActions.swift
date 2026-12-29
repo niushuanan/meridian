@@ -24,17 +24,19 @@ extension Workspace {
 
     var choices: [Command] {
         let standby = accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty }
-        let tasks = delivery.data.tasks.filter { $0.state != .done }.map { lane in
-            Command(action: .task(lane.id), title: "查看\(lane.state.label) · \(lane.title)")
-        }
         let today = Command(action: .today, title: "打开今日 Token 预测明细")
         let digest = Command(action: .digest, title: "查看工作总结")
         if commands.answer != nil {
             var list = [Command]()
             let action = commands.recommendation
             if let card = standby.first(where: { "account:" + $0.id == action }) { list.append(switchCommand(card)) }
-            if let lane = delivery.data.tasks.first(where: { "work:" + $0.id == action }) {
-                list.append(.init(action: .task(lane.id), title: "查看任务 · " + lane.title))
+            if action.hasPrefix("work:") {
+                let id = action.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !id.isEmpty {
+                    let title = delivery.activeEntries.first { $0.taskID == id }?.title ??
+                        delivery.data.tasks.first { $0.id == id }?.title
+                    list.append(.init(action: .task(id), title: title.map { "查看任务 · " + $0 } ?? "查看任务详情"))
+                }
             }
             for step in commands.steps where step.status == "completed" {
                 let next: Command
@@ -55,7 +57,9 @@ extension Workspace {
             Command(action: .page(page), title: "打开" + page.title, shortcut: "⌘\(page.rawValue + 1)")
         }
         items += standby.map(switchCommand)
-        items += tasks
+        items += delivery.activeEntries.map { lane in
+            Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
+        }
         items += [today, digest]
         let term = commands.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return items }

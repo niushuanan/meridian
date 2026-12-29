@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import SQLite3
 @testable import Instrument
 @testable import WorkbenchCore
 
@@ -60,7 +61,28 @@ extension Core {
         equal(end?.sequence,2)
         let names = try fm.contentsOfDirectory(atPath:root.path).sorted()
         equal(names,["history.bin","index.bin","sessions","usage.log"])
-        print("PASS Engine · isolated startup, one writer, monitored append, restart, no board dependency")
+        try testThreadPaths(root.appending(path: "threads.sqlite"))
+        print("PASS Engine · isolated startup, one writer, monitored append, live path changes and restart")
+    }
+
+    private func testThreadPaths(_ file: URL) throws {
+        var db: OpaquePointer?
+        equal(sqlite3_open(file.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        equal(sqlite3_exec(db, """
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, updated_at_ms INTEGER);
+            INSERT INTO threads VALUES ('live', '/rollout-first.jsonl', 1);
+            """, nil, nil, nil), SQLITE_OK)
+        let catalog = Catalog(try Database(.file(file)))
+        try catalog.refresh()
+        let snapshot = try catalog.threadPaths()
+        equal(catalog.recentFiles, ["/rollout-first.jsonl"])
+        equal(sqlite3_exec(db, "UPDATE threads SET rollout_path='/rollout-next.jsonl'", nil, nil, nil), SQLITE_OK)
+        equal(try catalog.path("live", in: snapshot), "/rollout-first.jsonl")
+        equal(try catalog.path("live"), "/rollout-next.jsonl")
+        try catalog.refresh()
+        equal(catalog.recentFiles, ["/rollout-next.jsonl"])
     }
 
     @MainActor func testChannel() async throws {

@@ -51,6 +51,7 @@ package struct Message: Sendable, Codable {
     package var sequence: UInt64 = 0
     package var accounts: [QuickAccount]?
     package var forecast: [UInt64]?
+    package var totals: LedgerPulse.Totals?
     package var cost: Double?
     package var unit: String?
     package static func destination(_ url: URL) -> Message? {

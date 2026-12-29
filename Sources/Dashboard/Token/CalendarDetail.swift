@@ -7,30 +7,40 @@ import MenuPanel
 struct CalendarDetail: View {
     @Bindable var state: TokenState
     let report: AuditReport
-    @State private var series: GrowthSeries?
+    @State private var series: GrowthProjection?
     @State private var milestonePage = 0
     private var expanded: Bool { state.openInsights.contains("growth") }
 
     private struct GrowthInput: Equatable {
-        let lastDay: Int
-        let metric: GrowthMetric
-        let fx: Double?
-        let values: [Double]
-        let estimated: [Bool]
+        let key: GrowthProjection.Key
+        let amount: Double
+        let visible, expanded: Bool
     }
 
     private var input: GrowthInput {
-        GrowthInput(lastDay: report.journey.last!.day, metric: state.growthMetric,
-                    fx: state.growthMetric == .cost ? state.fx : nil,
-                    values: report.journey.map { $0.sum.value(state.growthMetric.rawValue) },
-                    estimated: report.journey.map(\.estimated))
+        let key = GrowthProjection.Key(revision: state.analysis?.reports.closedRevision ?? 0, metric: state.growthMetric)
+        return GrowthInput(key: key, amount: report.journey.last!.sum.value(key.metric.rawValue),
+                           visible: state.visible, expanded: expanded)
     }
 
     private func formatted(_ amount: Double) -> String {
-        state.growthMetric == .cost ? Metric.money(amount, fx: state.fx == nil ? nil : 1) : state.count(amount)
+        series?.baseline.key.metric == .cost ? Metric.money(amount, fx: state.fx) : state.count(amount)
+    }
+
+    private func update(_ request: GrowthInput) async {
+        guard request.visible else { return }
+        if let baseline = series?.baseline, baseline.key == request.key {
+            if series?.observed != request.amount { series = baseline.project(today: request.amount) }
+        } else if request.expanded {
+            let result = await Task.detached(priority: .userInitiated) { [report] in
+                GrowthProjection.Baseline(report.journey, key: request.key).project(today: request.amount)
+            }.value
+            if !Task.isCancelled { series = result }
+        }
     }
 
     var body: some View {
+        let request = input
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
                 FoldHeader(title: "累计增长与 30 天预测", expanded: expanded) {
@@ -43,16 +53,18 @@ struct CalendarDetail: View {
                     FoldHeader(title: "预测依据", expanded: state.showBasis) { state.showBasis.toggle() }
                 } else {
                     Spacer()
-                    Text(series?.forecast.last.map { "30 天后预计 " + formatted($0.value) } ?? waiting)
-                        .ui(12, .medium, Theme.ink2)
+                    let summary = series?.baseline.key == request.key
+                        ? series?.forecast.last.map { "30 天后预计 " + formatted($0.value) } ?? waiting
+                        : "展开查看 30 天预测"
+                    Text(summary).ui(12, .medium, Theme.ink2)
                 }
             }.padding(.horizontal, 16).frame(height: 42)
             SectionFold(expanded: expanded) {
                 Hairline()
-                if let series, let current = series.history.last {
-                    metrics(current, series.forecast.last)
+                if let series {
+                    metrics(series.current, series.forecast.last)
                     Hairline()
-                    GrowthCurve(report: report, series: series, unit: state.unit, format: formatted)
+                    GrowthCurve(series: series, milestones: state.analysis?.milestones ?? [:], unit: state.unit, format: formatted)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                     milestones
                     SectionFold(expanded: state.showBasis) {
@@ -62,16 +74,12 @@ struct CalendarDetail: View {
                     }
                 } else { Text(waiting).ui(12, .regular, Theme.control).frame(height: 286) }
             }
-        }.surfaceCard().task(id: input) {
-            series = nil
-            let result = await state.cumulativeSeries(allHistory: true, thirtyDays: true)
-            if !Task.isCancelled { series = result }
-        }
+        }.surfaceCard().task(id: request) { await update(request) }
     }
 
     private var waiting: String { series == nil ? "正在计算累计走势" : "历史用量不足，暂不预测" }
 
-    private func metrics(_ current: GrowthSeries.Point, _ future: GrowthForecast.Day?) -> some View {
+    private func metrics(_ current: GrowthProjection.Point, _ future: GrowthForecast.Day?) -> some View {
         HStack(alignment: .top, spacing: 16) {
             metric("当前累计", formatted(current.value), "截至 " + LocalDay.string(current.day))
             if let future {
@@ -137,27 +145,18 @@ struct CalendarDetail: View {
 
 // Historical points and future bounds share one daily scale, including the boundary at today.
 private struct GrowthCurve: View {
-    let report: AuditReport
-    let series: GrowthSeries
+    let series: GrowthProjection
+    let milestones: [Int: (value: UInt64, index: Int, span: Int)]
     let unit: TokenUnit
     let format: (Double) -> String
-    @State private var cursor: Int?
+    @State private var cursor = ChartCursor()
 
-    private struct Bound {
-        let day: Int
-        let value, low, high: Double
-    }
-    private var today: Int { series.history.last!.day }
+    private var today: Int { series.current.day }
     private var start: Int { series.history[0].day }
     private var end: Int { today + series.forecast.count }
-    private var peak: Double { series.forecast.last?.high ?? series.history.last!.value }
-    private var band: [Bound] {
-        let join = series.history.last!.value
-        return [Bound(day: today, value: join, low: join, high: join)] + series.forecast.enumerated().map { index, item in
-            Bound(day: today + index + 1, value: item.value, low: item.low, high: item.high)
-        }
-    }
-    private var anchor: (Double, Double)? {
+    private var peak: Double { series.forecast.last?.high ?? series.current.value }
+
+    private func anchor(_ cursor: Int?) -> (Double, Double)? {
         guard let cursor, (start...end).contains(cursor) else { return nil }
         let value = cursor <= today ? series.history[cursor - start].value : series.forecast[cursor - today - 1].value
         return (Double(cursor), value)
@@ -168,7 +167,7 @@ private struct GrowthCurve: View {
             legend
             plot.frame(height: 106).ruled()
             dates
-            readout
+            CursorLayer(cursor: cursor) { readout($0) }
         }
     }
 
@@ -194,7 +193,7 @@ private struct GrowthCurve: View {
     }
 
     private var plot: some View {
-        let future = band
+        let future = series.band
         return Chart {
             AreaPlot(series.history, x: .value("日", \.day), y: .value("历史累计", \.value))
                 .foregroundStyle(LinearGradient(colors: [Theme.graphite.opacity(0.08), Theme.graphite.opacity(0)],
@@ -211,15 +210,15 @@ private struct GrowthCurve: View {
                         .foregroundStyle(Theme.graphite).lineStyle(.init(lineWidth: 1.6, dash: [4, 3]))
                 }
             }
-            if let anchor {
-                RuleMark(x: .value("查看", anchor.0)).foregroundStyle(Theme.line).lineStyle(.init(lineWidth: Theme.pixel))
-            }
         }.chartLegend(.hidden).chartXAxis(.hidden).chartYAxis(.hidden)
             .chartXScale(domain: start...max(start + 1, end), range: .plotDimension(startPadding: 0, endPadding: 0))
             .chartYScale(domain: 0...max(1, peak * 1.04))
             .chartOverlay { proxy in
-                ScrubOverlay(proxy: proxy, name: "growth", anchor: anchor) { x in
-                    cursor = x.map { min(end, max(start, Int($0.rounded()))) }
+                CursorLayer(cursor: cursor) { index in
+                    let point = anchor(index)
+                    ScrubOverlay(proxy: proxy, name: "growth", anchor: point, ruleX: point?.0) { x in
+                        cursor.move(x.map { min(end, max(start, Int($0.rounded()))) })
+                    }
                 }
             }
     }
@@ -251,7 +250,7 @@ private struct GrowthCurve: View {
         }.frame(height: 14).ui(10.5, .regular, Theme.control)
     }
 
-    private var readout: some View {
+    private func readout(_ cursor: Int?) -> some View {
         HStack(spacing: 5) {
             if let cursor, (start...end).contains(cursor) {
                 let date = LocalDay.string(cursor)
@@ -260,7 +259,7 @@ private struct GrowthCurve: View {
                     let amount = series.history[index].value
                     let delta = amount - (index > 0 ? series.history[index - 1].value : 0)
                     Text(date + " · 实测累计 \(format(amount)) · 当日 +\(format(delta))").ui(11.5, .medium)
-                    if let milestone = report.milestones.last(where: { $0.index == index }) {
+                    if let milestone = milestones[index] {
                         Text("· 达成 \(Display.count(Double(milestone.value), unit: unit, compact: true)) 里程碑（用时 \(milestone.span) 天）")
                             .ui(11.5, .medium, Theme.done)
                     }

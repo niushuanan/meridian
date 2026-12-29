@@ -16,7 +16,11 @@ import MenuPanel
     var sidebarCollapsed: Bool {
         didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
     }
-    private var clock: Task<Void, Never>?
+    @ObservationIgnored private var clock: Task<Void, Never>?
+    @ObservationIgnored private var accountRead: Task<Void, Never>?
+    @ObservationIgnored private var running = false
+    @ObservationIgnored private var lastCheck = Date.distantPast
+    @ObservationIgnored private var lastPipelineTick = Date.distantPast
 
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
         sample = root == nil
@@ -34,36 +38,97 @@ import MenuPanel
         memory = MemoryState(live: profile != nil)
     }
 
-    func prepare() async {
-        guard !sample else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { [token] in await token.load() }
-            group.addTask { [accounts] in await accounts.load() }
-            group.addTask { [memory] in await memory.load() }
-            group.addTask { [delivery] in await delivery.reload().value }
+    func start() async {
+        guard !sample, !running else { return }
+        running = true
+        delivery.start()
+        if !delivery.windowVisible { accounts.pending = await accounts.coordinator?.pending ?? "" }
+        accounts.reservationChanged = { [weak self] in self?.scheduleClock() }
+        updateActivity()
+        if delivery.windowVisible { readAccounts() }
+    }
+
+    func readAccounts() {
+        guard running, delivery.windowVisible, accountRead == nil else { return }
+        accountRead = Task {
+            defer { accountRead = nil }
+            guard delivery.windowVisible, !Task.isCancelled else { return }
+            accounts.now = Date()
+            await accounts.load()
+            lastCheck = Date()
         }
     }
 
-    func start() async {
-        guard !sample else { return }
-        delivery.start()
-        await prepare()
+    func setWindowVisible(_ visible: Bool) {
+        guard delivery.windowVisible != visible else { return }
+        delivery.windowVisible = visible
+        guard running else { return }
+        updateActivity()
+        if visible {
+            readAccounts()
+        } else {
+            DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) }
+        }
+    }
+
+    private func updateActivity() {
+        guard running else { return }
+        let shown = delivery.windowVisible
+        token.setVisible(shown && page == .token)
+        memory.active = shown && page == .memory
+        if memory.active {
+            if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
+        } else if shown { memory.readBadge() }
+        let pipeline = shown && page == .pipeline
+        if delivery.visible != pipeline { delivery.visible = pipeline }
+        delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
+        if pipeline { delivery.now = Date(); lastPipelineTick = delivery.now }
+        if shown && page == .accounts { accounts.now = Date() }
+        scheduleClock()
+    }
+
+    // A hidden window has no timer unless a scheduled switch still needs to run.
+    private func scheduleClock() {
+        clock?.cancel()
+        guard running, delivery.windowVisible || !accounts.pending.isEmpty else { clock = nil; return }
+        let seconds: Int
+        if !delivery.windowVisible { seconds = 6 }
+        else if page == .memory { seconds = 3 }
+        else if page == .accounts || !accounts.pending.isEmpty { seconds = 2 }
+        else { seconds = 15 }
         clock = Task { [weak self] in
-            var ticks = 0
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard let self else { return }
-                ticks += 1
-                if ticks.isMultiple(of: page == .accounts || !accounts.pending.isEmpty ? 2 : 15) { await accounts.tick(Date()) }
-                if page == .pipeline && ticks.isMultiple(of: 30) { delivery.now = Date() }
-                if page == .memory && ticks.isMultiple(of: 3) { memory.sample() }
-                if ticks.isMultiple(of: 60) { token.refresh() }
+                await tick()
             }
         }
     }
 
+    private func tick() async {
+        guard delivery.windowVisible else {
+            if !accounts.pending.isEmpty { await accounts.resume() }
+            return
+        }
+        let now = Date()
+        if page == .pipeline && now.timeIntervalSince(lastPipelineTick) >= 30 {
+            lastPipelineTick = now
+            delivery.now = now
+        }
+        if page == .memory { memory.sample() }
+        else { memory.readBadge() }
+        if page == .accounts || !accounts.pending.isEmpty || now.timeIntervalSince(lastCheck) >= 15 {
+            lastCheck = now
+            await accounts.tick(now, showCountdown: page == .accounts)
+        }
+    }
+
     func stop() {
+        running = false
         clock?.cancel()
+        accountRead?.cancel()
+        token.setVisible(false)
+        memory.active = false
         delivery.stop()
         accounts.cancelLogin()
         accounts.stopRefreshing()
@@ -73,23 +138,8 @@ import MenuPanel
     func finish() async {
         await commands.client?.shutdown()
         await clock?.value
+        await accountRead?.value
         await accounts.finish()
-    }
-
-    // Visibility work follows the switch. A quick pass through a page never starts I/O.
-    func activate(_ target: Page) async {
-        guard !sample, clock != nil else { return }
-        if target != .pipeline { delivery.visible = false }
-        if target == .token { return }
-        do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
-        guard page == target, !Task.isCancelled else { return }
-        switch target {
-        case .memory:
-            if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
-        case .pipeline: delivery.visible = true; delivery.now = Date()
-        case .accounts: await accounts.tick(Date())
-        case .token: break
-        }
     }
 
     func navigate(_ target: Page, id: String = "") {
@@ -101,7 +151,10 @@ import MenuPanel
             if delivery.launch != nil { delivery.launch = nil }
             if delivery.preview != nil { delivery.dismissPreview() }
         }
-        if page != target { page = target }
+        if page != target {
+            page = target
+            updateActivity()
+        }
         switch target {
         case .token: break
         case .accounts:
@@ -121,8 +174,8 @@ import MenuPanel
 
     func badge(for page: Page) -> String {
         if page == .pipeline { return String(delivery.activeCount) }
-        if page == .memory, let sample = memory.snapshot {
-            return String(format: "%.1fG", Double(sample.system.used) / 1_073_741_824)
+        if page == .memory, let used = memory.used {
+            return String(format: "%.1fG", Double(used) / 1_073_741_824)
         }
         return ""
     }
@@ -137,10 +190,11 @@ import MenuPanel
         case .assistant: showCommands()
         case .open: if let target = message.page { navigate(target, id: message.id) }
         case .account: navigate(.accounts, id: message.id)
-        case .batch: token.refresh()
+        case .batch: token.batch()
         case .refresh:
-            delivery.reload()
-            token.refresh()
+            token.refreshMenu(automatic: message.page == .token)
+            if message.page == .token { return }
+            delivery.invalidate()
             Task {
                 await accounts.load()
                 if message.page == .accounts { accounts.refresh() }

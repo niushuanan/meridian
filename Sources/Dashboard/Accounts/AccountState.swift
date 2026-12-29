@@ -18,9 +18,13 @@ enum AccountIntent {
     let preferences: UserDefaults?
     var menuAddresses = false
     var onUpdate: (Message) -> Void = { _ in }
+    private(set) var awaitingList: Bool
     var list = Accounts()
     var now: Date
-    var pending = ""
+    @ObservationIgnored var reservationChanged: (() -> Void)?
+    var pending = "" {
+        didSet { if oldValue.isEmpty != pending.isEmpty { reservationChanged?() } }
+    }
     var prompt: LoginCard?
     var intent = AccountIntent.change
     var draft = ""
@@ -67,6 +71,7 @@ enum AccountIntent {
         self.now = now
         self.online = online
         self.store = store
+        awaitingList = store != nil
         self.preferences = preferences
         self.coordinator = coordinator ?? store.map(SwitchCoordinator.init)
         login = store.map(IsolatedLogin.init)
@@ -111,6 +116,7 @@ enum AccountIntent {
         }
         previousAuth = stamp
         list = fresh
+        if awaitingList { awaitingList = false }
         pending = await coordinator?.pending ?? ""
         publish()
     }
@@ -132,8 +138,8 @@ enum AccountIntent {
         onUpdate(message)
     }
 
-    func tick(_ date: Date) async {
-        now = date
+    func tick(_ date: Date, showCountdown: Bool = true) async {
+        if showCountdown { now = date }
         guard let online, let store, !working else { return }
         let expired = cards.contains { card in
             card.quota?.windows.contains { ($0.reset ?? .distantFuture) <= date } == true
@@ -141,7 +147,11 @@ enum AccountIntent {
         let stamps = await Task.detached(priority: .utility) {
             (FileStamp(online), FileStamp(store.config), FileStamp(store.policyFile))
         }.value
-        if expired || stamps != (previousAuth, configStamp, policyStamp) { await load() }
+        guard !Task.isCancelled else { return }
+        if expired || stamps != (previousAuth, configStamp, policyStamp) {
+            now = date
+            await load()
+        }
         if !pending.isEmpty { await resume() }
     }
 

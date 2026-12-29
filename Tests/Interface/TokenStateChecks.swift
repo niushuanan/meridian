@@ -8,6 +8,7 @@ extension InterfaceChecks {
     func testAnalysisState() async throws {
         let state = Scenes.make().token
         try checkCumulative(state)
+        try checkProjection(state)
         try require(state.openInsights == ["growth"], "Default independent cards")
         for key in ["structure", "cost", "lifecycle", "growth"] { FoldMotion.toggle(key, in: &state.openInsights) }
         try require(state.openInsights == ["structure", "cost", "lifecycle"], "Expanding one card closed another")
@@ -59,13 +60,58 @@ extension InterfaceChecks {
         try require(state.ranking?.selected?.rank == 11 && state.ranking?.selectedDays.count == 1, "Drill-down")
         state.rankMode = .week
         try require(state.rankPage == 0 && state.selectedRank == nil && state.ranking?.count == 5, "Stale page selection")
+        let beforeReset = state.generation
         state.reset()
+        try require(state.generation == beforeReset + 1, "Reset rebuilt intermediate reports")
         try require(state.growthMetric == .tokens && state.heatMetric == .tokens && state.detailMode == .summary &&
                     state.rankMode == .day && state.rankPage == 0 && state.selectedRank == nil, "Stale analysis modes")
         try require(state.report?.total.tokens == original && state.grain == 0 && state.vendor.isEmpty &&
                     state.query.isEmpty && state.todayForecast?.segments.count == 8, "Filters not cleared")
+        state.model = "gpt-6.3-astra"
+        let beforeVendor = state.generation
+        state.chooseVendor("Google")
+        try require(state.generation == beforeVendor + 1 && state.vendor == "Google" && state.model.isEmpty,
+                    "Vendor selection rebuilt intermediate reports")
+        state.model = "gemini-4-neon"
+        let beforeClient = state.generation
+        state.chooseClient("codex")
+        try require(state.generation == beforeClient + 1 && state.vendor.isEmpty && state.model.isEmpty &&
+                    state.names.contains("gpt-6.3-astra") && !state.vendors.contains("Google"),
+                    "Client selection kept stale filters or rebuilt reports")
+        state.range = 1
+        state.grain = 1
+        state.query = "Astra6.3"
+        let beforeClear = state.generation
+        state.clearFilters()
+        try require(state.generation == beforeClear + 1 && state.range == 1 && state.grain == 0 &&
+                    state.client.isEmpty && state.query.isEmpty, "Clear filters changed range or rebuilt reports")
+        state.reset()
         try checkTokenUnits(state)
         print("PASS TokenState · time × grain × client × vendor × Astra search × CNY, units, ranking selection and lenses")
+    }
+
+    private func checkProjection(_ state: TokenState) throws {
+        guard var book = state.book, let initial = state.analysis?.reports,
+              let today = book.rows.firstIndex(where: { $0.day == book.today }),
+              let closed = book.rows.firstIndex(where: { $0.day < book.today }) else {
+            throw Problem("Missing growth fixture")
+        }
+        let key = GrowthProjection.Key(revision: initial.closedRevision, metric: .tokens)
+        let baseline = GrowthProjection.Baseline(initial.report.journey, key: key)
+        book.rows[today].sum.usage.input += 1000
+        let live = TokenReports(book, initial.filter, previous: initial)
+        let series = baseline.project(today: Double(live.report.total.tokens))
+        let rebuilt = live.report.cumulative(.tokens, allHistory: true, thirtyDays: true)
+        try require(live.closedRevision == key.revision && series.history.map(\.value) == rebuilt.history.map(\.value) &&
+                    series.forecast.count == 30 && series.forecast.elementsEqual(rebuilt.forecast) {
+                        $0.date == $1.date && $0.value == $1.value && $0.low == $1.low && $0.high == $1.high
+                    }, "Intraday projection differs from a full fit")
+        book.rows[closed].sum.usage.input += 1000
+        let amended = TokenReports(book, initial.filter, previous: live)
+        book.excludedDays.append(book.rows[closed].day)
+        let estimated = TokenReports(book, initial.filter, previous: amended)
+        try require(amended.closedRevision != live.closedRevision && estimated.closedRevision != amended.closedRevision,
+                    "Amended or estimated history reused an old fit")
     }
 
     private func checkTokenUnits(_ state: TokenState) throws {
@@ -168,6 +214,10 @@ extension InterfaceChecks {
         func decoded(_ message: Message) throws -> Message {
             try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(message))
         }
+        guard let book = model.token.book else { throw Problem("Missing menu ledger") }
+        panel.pulse.day = LocalDay.string(book.today)
+        let summary = try decoded(TokenState.menuMessage(book))
+        try require(summary.totals == panel.pulse.totals && summary.cost == panel.cost, "Menu charge and usage differ")
         panel.accounts = try decoded(status).accounts ?? []
         let now = Scenes.now
         guard let first = panel.accounts.first, let short = first.windows.first(where: { $0.title == "5h" }),

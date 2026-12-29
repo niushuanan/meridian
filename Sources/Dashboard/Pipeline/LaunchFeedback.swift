@@ -48,26 +48,18 @@ struct LaunchFeedback: Identifiable {
 
 struct LaunchToast: View {
     let feedback: LaunchFeedback
-    let actions: ConversationActions
-    let close: () -> Void
+    let state: DeliveryState
     @Environment(\.accessibilityReduceMotion) private var reduced
+    private var animating: Bool { state.windowVisible && !reduced && !feedback.permission }
+    private func close() {
+        if feedback.id == state.launch?.id { state.launch = nil }
+    }
     private var lifetime: Double { feedback.failed ? 6 : 2.6 }
 
     var body: some View {
         HStack(spacing: 14) {
             Button(action: close) {
-                ClientEmblem(client: feedback.client, size: 25, live: true)
-                    .frame(width: 38, height: 38)
-                    .overlay {
-                        Capsule().strokeBorder(Theme.line, lineWidth: 0.5)
-                        if !reduced && !feedback.permission {
-                            Capsule().trim(from: 0.05, to: 0.47)
-                                .stroke(Theme.series[1].opacity(0.72), style: .init(lineWidth: 1.5, lineCap: .round))
-                                .phaseAnimator([false, true]) { arc, phase in
-                                    arc.rotationEffect(.degrees(phase ? 270 : -90))
-                                } animation: { _ in .easeInOut(duration: 1.5) }
-                        }
-                    }
+                LaunchEmblem(client: feedback.client, rotating: animating)
             }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭提示")
             VStack(alignment: .leading, spacing: 5) {
                 Button(action: close) {
@@ -79,7 +71,7 @@ struct LaunchToast: View {
                 }.buttonStyle(.plain).focusEffectDisabled().controlID("launch-toast").accessibilityHint("点击关闭")
                 if feedback.permission {
                     ActionButton("打开辅助功能设置", icon: "arrow.up.right", kind: .outline) {
-                        if actions.openAccessibilitySettings() { close() }
+                        if state.actions.openAccessibilitySettings() { close() }
                     }.controlID("accessibility-settings")
                 }
             }
@@ -91,7 +83,7 @@ struct LaunchToast: View {
                 .background(.ultraThinMaterial)
                 .background(Theme.canvas.opacity(0.94))
                 .overlay(alignment: .bottom) {
-                    if !reduced && !feedback.permission {
+                    if animating {
                         TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
                             let remaining = max(0, 1 - clock.date.timeIntervalSince(feedback.started) / lifetime)
                             GeometryReader { bounds in
@@ -102,9 +94,12 @@ struct LaunchToast: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous)).hairline(radius: 17)
-        .task {
-            guard !feedback.permission else { return }
-            do { try await Task.sleep(for: .seconds(lifetime)) } catch { return }
+        .task(id: state.windowVisible) {
+            guard state.windowVisible, !feedback.permission else { return }
+            let remaining = lifetime + feedback.started.timeIntervalSinceNow
+            if remaining > 0 {
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            }
             close()
         }
     }

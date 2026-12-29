@@ -13,6 +13,18 @@ public struct LedgerPulse: Sendable {
     package var isReady = false
     package init() {}
 
+    // Live DSH totals can change without a new local journal sequence.
+    package struct Totals: Codable, Equatable, Sendable {
+        let day: String
+        let today, cached: UInt64
+        package init(day: String, today: UInt64, cached: UInt64) {
+            self.day = day
+            self.today = today
+            self.cached = cached
+        }
+    }
+    package var totals: Totals { Totals(day: day, today: today, cached: cached) }
+
     mutating func add(_ item: DayTotal) {
         today += item.tokens
         cached += item.cached

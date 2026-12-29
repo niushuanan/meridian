@@ -17,7 +17,9 @@ struct AccountsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: width < 756 ? 6 : 9) {
                     if pool.members > 0 && state.relayPrompt == nil { AccountPoolStrip(pool: pool).help(state.lastUpdate) }
-                    if cards.isEmpty {
+                    if state.awaitingList {
+                        Notice(title: "正在读取账号")
+                    } else if cards.isEmpty {
                         Notice(title: "尚未添加账号", detail: "通过官方 Codex 登录后，账号将保存在本机。")
                     } else if state.layout == 0 {
                         table(cards)
