@@ -34,10 +34,7 @@ import WorkbenchCore
         defer { sampling = false }
         do {
             let next = try await MemorySample.read()
-            for app in next.apps {
-                _ = MemoryArtwork.shared.icon(for: app)
-                await Task.yield()
-            }
+            MemoryArtwork.shared.retainIcons(for: next.apps)
             failure = ""
             snapshot = next
             if selection.isEmpty || !next.apps.contains(where: { $0.path == selection }) {
