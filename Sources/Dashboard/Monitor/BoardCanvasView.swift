@@ -241,29 +241,37 @@ private struct BoardGridCanvas: View {
     let entries: [BoardPinEntry]
     let size: CGSize
 
+    private static let tile: CGImage? = {
+        let side = 48
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(red: 0.831, green: 0.847, blue: 0.875, alpha: 0.55)
+        ctx.fillEllipse(in: CGRect(x: 22, y: 22, width: 4, height: 4))
+        return ctx.makeImage()
+    }()
+
     var body: some View {
-        Canvas { ctx, canvasSize in
-            let step: CGFloat = 24
-            var y: CGFloat = 14
-            while y < canvasSize.height {
-                var x: CGFloat = 14
-                while x < canvasSize.width {
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)),
-                             with: .color(BoardPalette.gridMark.opacity(0.55)))
-                    x += step
-                }
-                y += step
+        ZStack {
+            if let tile = Self.tile {
+                Image(decorative: tile, scale: 2).resizable(resizingMode: .tile)
             }
-            let dock = CGPoint(x: canvasSize.width - 42, y: canvasSize.height * 0.54)
-            for item in entries where item.effectiveStatus == .active {
-                let start = CGPoint(x: canvasSize.width * item.pin.posX + 90, y: canvasSize.height * item.pin.posY)
-                var curve = Path()
-                curve.move(to: start)
-                curve.addCurve(to: dock,
-                               control1: CGPoint(x: (start.x + dock.x) * 0.52, y: start.y),
-                               control2: CGPoint(x: (start.x + dock.x) * 0.62, y: dock.y))
-                ctx.stroke(curve, with: .color(BoardPalette.teal.opacity(0.58)),
-                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            let active = entries.filter { $0.effectiveStatus == .active }
+            if !active.isEmpty {
+                Canvas { ctx, canvasSize in
+                    let dock = CGPoint(x: canvasSize.width - 42, y: canvasSize.height * 0.54)
+                    for item in active {
+                        let start = CGPoint(x: canvasSize.width * item.pin.posX + 90, y: canvasSize.height * item.pin.posY)
+                        var curve = Path()
+                        curve.move(to: start)
+                        curve.addCurve(to: dock,
+                                       control1: CGPoint(x: (start.x + dock.x) * 0.52, y: start.y),
+                                       control2: CGPoint(x: (start.x + dock.x) * 0.62, y: dock.y))
+                        ctx.stroke(curve, with: .color(BoardPalette.teal.opacity(0.58)),
+                                   style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    }
+                }
             }
         }
     }

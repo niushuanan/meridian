@@ -33,6 +33,7 @@ package struct BoardSnapshot: Equatable, Sendable {
     package let runs: [BoardRun]
     package let seenWelcomeDay: String
     package let configuredEnvironments: [String]
+    package let unreadCount: Int
 
     package init(pins: [BoardPin], runs: [BoardRun], workItems: [WorkItem],
                  seenWelcomeDay: String = "", configuredEnvironments: [String] = ["线上主站", "客户集群"],
@@ -42,7 +43,7 @@ package struct BoardSnapshot: Equatable, Sendable {
         self.runs = runs
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
-        entries = pins.map { pin in
+        let built: [BoardPinEntry] = pins.map { pin in
             let age = BoardClock.daysBetween(pin.day, and: day)
             let linked = pin.linkedTaskID.isEmpty ? nil : workItems.first { $0.id == pin.linkedTaskID }
             let flow = linked.map { item in
@@ -57,14 +58,12 @@ package struct BoardSnapshot: Equatable, Sendable {
             }
             return BoardPinEntry(pin: pin, ageDays: age, flow: flow)
         }
+        entries = built
+        unreadCount = built.count { $0.effectiveStatus == .unread && !$0.settled }
     }
 
     package var unreadToday: [BoardPinEntry] {
         entries.filter { $0.pin.day == today && $0.effectiveStatus == .unread }
-    }
-
-    package var unreadCount: Int {
-        entries.count { $0.effectiveStatus == .unread && !$0.settled }
     }
 
     package var shouldShowWelcome: Bool {

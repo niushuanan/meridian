@@ -85,7 +85,7 @@ import MenuPanel
         if delivery.visible != pipeline { delivery.visible = pipeline }
         delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
         board.setVisible(shown && page == .board)
-        if shown && page != .board { board.refreshBadgeOnly() }
+        if shown { board.refreshBadgeIfNeeded() }
         if pipeline { delivery.now = Date(); lastPipelineTick = delivery.now }
         if shown && page == .accounts { accounts.now = Date() }
         scheduleClock()

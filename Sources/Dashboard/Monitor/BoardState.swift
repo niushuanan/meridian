@@ -28,7 +28,8 @@ enum BoardPalette {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
-    var visible = false
+    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var loadedOnce = false
     var now: Date
     var tab = 0
     var kindFilter: BoardPinKind?
@@ -85,8 +86,6 @@ enum BoardPalette {
         visible = active
         guard !sample else { return }
         if active {
-            now = Date()
-            if selectedDay.isEmpty { selectedDay = BoardClock.dayKey(now) }
             startObserving()
             reload()
         } else {
@@ -96,8 +95,9 @@ enum BoardPalette {
         }
     }
 
-    func refreshBadgeOnly() {
-        guard !sample, !visible else { return }
+    func refreshBadgeIfNeeded() {
+        guard !sample, !loadedOnce else { return }
+        loadedOnce = true
         reload()
     }
 
