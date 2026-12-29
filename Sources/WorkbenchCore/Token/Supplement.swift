@@ -1,37 +1,79 @@
 import Foundation
 import Instrument
 
+// Closed hours only supply seasonal weights. Settlement amounts come from Locked.
+struct SeasonalHistory: Codable, DecodableWithConfiguration {
+    private enum Field: CodingKey { case clients, timeZone, days, date, estimated, hours }
+    private struct Bin: Decodable { let tokens: UInt64 }
+    let clients: [String]
+    var estimated = [String]()
+    var hours = [String: [String: [UInt64]]]()
+
+    static func read(_ url: URL, locked: Locked, cache: LedgerCache<Self>) -> Self? {
+        if let saved = cache.read() { return saved }
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped),
+              let result = try? JSONDecoder().decode(Self.self, from: data, configuration: locked) else { return nil }
+        cache.save(result)
+        return result
+    }
+
+    // Only clients with a closed model row need their hourly distribution.
+    init(from decoder: Decoder, configuration locked: Locked) throws {
+        let source = try decoder.container(keyedBy: Field.self)
+        clients = try source.decode([String].self, forKey: .clients)
+        guard try source.decode(String.self, forKey: .timeZone) == "Asia/Shanghai" else { return }
+        var names = [String: [String]]()
+        for record in locked.contributions { names[record.date] = record.clients.map(\.client) }
+        var days = try source.nestedUnkeyedContainer(forKey: .days)
+        while !days.isAtEnd {
+            let day = try days.nestedContainer(keyedBy: Field.self)
+            let date = try day.decode(String.self, forKey: .date)
+            guard date <= locked.lockedThrough else { continue }
+            if try day.decodeIfPresent(Bool.self, forKey: .estimated) == true { estimated.append(date) }
+            guard let clients = names[date] else { continue }
+            let bins = try day.nestedContainer(keyedBy: HourKey.self, forKey: .hours)
+            var weights = [String: [UInt64]]()
+            for client in clients where weights[client] == nil {
+                let key = HourKey(stringValue: client)
+                weights[client] = try bins.decodeIfPresent([Bin].self, forKey: key)?.map(\.tokens)
+            }
+            hours[date] = weights
+        }
+    }
+}
+
 extension LedgerAnalytics {
     // Rebuild the complete closed interval from the current lock, including previously
     // native clients. Absent cells are zero, not an invitation to replay a local counter.
-    init(locked data: Locked, hourly: Hourly?, pricing: Pricing) throws {
+    init(locked data: Locked, hourly: SeasonalHistory?, pricing: Pricing) throws {
         self.init(pricing: pricing, through: data.lockedThrough, names: hourly?.clients ?? TokenSource.clients)
-        let samples = hourly?.timeZone == "Asia/Shanghai" ? hourly?.days ?? [] : []
-        for sample in samples where sample.date <= lockedThrough {
-            hourlyHistory[sample.date] = Dictionary(uniqueKeysWithValues: sample.clients.map { ($0.name, $0.hours) })
-            if sample.estimated { excludedDays.append(try Self.number(sample.date)) }
-        }
+        let closed = data.contributions.filter { $0.date <= data.lockedThrough }.sorted { $0.date < $1.date }
+        pricing.prepare(closed.flatMap { $0.clients.map(\.modelId) })
+        excludedDays = try (hourly?.estimated ?? []).map(Self.number)
         for date in data.builtinRecoveries?.flatMap({ $0.estimatedDates ?? [] }) ?? [] {
             excludedDays.append(try Self.number(date))
         }
-        for record in data.contributions.sorted(by: { $0.date < $1.date }) where record.date <= lockedThrough {
+        for record in closed {
             let day = try Self.number(record.date)
             if first == 0 { first = day }
             try require(record.clients.reduce(0) { $0 + $1.tokens.usage.processed } == record.totals.processedTokens,
                         "锁定用量明细与总量不符 · \(record.date)")
             locked += 1
-            insert(record.clients.map(TokenDay.Line.init), day: day, slots: hourlyHistory[record.date] ?? [:], settled: true)
+            let bins = hourly?.hours[record.date] ?? [:]
+            insert(record.clients.map(TokenDay.Line.init), day: day, settled: true) { name in
+                (bins[name] ?? [], [])
+            }
         }
     }
 
-    private mutating func insert(_ lines: [TokenDay.Line], day: Int, slots: [String: [Hourly.Stat]], settled: Bool) {
+    private mutating func insert(_ lines: [TokenDay.Line], day: Int, settled: Bool,
+                                 slots: (String) -> ([UInt64], [Amount])) {
         let groups = Dictionary(grouping: lines, by: \.client)
         for name in groups.keys.sorted() {
             let c = client(name)
             let entries = groups[name]!
-            let hours = slots[name] ?? []
+            let (weights, bins) = slots(name)
             let isToday = day == today
-            let bins = isToday ? hours.map { Amount($0.usage, $0.calls ?? 0, Decimal($0.cost ?? 0), nil) } : []
             if isToday && entries.count > 1 { upstreamHours[c] = bins }
             for (index, line) in entries.enumerated() {
                 let id = model(c, line.model, line.provider)
@@ -43,7 +85,7 @@ extension LedgerAnalytics {
                 // Client-hour measurements must only enter the seasonal calculation once.
                 let single = entries.count == 1
                 let include = single || (!isToday && index == 0)
-                rows.append(ModelDay(day: day, model: id, sum: amount, hours: include ? hours.map(\.tokens) : [],
+                rows.append(ModelDay(day: day, model: id, sum: amount, hours: include ? weights : [],
                                      live: single ? bins : []))
             }
         }
@@ -56,27 +98,31 @@ extension LedgerAnalytics {
         nativeDate = nil
         let replaced = try snapshot.days.map { try Self.number($0.date) }
         rows.removeAll { replaced.contains($0.day) }
-        for day in snapshot.days {
-            let index = try Self.number(day.date)
+        for (day, index) in zip(snapshot.days, replaced) {
             if first == 0 || index < first { first = index }
             if index == today {
                 observedAt = Date(timeIntervalSince1970: Double(day.observedThrough) / 1000)
                 for name in snapshot.names { sources[name] = day.source }
             }
-            hourlyHistory[day.date] = day.hours
-            insert(day.lines, day: index, slots: day.hours, settled: false)
+            let live = index == today
+            insert(day.lines, day: index, settled: false) { name in
+                let hours = day.hours[name] ?? []
+                let bins = live ? hours.map { Amount($0.usage, $0.calls ?? 0, Decimal($0.cost ?? 0), nil) } : []
+                return (hours.map(\.tokens), bins)
+            }
         }
         rows.sort { ($0.day, $0.model) < ($1.day, $1.model) }
         if includeTail {
+            var positions = [String: Int](), latest: UInt64 = 0
             for row in snapshot.increments {
-                add(row)
+                add(row, positions: &positions)
                 if row.day == today {
-                    let stamp = Date(timeIntervalSince1970: Double(row.ms) / 1000)
-                    nativeDate = max(nativeDate ?? stamp, stamp)
+                    latest = max(latest, row.ms)
                     if sources[row.client]?.hasSuffix("本机增量") == true { continue }
                     sources[row.client] = (sources[row.client].map { $0 + " + " } ?? "") + "本机增量"
                 }
             }
+            if latest > 0 { nativeDate = Date(timeIntervalSince1970: Double(latest) / 1000) }
         }
         if first == 0 { first = today }
         first = min(rows.first?.day ?? today, first, today)
@@ -100,27 +146,37 @@ package actor LedgerFeed {
                       includeTail: Bool = true, captured: TokenSnapshot? = nil) async throws -> LedgerAnalytics {
         let lockedURL = base.appending(path: ".codex/tokscale-token-report/locked-history.json")
         let hoursURL = base.appending(path: ".dsh/token-overview/hourly-history.json")
-        let current = ([lockedURL, hoursURL] + Pricing.files(base)).map(FileStamp.init)
-        if force || current != stamps || root != previousRoot || history == nil {
-            let prices = Pricing.read(base)
-            if lockedURL.exists {
-                history = try LedgerAnalytics(locked: lockedURL.decode(Locked.self),
-                                              hourly: try? hoursURL.decode(Hourly.self), pricing: prices)
-            } else {
-                let bytes = try Data(contentsOf: root.appending(path: "history.bin"), options: .alwaysMapped)
-                history = try LedgerAnalytics(History(bytes), pricing: prices)
+        let catalogs = Pricing.files(base)
+        let current = [FileStamp(lockedURL), FileStamp(hoursURL)] + catalogs.primaryStamps
+            + catalogs.fallback.map(FileStamp.init)
+        let refresh = force || current != stamps || root != previousRoot || history == nil
+        let locked = refresh && lockedURL.exists ? try lockedURL.decode(Locked.self) : nil
+        if refresh && locked == nil {
+            let bytes = try Data(contentsOf: root.appending(path: "history.bin"), options: .alwaysMapped)
+            history = try LedgerAnalytics(History(bytes), pricing: Pricing.read(base, sources: catalogs))
+        }
+        guard let through = locked?.lockedThrough ?? history?.lockedThrough else { throw Problem("账本尚未准备好") }
+        // Once we know the boundary, the live request and closed history are independent.
+        @Sendable func observe() async throws -> TokenSnapshot {
+            if let captured {
+                try require(captured.lockedThrough == through, "锁定日期已更新，请重新对账。")
+                return captured
             }
+            return try await source.snapshot(root: root, after: through, now: now, force: force)
+        }
+        async let live = observe()
+        if let locked {
+            let cache = LedgerCache<SeasonalHistory>(base.ledgerCache.appending(path: "weights.json"),
+                                                    inputs: Array(current.prefix(2)))
+            let hours = SeasonalHistory.read(hoursURL, locked: locked, cache: cache)
+            history = try LedgerAnalytics(locked: locked, hourly: hours, pricing: Pricing.read(base, sources: catalogs))
+        }
+        if refresh {
             previousRoot = root
             stamps = current
         }
         guard var book = history else { throw Problem("账本尚未准备好") }
-        let snapshot: TokenSnapshot
-        if let captured {
-            try require(captured.lockedThrough == book.lockedThrough, "锁定日期已更新，请重新对账。")
-            snapshot = captured
-        } else {
-            snapshot = try await source.snapshot(root: root, after: book.lockedThrough, now: now, force: force)
-        }
+        let snapshot = try await live
         if snapshot.days.isEmpty && !lockedURL.exists {
             try book.append(Data(contentsOf: root.appending(path: "usage.log"), options: .alwaysMapped), now: now)
         } else {

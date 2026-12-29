@@ -53,20 +53,13 @@ package struct Bytes {
         return b.data
     }
 
-    // A short tail can only be discarded in the append log.
     package mutating func header(_ kind: UInt16) throws -> (end: Int, seq: UInt64, rows: Int)? {
-        guard data.count - pos >= 32 else { return nil }
-        guard try read(UInt32.self) == 0x31424258, try read(UInt16.self) == 1,
-              try read(UInt16.self) == kind else { throw Problem("Invalid ledger header") }
-        let n = try read(UInt64.self), seq = try read(UInt64.self), rows = try count()
-        pos += 4
-        guard data.count - pos >= 16, n <= UInt64(data.count-pos-16) else { return nil }
-        let end = pos + Int(n)
-        var tail = Bytes(data: data, pos: end)
-        guard try tail.read(UInt64.self) == n, try tail.read(UInt64.self) == seq else {
-            throw Problem("Invalid commit at \(end)")
+        try data.withUnsafeBytes { bytes in
+            var reader = FrameReader(bytes: bytes, pos: pos)
+            let frame = try reader.header(kind)
+            pos = reader.pos
+            return frame
         }
-        return (end,seq,rows)
     }
 }
 

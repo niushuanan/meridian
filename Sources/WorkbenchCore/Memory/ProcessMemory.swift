@@ -11,8 +11,8 @@ package struct MemorySample: Sendable {
     }
 
     package static func read() async throws -> Self {
-        let owners = await ProcessTree.runningApps()
-        let groups = try ProcessTree.group(ProcessTree.processes(), owners: owners)
+        let (owners, paths) = await ProcessTree.runningApps()
+        let groups = try ProcessTree.group(ProcessTree.processes(), owners: owners, paths: paths)
         return Self(system: try PhysicalMemory.read(), apps: groups)
     }
 }
@@ -62,16 +62,31 @@ enum ProcessTree {
         let score: Int
     }
 
-    static func outerBundle(_ path: String) -> String? {
-        let full = path + "/"
-        guard let end = full.range(of: ".app/")?.upperBound else { return nil }
-        return URL(fileURLWithPath: String(full[..<end].dropLast())).resolvingSymlinksInPath().path
+    struct BundlePaths: Sendable {
+        private var resolved = [String: String]()
+
+        mutating func outerBundle(_ path: String) -> String? {
+            let full = path + "/"
+            guard let end = full.range(of: ".app/")?.upperBound else { return nil }
+            let root = String(full[..<end].dropLast())
+            if let known = resolved[root] { return known }
+            let bundle = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
+            resolved[root] = bundle
+            return bundle
+        }
     }
 
-    @MainActor static func runningApps() -> [String: Owner] {
+    // Process termination checks must always resolve the current path independently of a sample.
+    static func outerBundle(_ path: String) -> String? {
+        var paths = BundlePaths()
+        return paths.outerBundle(path)
+    }
+
+    @MainActor static func runningApps() -> ([String: Owner], BundlePaths) {
+        var paths = BundlePaths()
         var owners = [String: Owner]()
         for app in NSWorkspace.shared.runningApplications where !app.isTerminated && app.processIdentifier > 0 {
-            guard let path = app.bundleURL?.path, let bundle = outerBundle(path) else { continue }
+            guard let path = app.bundleURL?.path, let bundle = paths.outerBundle(path) else { continue }
             let regular = app.activationPolicy == .regular
             let score = (regular ? 100 : app.activationPolicy == .accessory ? 50 : 0) + (path == bundle ? 10 : 0)
             guard score > (owners[bundle]?.score ?? -1) else { continue }
@@ -80,7 +95,7 @@ enum ProcessTree {
                                    canQuit: app.isFinishedLaunching && app.activationPolicy != .prohibited,
                                    score: score)
         }
-        return owners
+        return (owners, paths)
     }
 
     static func info(_ pid: pid_t) -> proc_bsdinfo? {
@@ -109,7 +124,8 @@ enum ProcessTree {
         return nodes
     }
 
-    static func group(_ nodes: [pid_t: Node], owners: [String: Owner]) -> [ApplicationUsage] {
+    static func group(_ nodes: [pid_t: Node], owners: [String: Owner], paths: BundlePaths = .init()) -> [ApplicationUsage] {
+        var paths = paths
         var bundles = [pid_t: String]()
         var groups = [String: [MemoryProcess]]()
         for node in nodes.values {
@@ -119,7 +135,7 @@ enum ProcessTree {
             while let current = cursor, !chain.contains(current.pid) {
                 if let found = bundles[current.pid] { path = found; break }
                 chain.append(current.pid)
-                if let bundle = outerBundle(current.executable) {
+                if let bundle = paths.outerBundle(current.executable) {
                     if !bundle.hasPrefix("/System/") || owners[bundle]?.regular == true { path = bundle }
                     break
                 }

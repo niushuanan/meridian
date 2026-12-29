@@ -57,6 +57,20 @@ extension Core {
         filter.query = "OPENAI"; filter.grain = 1
         equal(AuditReport(a,filter).periods.reduce(UInt64(0)) { $0+$1.sum.tokens },report.total.tokens)
     }
+    func testHourlyGroups() {
+        func slots(_ first: UInt64, _ second: UInt64) -> [Amount] {
+            [Amount(Usage(first), 1, 0, nil), Amount(Usage(second), 1, 0, nil)]
+        }
+        let book = LedgerAnalytics(at: Date(timeIntervalSince1970: 1_800_000_000), days: 1,
+            clients: ["codex", "claude"], samples: [
+                (0, "codex", "first", slots(0, 1)),
+                (0, "claude", "second", slots(2, 3)),
+                (0, "claude", "third", slots(4, 5))
+            ])
+        let report = AuditReport(book, AuditFilter())
+        equal(report.hourly[0].clients.map { $0.sum.tokens }, [6])
+        equal(report.hourly[1].clients.map { $0.sum.tokens }, [1, 8])
+    }
     func testForecastAndRanks() throws {
         let report = try AuditReport(sample(),AuditFilter())
         equal(report.ranking(0).first?.label,"2026-12-08")
@@ -67,6 +81,15 @@ extension Core {
         precondition(report.remaining[10] > 0)
         let path = report.growth(0)
         equal(path.count,31)
+        var history = report.journey
+        let last = history.count - 1
+        let fit = GrowthForecast.fit(history.dropLast(), through: history[last].day, metric: 0)!
+        history[last].sum.usage.input += 3_000_000
+        let updated = fit.project(today: history[last].sum.value(0))
+        let rebuilt = GrowthForecast.build(history, metric: 0)
+        equal(updated.map(\.value), rebuilt.map(\.value))
+        equal(updated.map(\.low), rebuilt.map(\.low))
+        equal(updated.map(\.high), rebuilt.map(\.high))
         precondition(path.allSatisfy { $0.low <= $0.value && $0.value <= $0.high })
     }
     func testMilestones() throws {

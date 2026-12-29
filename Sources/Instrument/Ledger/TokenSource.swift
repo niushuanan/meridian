@@ -9,10 +9,15 @@ package struct TokenSnapshot: Sendable {
     package let today: String
 
     package var increments: [ResponseTail.Response] {
-        let cutoffs = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.observedThrough) })
+        let start = LocalDay.index(lockedThrough) ?? -1
+        guard let end = LocalDay.index(today) else { return [] }
+        var cutoffs = [Int: UInt64]()
+        for day in days {
+            if let index = LocalDay.index(day.date) { cutoffs[index] = day.observedThrough }
+        }
         return log.rows.filter { row in
-            let date = LocalDay.string(row.day)
-            return date > lockedThrough && date <= today && row.ms > (cutoffs[date] ?? 0)
+            let day = row.day
+            return day > start && day <= end && row.ms > (cutoffs[day] ?? 0)
         }
     }
 }
@@ -21,7 +26,7 @@ package struct TokenSnapshot: Sendable {
 // the log cursor; the disk report is decoded again on file replacement or modification.
 package actor TokenSource {
     package static let clients = ["codex", "claude", "opencode", "workbuddy", "zcode", "dsh", "antigravity-cli", "antigravity-extension"]
-    private let folder: URL
+    private let folder, cache: URL
     private let clientTotalsOnly: Bool
     private let fetch: @Sendable () async -> TokenStatus?
     private var lastFetch = Date.distantPast
@@ -39,6 +44,7 @@ package actor TokenSource {
                  fetch: @Sendable @escaping () async -> TokenStatus? = TokenStatus.read) {
         self.clientTotalsOnly = clientTotalsOnly
         folder = base.appending(path: ".dsh/token-overview")
+        cache = base.ledgerCache
         self.fetch = fetch
     }
 
@@ -58,7 +64,9 @@ package actor TokenSource {
         names = history?.clients ?? Self.clients
         local = []
         if online && samples.allSatisfy({ $0.date == today }) { return }
-        let dashboard = report.flatMap { try? DailyReport.read($0, clientTotalsOnly: clientTotalsOnly) }
+        let dashboard = report.flatMap {
+            try? DailyReport.recent($0, after: lock, clientTotalsOnly: clientTotalsOnly, cache: cache)
+        }
         var dates = samples.map(\.date)
         for day in dashboard?.days ?? [] where day > lock && day <= today && !dates.contains(day) { dates.append(day) }
         for date in dates.sorted() {
@@ -97,13 +105,33 @@ package actor TokenSource {
         let url = root.appending(path: "usage.log")
         let start = UInt64((day * 86400 - 28800) * 1000)
         let earliest = days.map(\.observedThrough).min() ?? start - 1
-        try log.update(url, after: earliest)
+        try log.update(url, after: earliest, checkpoint: cache.appending(path: "responses.json"))
         return TokenSnapshot(names: names, days: days, forecast: forecast, lockedThrough: lock,
                              log: log, today: today)
     }
 }
 
 extension DailyReport {
+    private struct Unlocked: Codable {
+        let after: String
+        let report: DailyReport
+    }
+
+    // The offline report is a column store. Closed dates already come from Locked.
+    static func recent(_ url: URL, after lock: String, clientTotalsOnly: Bool, cache: URL) throws -> Self {
+        if clientTotalsOnly || lock.isEmpty { return try read(url, clientTotalsOnly: clientTotalsOnly) }
+        let disk = LedgerCache<Unlocked>(cache.appending(path: "recent.json"), inputs: [FileStamp(url)])
+        if let saved = disk.read(), saved.after == lock { return saved.report }
+        let source = try read(url, clientTotalsOnly: false)
+        let start = source.days.firstIndex { $0 > lock } ?? source.days.count
+        guard start > 0 else { return source }
+        func suffix(_ series: Series) -> Series { series.mapValues { Array($0.dropFirst(start)) } }
+        let report = Self(days: Array(source.days.dropFirst(start)), modelCatalog: source.modelCatalog,
+                          dailyModels: source.dailyModels.mapValues(suffix), dailyClients: source.dailyClients.mapValues(suffix))
+        disk.save(Unlocked(after: lock, report: report))
+        return report
+    }
+
     // The resident needs only per-client totals. DSH emits them before the large model series.
     // A changed key order or pretty-printed report falls back to the ordinary full decoder.
     static func read(_ url: URL, clientTotalsOnly: Bool) throws -> DailyReport {

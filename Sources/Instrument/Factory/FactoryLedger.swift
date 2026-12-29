@@ -25,17 +25,34 @@ package struct FactoryLedger: Sendable {
     // Older failed first writes can leave a zero-byte file without a schema.
     private var hasLedger: Bool { (FileStamp(file)?.size ?? 0) > 0 }
 
-    // Group consecutive rows by task, preserving insertion order even for two
-    // check-ins in the same millisecond. Reads never create an empty database.
-    package func histories() throws -> [[WorkEvent]] {
+    // Use the seq primary key directly. Grouping by task otherwise scans the full history index.
+    // Only a legacy row without a stage needs its earlier task context for inference.
+    package func histories(afterSeq: Int64? = nil) throws -> [[WorkEvent]] {
         guard hasLedger else { return [] }
-        var histories = [[WorkEvent]]()
         let db = try Connection(file, writing: false)
-        try db.events("SELECT seq, body FROM events ORDER BY task, seq") { event, _ in
-            if histories.last?.last?.taskID != event.taskID { histories.append([]) }
-            histories[histories.count - 1].append(event)
-        }
-        return histories
+        guard let afterSeq else { return try db.histories("SELECT seq, body FROM events ORDER BY task, seq") }
+        return try db.histories("""
+            WITH changed AS (
+                SELECT task, min(seq) AS start FROM events NOT INDEXED WHERE seq > ? GROUP BY task
+            )
+            SELECT e.seq, e.body FROM changed
+            JOIN events first ON first.seq = changed.start
+            JOIN events e ON e.task = changed.task
+              AND e.seq >= CASE WHEN json_extract(first.body, '$.stage') IS NULL THEN 0 ELSE changed.start END
+            ORDER BY e.task, e.seq
+            """, afterSeq: afterSeq)
+    }
+
+    package func activeHistories() throws -> [[WorkEvent]] {
+        guard hasLedger else { return [] }
+        let db = try Connection(file, writing: false)
+        let names = try db.projectNames()
+        return try db.histories("""
+            WITH ends AS (SELECT max(seq) AS last FROM events GROUP BY task)
+            SELECT e.seq, e.body FROM ends JOIN events latest ON latest.seq = ends.last
+            JOIN events e ON e.task = latest.task WHERE latest.state != 'done'
+            ORDER BY e.task, e.seq
+            """).map(names.resolved)
     }
 
     // Read one row per active task unless its latest check-in predates stages.
@@ -136,6 +153,16 @@ private final class Connection {
             previous = (event.taskID, event.stage)
             visit(event, row)
         }
+    }
+
+    func histories(_ sql: String, afterSeq: Int64? = nil) throws -> [[WorkEvent]] {
+        var groups = [[WorkEvent]]()
+        try events(sql, afterSeq.map { [String($0)] } ?? []) { event, _ in
+            if let afterSeq, event.id <= afterSeq { return }
+            if groups.last?.last?.taskID != event.taskID { groups.append([]) }
+            groups[groups.count - 1].append(event)
+        }
+        return groups
     }
 
     func projectNames() throws -> WorkProject.Names {

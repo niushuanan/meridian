@@ -2,7 +2,7 @@ import Foundation
 import Instrument
 
 // Rates in USD per million. A missing rate is distinct from a free tier.
-package struct Rate: Decodable, Sendable {
+package struct Rate: Codable, Sendable {
     package let model:String
     package let input, cacheRead, cacheWrite, output:Double?
     package let source:String
@@ -17,80 +17,87 @@ struct Pricing: Sendable {
         let sources: [String: Provider]
     }
     private struct Runtime: Decodable { let pricingRows: [Rate] }
-    private struct Catalog: Decodable {
-        struct Entry: Decodable {
-            let input_cost_per_token, output_cost_per_token: Double?
-            let cache_read_input_token_cost, cache_creation_input_token_cost: Double?
-        }
-        let data: [String: Entry]
-    }
+    private var catalog: PriceCatalog?
     private var rates = [String: Rate]()
 
     init(rows: [Rate] = []) { include(rows) }
 
-    private mutating func include(_ rows: [Rate]) {
+    private mutating func include(_ rows: some Sequence<Rate>) {
         for row in rows where row.status != "unmatched" && row.input != nil && row.output != nil {
             if rates[row.model] == nil { rates[row.model] = row }
         }
     }
 
-    func find(_ name: String) -> Rate? {
-        if let match = rates[name] { return match }
+    // Exact routes precede bare names, even when an exact price is in a fallback file.
+    private func candidates(_ name: String) -> [String] {
+        var keys = [name]
         let model = name.split(separator: "/").last.map(String.init) ?? name
-        if let match = rates[model] { return match }
-        // Antigravity's tier suffix selects a model variant, absent from both local price indexes.
-        if let suffix = model.range(of: "-tiered-") { return rates[String(model[..<suffix.lowerBound])] }
-        return nil
+        if name != model { keys.append(model) }
+        if let suffix = model.range(of: "-tiered-") { keys.append(String(model[..<suffix.lowerBound])) }
+        return keys
     }
 
-    private mutating func include(_ catalog: Catalog, source: String) {
-        // Prefer a first-party route to a reseller when several providers list the same bare model.
-        var aliases = [String: (rank: Int, rate: Rate)]()
-        for (key, item) in catalog.data {
-            guard let input = item.input_cost_per_token, let output = item.output_cost_per_token else { continue }
-            let pieces = key.split(separator: "/")
-            guard let name = pieces.last.map(String.init) else { continue }
-            let rate = Rate(model: name, input: input * 1e6, cacheRead: item.cache_read_input_token_cost.map { $0 * 1e6 },
-                            cacheWrite: item.cache_creation_input_token_cost.map { $0 * 1e6 }, output: output * 1e6,
-                            source: source, status: "matched", matchedKey: key)
-            if rates[key] == nil { rates[key] = rate }
-            guard rates[name] == nil else { continue }
-            let rank = ["gemini", "google", "vertex_ai", "openai", "anthropic", "deepseek", "zai", "moonshotai"]
-                .firstIndex(of: String(pieces[0])) ?? (10 + pieces.count)
-            if let old = aliases[name], (old.rank, old.rate.matchedKey ?? "") <= (rank, key) { continue }
-            aliases[name] = (rank, rate)
+    func prepare(_ names: [String]) {
+        guard let catalog else { return }
+        var missing = [String]()
+        for name in names where rates[name] == nil {
+            missing.append(contentsOf: candidates(name).prefix { rates[$0] == nil })
         }
-        for (name, match) in aliases where rates[name] == nil { rates[name] = match.rate }
+        catalog.resolve(missing)
     }
 
-    static func files(_ base: URL) -> [URL] {
+    func find(_ name: String) -> Rate? {
+        if let exact = rates[name] { return exact }
+        let keys = candidates(name)
+        let unresolved = keys.prefix { rates[$0] == nil }
+        if let match = catalog?.resolve(Array(unresolved)) { return match }
+        return keys.dropFirst(unresolved.count).first.flatMap { rates[$0] }
+    }
+
+    struct Sources {
+        let primary, fallback: [URL]
+        let primaryStamps: [FileStamp?]
+    }
+
+    static func files(_ base: URL) -> Sources {
         let folder = base.appending(path: ".dsh/token-overview")
         let cache = base.appending(path: ".config/tokscale/cache")
-        return [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
-                folder.appending(path: "active.json"),
-                ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json"),
-                cache.appending(path: "pricing-litellm.json"),
-                cache.appending(path: "pricing-models-dev.json")].compactMap { $0 }
+        let primary = [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
+                       folder.appending(path: "active.json"),
+                       ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json")].compactMap { $0 }
+        let fallback = [cache.appending(path: "pricing-litellm.json"), cache.appending(path: "pricing-models-dev.json")]
+        return Sources(primary: primary, fallback: fallback, primaryStamps: primary.map(FileStamp.init))
     }
 
-    static func read(_ base: URL) -> Self {
+    static func read(_ base: URL, sources: Sources? = nil) -> Self {
+        let files = sources ?? Self.files(base)
+        let folder = base.ledgerCache
+        let disk = LedgerCache<[String: Rate]>(folder.appending(path: "primary.json"), inputs: files.primaryStamps)
         var table = Self()
-        for url in files(base) where url.exists {
+        table.catalog = PriceCatalog(files.fallback, at: folder.appending(path: "rates.json"))
+        if let saved = disk.read() {
+            table.rates = saved
+            return table
+        }
+        var complete = true
+        for url in files.primary where url.exists {
             do {
                 switch url.lastPathComponent {
                 case "official-pricing-cache.json":
                     let cache = try url.decode(Official.self)
                     for name in cache.sources.keys.sorted() {
-                        table.include(Array(cache.sources[name]!.rows.values))
+                        table.include(cache.sources[name]!.rows.values)
                     }
                 case "runtime.json":
                     table.include(try url.decode(Runtime.self).pricingRows)
-                case "pricing-litellm.json", "pricing-models-dev.json":
-                    try table.include(url.decode(Catalog.self), source: "Tokscale · " + url.lastPathComponent)
                 default: break
                 }
-            } catch { NSLog("Pricing · %@ · %@", url.lastPathComponent, error.localizedDescription) }
+            } catch {
+                complete = false
+                NSLog("Pricing · %@ · %@", url.lastPathComponent, error.localizedDescription)
+            }
         }
+        if complete && !table.rates.isEmpty { disk.save(table.rates) }
         return table
     }
 }

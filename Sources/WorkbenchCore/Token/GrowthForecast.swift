@@ -30,18 +30,38 @@ package enum GrowthForecast {
         return values.map { amount += $0; return amount }
     }
 
-    static func horizon(_ day: Int) -> Int {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let date = Date(timeIntervalSince1970: Double(day * 86400))
-        let next = calendar.date(byAdding: .month, value: 1, to: date)!
-        return Int(next.timeIntervalSince(date)) / 86400
+    // Only the closing balance and the unused part of today's estimate move during the day.
+    package struct Fit: Sendable {
+        fileprivate struct Step: Sendable {
+            let date: String
+            let increment, down, up: Double
+        }
+        fileprivate let closed, estimate: Double
+        fileprivate let steps: [Step]
+
+        package func project(today: Double) -> [Day] {
+            let observed = closed + today
+            var low = observed, high = observed, future = max(0, estimate - today)
+            return steps.map { step in
+                future += step.increment
+                let center = observed + future
+                low = min(center, max(low, center + step.down))
+                high = max(high, center + step.up)
+                return Day(date: step.date, value: center, low: low, high: high)
+            }
+        }
     }
 
     static func build(_ history: [Period], metric: Int, days: Int? = nil) -> [Day] {
-        guard let today = history.last, let first = history.firstIndex(where: { $0.sum.value(metric) > 0 }) else { return [] }
-        let rows = history[first...].dropLast().map { Sample(day: $0.day, value: $0.estimated ? nil : $0.sum.value(metric)) }
-        guard rows.contains(where: { ($0.value ?? 0) > 0 }) else { return [] }
+        guard let today = history.last else { return [] }
+        return fit(history.dropLast(), through: today.day, metric: metric, days: days)?
+            .project(today: today.sum.value(metric)) ?? []
+    }
+
+    package static func fit(_ completed: ArraySlice<Period>, through day: Int, metric: Int, days: Int? = nil) -> Fit? {
+        guard let first = completed.firstIndex(where: { $0.sum.value(metric) > 0 }) else { return nil }
+        let rows = completed[first...].map { Sample(day: $0.day, value: $0.estimated ? nil : $0.sum.value(metric)) }
+        guard rows.contains(where: { ($0.value ?? 0) > 0 }) else { return nil }
         let n = rows.count
         var folds = [Fold]()
         for cut in stride(from: max(21, n - 147), through: n - 7, by: 7) {
@@ -65,14 +85,11 @@ package enum GrowthForecast {
             }
             folds.append(Fold(end: cut + length, scale: scale, truth: truth, prediction: estimate, loss: loss))
         }
-        let length = days ?? horizon(today.day)
+        let length = days ?? LocalDay.monthSpan(day)
         let forecast = blend(candidates(rows, length + 1), weights(folds, n))
-        let balance = max(0, forecast[0] - today.sum.value(metric))
-        let observed = history.reduce(0.0) { $0 + $1.sum.value(metric) }
+        let closed = completed.reduce(0.0) { $0 + $1.sum.value(metric) }
         let scale = max(mean(rows.suffix(28).compactMap(\.value)), mean(rows.suffix(84).compactMap(\.value)))
-        var low = observed, high = observed, future = balance
-        var result = [Day]()
-        for i in 0..<length {
+        let steps = (0..<length).map { i -> Fit.Step in
             let errors = folds.compactMap { fold -> Double? in
                 guard fold.truth.count > i else { return nil }
                 return (fold.truth[i] - fold.prediction[i]) / fold.scale * scale
@@ -81,13 +98,9 @@ package enum GrowthForecast {
             let fallback = scale * (0.8 * sqrt(days) + 0.2 * days)
             let down = errors.count >= 5 ? min(0, quantile(errors, 0.1)) : -fallback
             let up = errors.count >= 5 ? max(0, quantile(errors, 0.9)) : fallback
-            future += forecast[i + 1]
-            let center = observed + future
-            low = min(center, max(low, center + down))
-            high = max(high, center + up)
-            result.append(Day(date: LocalDay.string(today.day + i + 1), value: center, low: low, high: high))
+            return Fit.Step(date: LocalDay.string(day + i + 1), increment: forecast[i + 1], down: down, up: up)
         }
-        return result
+        return Fit(closed: closed, estimate: forecast[0], steps: steps)
     }
 
     private static func weights(_ folds: [Fold], _ origin: Int) -> [Double] {

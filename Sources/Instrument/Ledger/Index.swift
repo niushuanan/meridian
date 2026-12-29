@@ -76,15 +76,16 @@ struct LedgerIndex {
     }
 
     // Both processes consume the billed deltas in committed frames. Only the writer needs new identity offsets.
-    mutating func replay(_ log:Data, through sequence:UInt64 = .max, identity:((Fact,Int)->Void)? = nil) throws {
-        try require(logEnd <= log.count,"Missing ledger records")
-        var b = Bytes(data:log,pos:Int(logEnd))
+    mutating func replay(_ log: Data, base: Int = 0, through sequence: UInt64 = .max,
+                         identity: ((Fact, Int) -> Void)? = nil) throws {
+        try require(logEnd >= base && logEnd <= base + log.count, "Missing ledger records")
+        var b = Bytes(data: log, pos: Int(logEnd) - base)
         var lastDay = -1, day = "", row = -1
         while seq < sequence, let h = try b.header(2) {
             try require(h.seq == seq+1,"Invalid batch order")
             for _ in 0..<h.rows {
                 let pos = b.pos, f = try Fact.read(&b)
-                identity?(f,pos)
+                identity?(f,base + pos)
                 guard try b.read(UInt8.self) != 0 else { continue }
                 let u = try Usage(from:&b)
                 let time = Int(f.ms/1000)+28800
@@ -101,7 +102,7 @@ struct LedgerIndex {
             }
             set(try Cursor.read(&b))
             try require(b.pos == h.end,"Inconsistent batch size")
-            b.pos += 16; seq = h.seq; logEnd = UInt64(b.pos)
+            b.pos += 16; seq = h.seq; logEnd = UInt64(base + b.pos)
         }
     }
     func snapshot(now: Date = Date()) -> LedgerPulse {
@@ -116,11 +117,5 @@ struct LedgerIndex {
             if item.date == day { pulse.add(item) }
         }
         return pulse
-    }
-}
-
-package enum LocalDay {
-    package static func string(_ index: Int) -> String {
-        Date(timeIntervalSince1970:TimeInterval(index*86400)).formatted(.iso8601.year().month().day())
     }
 }

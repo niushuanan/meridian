@@ -40,12 +40,33 @@ extension Core {
         let prices = Pricing.read(folder)
         equal(prices.find(model)?.input, 8)
         equal(prices.find("runtime")?.input, 2)
+        // A light hit must not read either fallback. Add routes after the light table was loaded.
+        let routes = ["openai/runtime": 7.0, "cloud/variant": 8.0, "google/variant": 5.0,
+                      "gemini/gemini-4-neon": 3.0, "free": 0.0]
+        let entries = routes.mapValues { ["input_cost_per_token": $0 / 1e6, "output_cost_per_token": 15e-6] }
+        try save(".config/tokscale/cache/pricing-litellm.json", ["data": entries])
+        prices.prepare(["openai/runtime", "variant-tiered-low", "free", "missing"])
+        equal(prices.find("openai/runtime")?.input, 7)
+        equal(prices.find("variant-tiered-low")?.matchedKey, "google/variant")
+        equal(prices.find("free")?.input, 0)
+        equal(prices.find("missing") == nil, true)
         equal(prices.find("gemini-4-neon")?.input, 3)
         equal(prices.find("gemini-4-hydrogen-tiered-high")?.input, 1.5)
-        let series = #"{"inputTokens":[100],"cacheReadTokens":[8],"cacheWriteTokens":[12],"calls":[2],"cost":[3]}"#
+        let reloaded = Pricing.read(folder)
+        equal(reloaded.find("variant-tiered-low")?.matchedKey, "google/variant")
+        var updated = entries
+        updated["google/variant"] = ["input_cost_per_token": 9e-6, "output_cost_per_token": 15e-6]
+        try save(".config/tokscale/cache/pricing-litellm.json", ["data": updated])
+        equal(prices.find("cloud/variant")?.input, 8)
+        equal(Pricing.read(folder).find("variant-tiered-low")?.input, 9)
+        try save(dsh + "a/runtime.json", ["pricingRows": [["model": "runtime", "input": 4, "output": 5, "source": "runtime"]]])
+        let refreshed = Pricing.read(folder)
+        equal(refreshed.find("runtime")?.input, 4)
+        equal(refreshed.find(model)?.input, 8)
+        let series = #"{"inputTokens":[1,100],"cacheReadTokens":[0,8],"cacheWriteTokens":[0,12],"calls":[1,2],"cost":[0,3]}"#
         let reportURL = folder.appending(path: dsh + "a/dashboard.data.json")
         let reportData = """
-        {"days":["\(date)"],"modelCatalog":[{"model":"\(model)","provider":"openai","client":"codex","label":"\(model)"}],
+        {"days":["\(yesterday)","\(date)"],"modelCatalog":[{"model":"\(model)","provider":"openai","client":"codex","label":"\(model)"}],
         "dailyClients":{"codex":\(series)},"dailyModels":{"\(model)":\(series)}}
         """
         try Data(reportData.utf8).write(to: reportURL)
@@ -53,6 +74,11 @@ extension Core {
         equal(compact.dailyModels.isEmpty, true)
         let full = try DailyReport.read(reportURL, clientTotalsOnly: false)
         equal(full.dailyModels.count, 1)
+        for _ in 0..<2 {
+            let openDays = try DailyReport.recent(reportURL, after: yesterday, clientTotalsOnly: false, cache: folder.ledgerCache)
+            equal(openDays.days, [date])
+            equal(openDays.day(date, through: ms)?.lines.first?.usage, full.day(date, through: ms)?.lines.first?.usage)
+        }
         let slot = (0..<24).map { ["tokens": $0 == 2 ? 120 : 0] }
         let hourly: [String: Any] = ["date": date, "hours": ["codex": slot], "totals": ["codex": ["tokens": 120]],
                                      "observedThrough": ms]
