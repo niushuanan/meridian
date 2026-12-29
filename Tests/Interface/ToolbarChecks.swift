@@ -41,6 +41,8 @@ extension InterfaceChecks {
         defer { window.close() }
 
         let titles = DeliveryTab.allCases.map(\.title)
+        try require(titles == ["交付总览", "时间线", "历史交付", "工作总结"] && state.tab == .factory,
+                    "Overview must sit left of timeline and open by default")
         for size in [DashboardWindow.standard, DashboardWindow.compact] {
             window.setContentSize(size)
             state.tab = .timeline
@@ -65,7 +67,7 @@ extension InterfaceChecks {
                             "Tab moved or failed to activate: \(label)")
             }
             try await Capture.click(window, "focus-done")
-            try require(state.tab == .timeline && state.queue.count == 2 &&
+            try require(state.tab == .factory && state.queue.count == 2 &&
                         state.queue.allSatisfy { $0.state == .done }, "Today filter includes old deliveries")
             try await Capture.click(window, "focus-done")
             print("PASS Toolbar · \(Int(size.width))×\(Int(size.height)) · four tabs and three filters · 44pt")

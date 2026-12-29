@@ -3,8 +3,8 @@ import Instrument
 import WorkbenchCore
 
 enum DeliveryTab: Int, CaseIterable, Sendable {
-    case timeline, factory, history, digest
-    var title: String { ["时间线", "交付总览", "历史交付", "工作总结"][rawValue] }
+    case factory, timeline, history, digest
+    var title: String { ["交付总览", "时间线", "历史交付", "工作总结"][rawValue] }
 }
 
 @Observable @MainActor final class DeliveryState {
@@ -28,11 +28,14 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             summaryDirty = false
             if !project.isEmpty && !data.projects.contains(project) { project = projectName(project) }
             if let id = finishPrompt?.id { finishPrompt = activeTask(id) }
+            if oldValue.tasks.isEmpty && !data.tasks.isEmpty && tab == .factory && stageFocus == nil {
+                stageFocus = filteredStage
+            }
         }
     }
     var installed = [WorkClient]()
     var now: Date
-    var tab = DeliveryTab.timeline {
+    var tab = DeliveryTab.factory {
         didSet {
             requestedTask = nil
             if tab != oldValue { resetQueue() }
@@ -207,9 +210,12 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         if snapshotDirty, ledger != nil { requestedTask = id; return }
         if let task = data.tasks.first(where: { $0.id == id }) {
             if !project.isEmpty && !WorkProject(project).matches(task.project) { project = "" }
-            tab = task.state == .done ? .history : .timeline
+            tab = task.state == .done ? .history : .factory
             filter = nil
             compactPage = 0
+            if tab == .factory && layout == 0 {
+                stageFocus = WorkStage.allCases.firstIndex(of: task.latest.stage)
+            }
             selected = id
         }
     }

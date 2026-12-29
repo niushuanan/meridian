@@ -42,6 +42,66 @@ extension Core {
         equal(try FactorySnapshot(ledger.activeHistories()).tasks.map(\.events),
               all.tasks.filter { $0.state != .done }.map(\.events))
         equal(try current.refreshed(from: ledger).feed, all.feed)
-        print("PASS Factory delta · interleaved tasks, legacy stages, project aliases and completion")
+        try testStageProgress()
+        print("PASS Factory delta · interleaved tasks, legacy stages, stage progress, project aliases and completion")
+    }
+
+    private func testStageProgress() throws {
+        let root = Self.scratch.appending(path: UUID().uuidString)
+        let ledger = FactoryLedger(root: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var entry = WorkUpdate()
+        entry.id = "flow"
+        entry.project = "Limix"
+        entry.client = .antigravity
+        entry.title = "深色模式全站开关与主按钮体系升级"
+        let expected: [(WorkStage, Int)] = [(.code, 15), (.check, 35), (.deploy, 50), (.verify, 65),
+                                            (.ok, 80), (.tokyo, 90), (.ci, 95)]
+        for (stage, progress) in expected {
+            entry.stage = stage
+            entry.state = stage == .ok ? .needsYou : .working
+            equal(try ledger.append(entry).progress, progress)
+        }
+        entry.stage = .code
+        entry.state = .working
+        entry.rework = true
+        equal(try ledger.append(entry).progress, 95)
+        entry.rework = false
+        entry.state = .done
+        equal(try ledger.append(entry, closing: true).progress, 100)
+
+        var explicit = WorkUpdate()
+        explicit.id = "manual"
+        explicit.project = "Limix"
+        explicit.client = .codex
+        explicit.title = "重做科目二空白页"
+        explicit.stage = .code
+        explicit.progress = 20
+        equal(try ledger.append(explicit).progress, 20)
+        explicit.progress = nil
+        equal(try ledger.append(explicit).progress, 20)
+        explicit.stage = .verify
+        equal(try ledger.append(explicit).progress, 65)
+        explicit.stage = .ci
+        explicit.progress = 94
+        equal(try ledger.append(explicit).progress, 94)
+        explicit.progress = nil
+        equal(try ledger.append(explicit).progress, 94)
+
+        var legacy = WorkUpdate()
+        legacy.id = "legacy-zero"
+        legacy.project = "Limix"
+        legacy.client = .antigravity
+        legacy.title = "旧账本零进度补齐"
+        legacy.stage = .ci
+        let saved = try ledger.append(legacy)
+        var db: OpaquePointer?
+        equal(sqlite3_open(ledger.file.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let zero = "UPDATE events SET body=json_set(body,'$.progress',0) WHERE seq=\(saved.id)"
+        equal(sqlite3_exec(db, zero, nil, nil, nil), SQLITE_OK)
+        equal(try ledger.active().first { $0.taskID == "legacy-zero" }?.progress, 95)
+        equal(try ledger.histories().first { $0.first?.taskID == "legacy-zero" }?.last?.progress, 95)
+        equal(try ledger.active().first { $0.taskID == "manual" }?.progress, 94)
     }
 }

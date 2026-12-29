@@ -17,7 +17,8 @@ extension DeliveryState {
     }
 
     func focus(_ state: WorkState) {
-        if tab != .factory { tab = .timeline; compactPage = 0 }
+        if tab != .factory && tab != .timeline { tab = .factory }
+        if tab == .timeline { compactPage = 0 }
         selected = nil
         filter = filter == state ? nil : state
         if tab == .factory { stageFocus = filteredStage }

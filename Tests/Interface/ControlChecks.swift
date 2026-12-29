@@ -113,6 +113,8 @@ extension InterfaceChecks {
         controller.show(activate: false)
         window.makeKey()
         try await Capture.settle(window)
+        try require(state.tab == .factory && DeliveryTab.allCases == [.factory, .timeline, .history, .digest],
+                    "Overview must be the first and default delivery tab")
         func type(_ input: String, _ code: UInt16) {
             NSApp.sendEvent(key(input, code: code, cmd: false, window))
         }
@@ -120,7 +122,7 @@ extension InterfaceChecks {
             type(String(index + 1), UInt16([18, 19, 20, 21][index]))
             try require(state.tab == tab, "Shortcut missed \(tab.title)")
         }
-        type("2", 19)
+        type("1", 18)
         try await Capture.settle(window)
         try require(state.layout == 0 && Capture.frame(window, "column-code") != nil, "Missing default stage board")
         for index in 1...4 {
@@ -160,7 +162,8 @@ extension InterfaceChecks {
         print("PASS Stage board · arrows, drawer isolation, filters and workshop return · 05 centered at \(restored.midX) pt")
         model.navigate(.pipeline, id: "work:work-0")
         try await Capture.settle(window)
-        try require(state.inspected?.id == "work-0" && state.tab == .timeline, "Deep link lost task")
+        try require(state.inspected?.id == "work-0" && state.tab == .factory && state.stageFocus == 4,
+                    "Deep link lost task")
         type("\u{1b}", 53)
         try require(state.inspected == nil, "Escape did not close drawer")
         model.handle(Message.destination(URL(string: "meridian://digest?period=week&offset=-1&project=limix-wt-ui")!)!)

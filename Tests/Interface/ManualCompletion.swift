@@ -128,6 +128,8 @@ extension InterfaceChecks {
             try require(selected == .finish(event.taskID) && panel.confirmingTask == nil, "菜单确认未收工或指向了其他任务")
         }
 
+        try require(state.tab == .factory, "交付流水线默认未打开交付总览")
+        state.tab = .timeline
         let ids = ["drawer", "more", "queue", "row", "stage", "panel"]
         for id in ids {
             var input = WorkUpdate()
