@@ -33,7 +33,7 @@ fi
 skill=Packaging/Skills/meridian/SKILL.md
 templates=(Packaging/Skills/**/SKILL.md)
 (( $#templates == 1 && $(wc -l < "$skill") <= 35 && $(wc -l < Packaging/Skills/AGENTS_SNIPPET.md) <= 3 ))
-for rule in 'meridian work update' 'data.id' '--id' '--stage' '8–22' '--state needs_you' '--ask' 'meridian work done' '--media' 'meridian token' 'accounts auto-switch' 'meridian memory' 'meridian_quota_recover.py'; do
+for rule in 'meridian work update' 'data.id' '--id' '--stage' '8–22' '--state needs_you' '--state working' '用户本人' '--ask' 'meridian work done' '--media' 'meridian token' 'accounts auto-switch' 'meridian memory' 'meridian_quota_recover.py'; do
     /usr/bin/grep -qF -- "$rule" "$skill"
 done
 (( $(wc -l < Sources/Resident/ResidentApp.swift) <= 330 ))
