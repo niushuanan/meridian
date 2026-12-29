@@ -48,9 +48,7 @@ struct MediaLightbox: View {
         }
         .overlay(alignment: .bottom) {
             if let feedback = state.launch {
-                LaunchToast(feedback: feedback, actions: state.actions) {
-                    if state.launch?.id == feedback.id { state.launch = nil }
-                }.id(feedback.id).padding(.bottom, 24)
+                LaunchToast(feedback: feedback, state: state).id(feedback.id).padding(.bottom, 24)
             }
         }
         .onChange(of: reduced) { _, active in

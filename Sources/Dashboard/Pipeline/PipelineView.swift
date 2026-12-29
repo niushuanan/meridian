@@ -37,9 +37,7 @@ struct PipelineView: View {
             .clipped()
             .overlay(alignment: .bottom) {
                 if state.preview == nil, let feedback = state.launch {
-                    LaunchToast(feedback: feedback, actions: state.actions) {
-                        if feedback.id == state.launch?.id { state.launch = nil }
-                    }
+                    LaunchToast(feedback: feedback, state: state)
                     .id(feedback.id).padding(.bottom, 24)
                     .offset(x: bounds.size.width * 0.045)
                     .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)).combined(with: .scale(scale: 0.97)))
