@@ -66,3 +66,41 @@ import Instrument
         return pulse.projected(snapshot)
     }
 }
+
+// One reader per open panel. A newer check-in supersedes both rows and errors in flight.
+@MainActor final class MenuTasks {
+    private let ledger: FactoryLedger
+    private let publish: (Result<[WorkEvent], Error>) -> Void
+    private var observer: NSObjectProtocol?
+    private var reader: Task<Void, Never>?
+    private var revision = 0
+
+    init(root: URL, publish: @escaping (Result<[WorkEvent], Error>) -> Void) {
+        ledger = FactoryLedger(root: root)
+        self.publish = publish
+        observer = ledger.observe { [weak self] in self?.reload() }
+    }
+
+    func reload() {
+        guard observer != nil else { return }
+        revision += 1
+        guard reader == nil else { return }
+        reader = Task {
+            while !Task.isCancelled {
+                let current = revision
+                let result = await Task.detached(priority: .utility) { [ledger] in try ledger.active() }.result
+                guard !Task.isCancelled else { return }
+                if current != revision { continue }
+                reader = nil
+                publish(result)
+                return
+            }
+        }
+    }
+
+    func stop() {
+        if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
+        observer = nil
+        reader?.cancel()
+    }
+}

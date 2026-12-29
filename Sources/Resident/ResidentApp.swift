@@ -19,7 +19,7 @@ import MenuPanel
     private var panelTimer: Timer?
     private var accountRead = Date.distantPast
     var sampled = false
-    private var reports: NSObjectProtocol?
+    private var tasks: MenuTasks?
     private var errors = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -219,7 +219,14 @@ import MenuPanel
         menu.delegate = self
         menu.present(at: button)
         if !sampled {
-            reports = FactoryLedger(root: root).observe { [weak self] in self?.loadTasks() }
+            tasks = MenuTasks(root: root) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let rows): data.tasks = rows; data.activityIssue = ""
+                case .failure: data.activityIssue = "打卡记录暂时读不了，点刷新再试试。"
+                }
+                render()
+            }
             reloadPanel(force: false)
             // Only the open panel needs a ticking countdown. Quotas are never fetched here.
             panelTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -246,19 +253,7 @@ import MenuPanel
         if force || !current || Date().timeIntervalSince(accountRead) > 60 {
             link.request(.refresh, quota: force && control == nil)
         }
-        loadTasks()
-    }
-
-    private func loadTasks() {
-        Task {
-            do {
-                let tasks = try await Task.detached(priority: .utility) { [root] in try FactoryLedger(root: root).active() }.value
-                guard panel != nil else { return }
-                data.tasks = tasks
-                data.activityIssue = ""
-            } catch { data.activityIssue = "打卡记录暂时读不了，点刷新再试试。" }
-            render()
-        }
+        tasks?.reload()
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -266,7 +261,8 @@ import MenuPanel
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let reports { DistributedNotificationCenter.default().removeObserver(reports); self.reports = nil }
+        tasks?.stop()
+        tasks = nil
         menuWindow?.delegate = nil
         menuWindow = nil
         panelTimer?.invalidate()
