@@ -21,6 +21,28 @@ package struct AuditRow:Sendable {
     }
 }
 
+// IDs are dense. Reuse positions across buckets, checking the row ID before reusing a slot.
+private struct Positions {
+    private var slots = [Int]()
+
+    mutating func add(_ row: AuditRow, to rows: inout [AuditRow]) {
+        let id = row.id
+        if id >= slots.count { slots.append(contentsOf: repeatElement(0, count: id + 1 - slots.count)) }
+        let i = slots[id]
+        if i < rows.count && rows[i].id == id {
+            rows[i].sum += row.sum
+        } else {
+            slots[id] = rows.count
+            rows.append(row)
+        }
+    }
+}
+
+private struct PeriodIndex {
+    var clients = Positions()
+    var models = Positions()
+}
+
 package struct Period:Sendable {
     package var label:String
     package let day:Int
@@ -29,12 +51,10 @@ package struct Period:Sendable {
     fileprivate(set) var lastDay: Int?
     package var sum = Amount(), clients = [AuditRow](), models = [AuditRow]()
     package var leader:Int? { clients.max { $0.sum.tokens < $1.sum.tokens }?.id }
-    mutating func add(_ a:Amount,_ c:Int,_ m:Int) {
-        sum += a
-        if let i = clients.firstIndex(where:{ $0.id == c }) { clients[i].sum += a }
-        else { clients.append(AuditRow(id:c,sum:a)) }
-        if let i = models.firstIndex(where:{ $0.id == m }) { models[i].sum += a }
-        else { models.append(AuditRow(id:m,sum:a)) }
+    fileprivate mutating func add(_ amount: Amount, _ client: Int, _ model: Int, using index: inout PeriodIndex) {
+        sum += amount
+        index.clients.add(AuditRow(id: client, sum: amount), to: &clients)
+        index.models.add(AuditRow(id: model, sum: amount), to: &models)
     }
 }
 
@@ -75,18 +95,22 @@ package struct AuditReport:Sendable {
         var byClient = book.clients.indices.map { AuditRow(id:$0) }
         var byModel = book.models.indices.map { AuditRow(id:$0) }
         var weights = [Double](repeating:0,count:24), today = [UInt64](repeating:0,count:24)
+        // A model can occupy different positions in different hours of the same day.
+        var byHour = Array(repeating: PeriodIndex(), count: hours.count)
+        var byDay = Array(repeating: PeriodIndex(), count: history.count)
         for row in book.rows where row.day <= end && allowed[row.model] {
             let distance = end-row.day, m = book.models[row.model].group, c = book.models[row.model].client
             if distance == 0 {
                 for i in row.hours.indices {
                     today[i] += row.hours[i]
-                    if !row.live.isEmpty && row.live[i].tokens > 0 { hours[i].add(row.live[i],c,m) }
+                    if !row.live.isEmpty && row.live[i].tokens > 0 { hours[i].add(row.live[i], c, m, using: &byHour[i]) }
                 }
             } else if distance <= 56 && !book.excludedDays.contains(row.day) {
                 let weight = Self.weight(distance)
                 for i in row.hours.indices { weights[i] += weight*Double(row.hours[i]) }
             }
-            history[row.day-book.start].add(row.sum,c,m)
+            let bucket = row.day - book.start
+            history[bucket].add(row.sum, c, m, using: &byDay[bucket])
             if row.day < start { continue }
             byClient[c].add(row.sum,row.day)
             byModel[m].add(row.sum,row.day)
@@ -149,7 +173,7 @@ package struct AuditReport:Sendable {
 
     package static func group(_ days:[Period],_ grain:Int) -> [Period] {
         if grain == 0 { return days }
-        var result = [Period](), key = -1
+        var result = [Period](), key = -1, index = PeriodIndex()
         for d in days {
             let group = grain == 1 ? (d.day+3)/7 : d.day-Int(d.label.suffix(2))!
             if group != key {
@@ -162,14 +186,8 @@ package struct AuditReport:Sendable {
             result[i].sum += d.sum
             result[i].estimated = result[i].estimated || d.estimated
             result[i].incompleteCalls = result[i].incompleteCalls || d.incompleteCalls
-            for a in d.clients {
-                if let j = result[i].clients.firstIndex(where:{ $0.id == a.id }) { result[i].clients[j].sum += a.sum }
-                else { result[i].clients.append(a) }
-            }
-            for a in d.models {
-                if let j = result[i].models.firstIndex(where:{ $0.id == a.id }) { result[i].models[j].sum += a.sum }
-                else { result[i].models.append(a) }
-            }
+            for row in d.clients { index.clients.add(row, to: &result[i].clients) }
+            for row in d.models { index.models.add(row, to: &result[i].models) }
         }
         return result
     }

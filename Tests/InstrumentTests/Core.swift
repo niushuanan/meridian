@@ -36,6 +36,7 @@ import Foundation
         print("PASS Ledger · billing, scanner, paths, atomic replay, live tail, segments")
         try suite.testLedgerDetail()
         suite.testPricing()
+        suite.testHourlyGroups()
         try suite.testForecastAndRanks()
         try suite.testTodayViews()
         try suite.testTokenDimensions()
