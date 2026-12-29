@@ -319,7 +319,7 @@ import WorkbenchCore
         try require(SelectSurface.current(in: main) == nil, "\(name) 下拉未关闭")
     }
 
-    private static func save(_ view: NSView, _ directory: URL, _ name: String) throws {
+    static func save(_ view: NSView, _ directory: URL, _ name: String) throws {
         let size = view.bounds.size
         let compact = name.hasPrefix("07") || name.hasSuffix("-compact")
         let expected = (view as? StatusPanel)?.preferredSize ??

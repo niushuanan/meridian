@@ -4,7 +4,6 @@ import MenuPanel
 
 struct WorkspaceView: View {
     let model: Workspace
-    let titlebarHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -13,15 +12,24 @@ struct WorkspaceView: View {
         let finish = model.delivery.finishPrompt
         let covered = removal != nil || model.commands.visible || preview != nil || finish != nil
         ZStack {
-            HStack(spacing: 0) {
-                Sidebar(model: model, titlebarHeight: titlebarHeight)
-                    .frame(width: Theme.sidebarWidth).background(Theme.grouped)
-                    .overlay(alignment: .trailing) { Hairline(axis: .vertical, color: Theme.line) }
-                WorkbenchPages(model: model)
-            }
-            .background(Theme.canvas)
-            .allowsHitTesting(!covered)
-            .accessibilityHidden(covered)
+            // Resize mounted hosts once. Only the sidebar slides over the new canvas.
+            WorkbenchPages(model: model)
+                .padding(.leading, model.sidebarCollapsed ? 0 : Theme.sidebarWidth)
+                .background(Theme.grouped)
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        if !model.sidebarCollapsed {
+                            Sidebar(model: model)
+                                .frame(width: Theme.sidebarWidth).background(Theme.grouped)
+                                .overlay(alignment: .trailing) { Hairline(axis: .vertical, color: Theme.line) }
+                                .transition(reduced ? .identity : .move(edge: .leading))
+                        }
+                        SidebarHeader(model: model)
+                    }
+                    .animation(reduced ? nil : .easeInOut(duration: 0.18), value: model.sidebarCollapsed)
+                }
+                .allowsHitTesting(!covered)
+                .accessibilityHidden(covered)
             if let preview {
                 MediaLightbox(state: model.delivery, preview: preview)
                     .allowsHitTesting(finish == nil)
@@ -35,6 +43,7 @@ struct WorkspaceView: View {
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: preview != nil)
         .frame(minWidth: DashboardWindow.compact.width, minHeight: DashboardWindow.compact.height)
         .ignoresSafeArea()
+        .environment(model)
         .workbenchStyle()
     }
 }
@@ -46,7 +55,6 @@ extension View {
             .transformEnvironment(\.accessibilityEnabled) { if Capture.needsControlFrames { $0 = true } }
             .environment(\.colorScheme, .light).environment(\.locale, Locale(identifier: "zh_CN"))
     }
-
 }
 
 // Create each native host on its first visit. Reuse it so the page keeps its scroll and input state.
@@ -58,19 +66,18 @@ struct MountedPages: NSViewRepresentable {
         private var active: NSView?
         private var pages = [NSView?](repeating: nil, count: Page.allCases.count)
 
-        private func mount(_ body: some View) -> NSView {
-            let page = NSHostingView(rootView: body.workbenchStyle())
-            page.sizingOptions = []
-            page.safeAreaRegions = []
-            page.wantsLayer = true
-            page.frame = bounds
-            page.autoresizingMask = [.width, .height]
-            addSubview(page)
-            return page
-        }
-
         private func host(for page: Page, in model: Workspace) -> NSView {
             if let host = pages[page.rawValue] { return host }
+            func mount(_ body: some View) -> NSView {
+                let host = NSHostingView(rootView: body.environment(model).workbenchStyle())
+                host.sizingOptions = []
+                host.safeAreaRegions = []
+                host.wantsLayer = true
+                host.frame = bounds
+                host.autoresizingMask = [.width, .height]
+                addSubview(host)
+                return host
+            }
             let host = switch page {
             case .token: mount(TokenMonitor(state: model.token))
             case .accounts: mount(AccountsView(state: model.accounts))
@@ -144,18 +151,9 @@ private struct WorkbenchPages: View {
 
 private struct Sidebar: View {
     let model: Workspace
-    let titlebarHeight: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                MeridianMark(size: 22).scrollTargetFrame("sidebar-mark")
-                Text("Meridian").ui(14.5, .semibold).tracking(-0.29).scrollTargetFrame("sidebar-name")
-            }
-            .allowsHitTesting(false)
-            .padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, titlebarHeight + 8).padding(.bottom, 14)
-            .background { WindowHandle() }
             Button { model.showCommands() } label: {
                 HStack(spacing: 7) {
                     Text("搜索或提问")
@@ -167,7 +165,7 @@ private struct Sidebar: View {
                 .contentShape(Rectangle())
             }
             .focusEffectDisabled().controlLabel("搜索或提问")
-            .padding(.horizontal, 10).padding(.bottom, 12)
+            .padding(.horizontal, 10).padding(.top, Theme.headerHeight + 8).padding(.bottom, 12)
             VStack(spacing: 2) {
                 ForEach(Page.allCases, id: \.rawValue) { page in
                     SidebarItem(model: model, page: page, selected: model.page == page)
@@ -193,10 +191,8 @@ private struct SidebarItem: View {
                 NavIcon(page: page, selected: selected).frame(width: 16, height: 16)
                 Text(page.title).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
                 Spacer(minLength: 0)
-                if page == .pipeline { badge(String(model.delivery.activeCount)) }
-                if page == .memory, let used = model.memory.used {
-                    badge(String(format: "%.1fG", Double(used) / 1_073_741_824))
-                }
+                let badge = model.badge(for: page)
+                if !badge.isEmpty { Text(badge).ui(11.5, .medium, Theme.control).fixedSize() }
             }
             .padding(.horizontal, 9).frame(height: Theme.rowHeight)
             .insetWell(radius: Theme.rowRadius, color: selected ? Theme.canvas : hovered ? Theme.pillHover : .clear)
@@ -207,10 +203,6 @@ private struct SidebarItem: View {
         .controlID("page-\(page.rawValue)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovered = $0 }
-    }
-
-    private func badge(_ value: String) -> some View {
-        Text(value).ui(11.5, .medium, Theme.control).fixedSize()
     }
 }
 

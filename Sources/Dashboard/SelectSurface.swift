@@ -21,20 +21,22 @@ import SwiftUI
         window.contentView?.subviews.last as? SelectSurface
     }
 
-    static func leftEdge(anchor: CGRect, width: CGFloat, windowWidth: CGFloat, alignRight: Bool = false) -> CGFloat {
+    static func leftEdge(anchor: CGRect, width: CGFloat, windowWidth: CGFloat,
+                         sidebarWidth: CGFloat = Theme.sidebarWidth, alignRight: Bool = false) -> CGFloat {
         let trailing = windowWidth - 12
-        let rightHalf = anchor.midX >= (Theme.sidebarWidth + windowWidth) / 2
+        let rightHalf = anchor.midX >= (sidebarWidth + windowWidth) / 2
         let edge = alignRight || rightHalf || anchor.minX + width > trailing ? anchor.maxX - width : anchor.minX
-        return max(Theme.sidebarWidth + 8, min(edge, trailing - width))
+        return max(sidebarWidth + 8, min(edge, trailing - width))
     }
 
     func present(_ options: some View, in parent: NSView, at anchor: CGRect, width: CGFloat,
-                 aboveTrailing: Bool, close: @escaping () -> Void) {
+                 sidebarWidth: CGFloat, aboveTrailing: Bool, close: @escaping () -> Void) {
         didClose = close
         let top = parent.isFlipped ? anchor.minY : parent.bounds.height - anchor.maxY
-        let below = top + anchor.height + 6
+        let below = max(Theme.headerHeight + 4, top + anchor.height + 6)
         let above = aboveTrailing || (below + 272 > parent.bounds.height && top > 272)
-        let left = Self.leftEdge(anchor: anchor, width: width, windowWidth: parent.bounds.width, alignRight: aboveTrailing)
+        let left = Self.leftEdge(anchor: anchor, width: width, windowWidth: parent.bounds.width,
+                                 sidebarWidth: sidebarWidth, alignRight: aboveTrailing)
         let list = ZStack(alignment: above ? .bottomLeading : .topLeading) {
             Color.clear
             options
@@ -62,6 +64,7 @@ import SwiftUI
 }
 
 struct SelectAnchor<Options: View>: NSViewRepresentable {
+    @Environment(Workspace.self) private var model
     let width: CGFloat
     var aboveTrailing = false
     let close: () -> Void
@@ -92,7 +95,8 @@ struct SelectAnchor<Options: View>: NSViewRepresentable {
             let surface = SelectSurface(frame: parent.bounds)
             anchor.surface = surface
             surface.present(options(), in: parent, at: anchor.convert(anchor.bounds, to: parent),
-                            width: width, aboveTrailing: aboveTrailing, close: close)
+                            width: width, sidebarWidth: model.sidebarCollapsed ? 0 : Theme.sidebarWidth,
+                            aboveTrailing: aboveTrailing, close: close)
         }
         return anchor
     }

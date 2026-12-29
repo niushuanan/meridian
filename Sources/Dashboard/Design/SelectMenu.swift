@@ -36,6 +36,7 @@ struct SelectMenu<Value: Equatable>: View {
     var prompt = "请选择"
     var triggerTitle: String?
     var actions = false
+    var pageTitle = false
     var onOpen: ((Bool) -> Void)?
     let choose: (Value) -> Void
     @State private var open = false
@@ -56,7 +57,8 @@ struct SelectMenu<Value: Equatable>: View {
                         Image(systemName: "chevron.down").ui(9, .medium, Theme.control)
                     }.padding(.horizontal, compact ? 4 : 8).frame(height: SelectMetrics.height)
                 }
-            }.ui(compact ? 12 : 12.5, .medium, open || hover ? Theme.ink : Theme.control)
+            }.ui(pageTitle ? 14 : compact ? 12 : 12.5, pageTitle ? .semibold : .medium,
+                 pageTitle || open || hover ? Theme.ink : Theme.control)
                 .frame(maxWidth: maxWidth).fixedSize(horizontal: true, vertical: true)
                 .insetWell(radius: Theme.rowRadius, color: open ? Theme.selection : hover ? Theme.pill : .clear)
                 .contentShape(Rectangle())

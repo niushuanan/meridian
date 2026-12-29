@@ -42,9 +42,7 @@ struct AccountsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            BrandSymbol(brand: .codex).frame(width: 18, height: 18).allowsHitTesting(false)
-            Text(Page.accounts.title).ui(14, .semibold).allowsHitTesting(false)
+        PageHeader(page: .accounts) { _ in
             TracklessSeg(items: ["列表", "卡片"], selected: $state.layout)
             Spacer(minLength: 0)
             ActionButton(state.refreshing ? "停止刷新" : "刷新额度", icon: "arrow.clockwise", spinning: state.refreshing) {
@@ -53,7 +51,7 @@ struct AccountsView: View {
             ActionButton("添加账号", icon: "plus", kind: state.inlinePrompting ? .ghost : .primary, action: state.add)
                 .help("通过官方 codex login 登录并保存至本地 0600 保管库")
                 .disabled(state.signingIn || state.working || state.prompting)
-        }.pageHeader()
+        }
     }
 
     private func table(_ cards: [LoginCard]) -> some View {

@@ -28,6 +28,7 @@ enum Theme {
     static let heat = Daylight.heat.map { Color(nsColor: $0) }
     static let shade = Color.black.opacity(0)
     static let maxPageWidth: CGFloat = 1160
+    static let headerHeight: CGFloat = 44
     static let sidebarWidth: CGFloat = 212
     static let inspectorWidth: CGFloat = 400
     static let cardRadius: CGFloat = 12
@@ -82,11 +83,6 @@ extension View {
         background {
             RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.canvas.opacity(opacity))
         }.hairline(radius: radius)
-    }
-
-    func pageHeader() -> some View {
-        frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24)
-            .frame(maxWidth: .infinity).frame(height: 48).background { WindowHandle() }.ruled()
     }
 }
 

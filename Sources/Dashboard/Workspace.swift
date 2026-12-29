@@ -11,6 +11,11 @@ import MenuPanel
     let memory: MemoryState
     let commands: CommandState
     private(set) var page = Page.token
+    private let preferences: UserDefaults?
+    private static let sidebarKey = "sidebarCollapsed"
+    var sidebarCollapsed: Bool {
+        didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
+    }
     @ObservationIgnored private var clock: Task<Void, Never>?
     @ObservationIgnored private var accountRead: Task<Void, Never>?
     @ObservationIgnored private var running = false
@@ -19,6 +24,8 @@ import MenuPanel
 
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
         sample = root == nil
+        self.preferences = root == nil ? nil : preferences
+        sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
         token = TokenState(root: root, preferences: preferences)
         let codex = profile?.appending(path: ".codex")
         let store = root.flatMap { directory in
@@ -165,6 +172,14 @@ import MenuPanel
         }
     }
 
+    func badge(for page: Page) -> String {
+        if page == .pipeline { return String(delivery.activeCount) }
+        if page == .memory, let used = memory.used {
+            return String(format: "%.1fG", Double(used) / 1_073_741_824)
+        }
+        return ""
+    }
+
     func showCommands() {
         if commands.visible || accounts.relayRemovePrompt != nil || delivery.finishPrompt != nil { return }
         commands.open()
@@ -202,6 +217,7 @@ import MenuPanel
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""
+            if key == "\\" { sidebarCollapsed.toggle(); return true }
             if key == "k" { showCommands(); return true }
             if let number = Int(key), let page = Page(rawValue: number - 1) {
                 navigate(page)
