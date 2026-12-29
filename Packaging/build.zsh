@@ -12,8 +12,9 @@ build=(swift build -j 1 --scratch-path .build/packaging -c release --experimenta
        -Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 4
        $sizeFlags
        -Xswiftc -Xfrontend -Xswiftc -internalize-at-link -Xlinker -dead_strip -Xlinker -no_exported_symbols)
-$build --product Meridian
-$build --product MeridianDashboard -Xlinker -no_function_starts
+$build --product Meridian -Xlinker -no_function_starts
+$build --product MeridianDashboard -Xlinker -no_function_starts \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PWD/Packaging/DashboardInfo.plist"
 $build --target MeridianCLI
 bin="$($build --show-bin-path)"
 mkdir -p dist
@@ -44,8 +45,12 @@ iconutil -c icns "$icons" -o "$resources/AppIcon.icns"
 xcrun swiftc -j 1 -parse-as-library -swift-version 6 Packaging/Icon.swift -o "$stage/icon"
 for side in 128 256 512 1024; do
     image="$icons/icon_${side}x${side}.png"
-    if (( side == 1024 )); then image="$master"; fi
-    sips -s format jp2 -s formatOptions 99 "$image" --out "$stage/$side.jp2" > /dev/null
+    quality=99
+    if (( side == 1024 )); then
+        image="$master"
+        quality=45
+    fi
+    sips -s format jp2 -s formatOptions "$quality" "$image" --out "$stage/$side.jp2" > /dev/null
 done
 "$stage/icon" "$resources/AppIcon.icns" --compact "$stage"
 for image in "$stage"/*.jp2; do unlink "$image"; done
@@ -101,7 +106,7 @@ done
 
 for file in "$resident" "$cli"; do
     links="$(otool -L "$file")"
-    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation)\.framework/' <<< "$links"; then
+    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation|AudioToolbox|Speech)\.framework/' <<< "$links"; then
         print -u2 "程序引入了不允许的界面框架"
         exit 1
     fi

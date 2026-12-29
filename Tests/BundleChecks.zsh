@@ -9,6 +9,11 @@ cli="$bundle/Contents/MacOS/meridian"
 if [[ -x "$bundle/Contents/Helpers/meridian" ]]; then cli="$bundle/Contents/Helpers/meridian"; fi
 [[ -x "$release" && -x "$cli" && ! -e "$bundle/Contents/Resources/Harness" ]]
 [[ ! "$release" -ef "$cli" ]]
+for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+    value="$(plutil -extract "$key" raw Packaging/DashboardInfo.plist)"
+    [[ -n "$value" && "$value" == "$(plutil -extract "$key" raw Packaging/App.plist)" ]]
+done
+otool -l "$bundle/Contents/Helpers/MeridianDashboard" | grep 'sectname __info_plist' >/dev/null
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"
@@ -19,7 +24,7 @@ codesign --verify --strict "$bundle/Contents/Helpers/MeridianDashboard"
 for binary in "$release" "$cli"; do
     codesign --verify --strict "$binary"
     links=$(/usr/bin/otool -L "$binary")
-    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts)\.framework/' <<< "$links"; then exit 1; fi
+    if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation|AudioToolbox|Speech)\.framework/' <<< "$links"; then exit 1; fi
     limit=900000
     if [[ "$binary" == "$cli" ]]; then limit=1750000; fi
     (( $(/usr/bin/stat -f %z "$binary") < limit ))
