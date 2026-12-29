@@ -8,6 +8,7 @@ extension InterfaceChecks {
     func testAnalysisState() async throws {
         let state = Scenes.make().token
         try checkCumulative(state)
+        try checkProjection(state)
         try require(state.openInsights == ["growth"], "Default independent cards")
         for key in ["structure", "cost", "lifecycle", "growth"] { FoldMotion.toggle(key, in: &state.openInsights) }
         try require(state.openInsights == ["structure", "cost", "lifecycle"], "Expanding one card closed another")
@@ -66,6 +67,30 @@ extension InterfaceChecks {
                     state.query.isEmpty && state.todayForecast?.segments.count == 8, "Filters not cleared")
         try checkTokenUnits(state)
         print("PASS TokenState · time × grain × client × vendor × Astra search × CNY, units, ranking selection and lenses")
+    }
+
+    private func checkProjection(_ state: TokenState) throws {
+        guard var book = state.book, let initial = state.analysis?.reports,
+              let today = book.rows.firstIndex(where: { $0.day == book.today }),
+              let closed = book.rows.firstIndex(where: { $0.day < book.today }) else {
+            throw Problem("Missing growth fixture")
+        }
+        let key = GrowthProjection.Key(revision: initial.closedRevision, metric: .tokens)
+        let baseline = GrowthProjection.Baseline(initial.report.journey, key: key)
+        book.rows[today].sum.usage.input += 1000
+        let live = TokenReports(book, initial.filter, previous: initial)
+        let series = baseline.project(today: Double(live.report.total.tokens))
+        let rebuilt = live.report.cumulative(.tokens, allHistory: true, thirtyDays: true)
+        try require(live.closedRevision == key.revision && series.history.map(\.value) == rebuilt.history.map(\.value) &&
+                    series.forecast.count == 30 && series.forecast.elementsEqual(rebuilt.forecast) {
+                        $0.date == $1.date && $0.value == $1.value && $0.low == $1.low && $0.high == $1.high
+                    }, "Intraday projection differs from a full fit")
+        book.rows[closed].sum.usage.input += 1000
+        let amended = TokenReports(book, initial.filter, previous: live)
+        book.excludedDays.append(book.rows[closed].day)
+        let estimated = TokenReports(book, initial.filter, previous: amended)
+        try require(amended.closedRevision != live.closedRevision && estimated.closedRevision != amended.closedRevision,
+                    "Amended or estimated history reused an old fit")
     }
 
     private func checkTokenUnits(_ state: TokenState) throws {

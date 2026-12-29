@@ -42,6 +42,7 @@ struct ScrubOverlay: View {
     let proxy: ChartProxy
     let name: String
     let anchor: (x: Double, y: Double)?
+    var ruleX: Double?
     let move: (Double?) -> Void
 
     var body: some View {
@@ -52,6 +53,10 @@ struct ScrubOverlay: View {
                     .scrub(name, size: rect.size) { point in
                         move(point.flatMap { proxy.value(atX: min(rect.width, max(0, $0.x)), as: Double.self) })
                     }.position(x: rect.midX, y: rect.midY)
+                if let ruleX, let x = proxy.position(forX: ruleX) {
+                    Hairline(axis: .vertical, color: Theme.line).frame(height: rect.height)
+                        .position(x: rect.minX + x, y: rect.midY).allowsHitTesting(false)
+                }
                 if let anchor, let p = proxy.position(for: anchor) {
                     Ellipse().fill(Theme.graphite).frame(width: 5, height: 5)
                         .background(Ellipse().fill(Theme.canvas).padding(-1.5))

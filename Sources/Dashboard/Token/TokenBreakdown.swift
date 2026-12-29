@@ -28,7 +28,7 @@ struct TokenBreakdown: View {
             switch state.detailTab {
             case 1: clients
             case 2: ranking
-            case 3: ActivityMap(state: state, report: report).padding(16)
+            case 3: ActivityMap(state: state).padding(16)
             default: ModelTable(state: state)
             }
         }.surfaceCard()

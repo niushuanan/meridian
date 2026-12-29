@@ -5,15 +5,11 @@ import Instrument
 
 struct ActivityMap: View {
     @Bindable var state: TokenState
-    let report: AuditReport
-    @State private var hover: Int?
-    @State private var locked: Int?
-    private var selection: Int? { locked ?? hover }
+    @State private var cursor = ChartCursor()
     static let colors = Theme.heat
 
     var body: some View {
-        let days = report.heatmap(state.heatMetric, fx: state.fx, recentDays: 350)
-        let day = days.first(where: { $0.id == selection }) ?? days.last
+        let days = state.recentActivity
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 InsetSeg(items: ["Token", "费用"], selected: $state.heatMetric.choiceIndex, compact: true)
@@ -30,12 +26,18 @@ struct ActivityMap: View {
                 let weeks = (days.count + start.id - monday + 6) / 7
                 weeksView(days, monday: monday, columns: weeks).frame(height: 112)
             }
-            if let day {
-                HStack {
-                    Text(day.label).ui(12, .medium).controlID(selection == nil ? "" : "readout-heat")
-                    if locked != nil { Text("已锁定 · 再点解除").ui(11, .regular, Theme.control).controlID("heat-lock") }
-                    Spacer()
-                    Text(value(day) + " · \(day.calls.formatted()) 次调用").ui(12, .medium, Theme.graphite)
+            if let last = days.last {
+                CursorLayer(cursor: cursor) { selection in
+                    let index = selection.map { $0 - days[0].id } ?? -1
+                    let day = days.indices.contains(index) ? days[index] : last
+                    HStack {
+                        Text(day.label).ui(12, .medium).controlID(selection == nil ? "" : "readout-heat")
+                        if cursor.locked != nil {
+                            Text("已锁定 · 再点解除").ui(11, .regular, Theme.control).controlID("heat-lock")
+                        }
+                        Spacer()
+                        Text(value(day) + " · \(day.calls.formatted()) 次调用").ui(12, .medium, Theme.graphite)
+                    }
                 }
             }
         }
@@ -68,13 +70,22 @@ struct ActivityMap: View {
                             let rect = CGRect(x: CGFloat(week) * cell.width, y: CGFloat(weekday) * cell.height,
                                               width: max(1, cell.width - 2), height: max(1, cell.height - 2))
                             context.fill(Path(roundedRect: rect, cornerRadius: 2),
-                                         with: .color(selection == day.id ? Theme.ink : Self.colors[day.level]))
+                                         with: .color(Self.colors[day.level]))
                         }
                     }
-                }.scrub("heat", size: geo.size, click: { point in
-                    let day = dayAt(point)
-                    locked = locked == day ? nil : day
-                }) { point in hover = point.flatMap(dayAt) }
+                }.overlay {
+                    CursorLayer(cursor: cursor) { selection in
+                        if let selection, days.indices.contains(selection - days[0].id) {
+                            let slot = selection - monday
+                            RoundedRectangle(cornerRadius: 2).fill(Theme.ink)
+                                .frame(width: max(1, cell.width - 2), height: max(1, cell.height - 2))
+                                .position(x: (CGFloat(slot / 7) + 0.5) * cell.width - 1,
+                                          y: (CGFloat(slot % 7) + 0.5) * cell.height - 1)
+                        }
+                    }.allowsHitTesting(false)
+                }.scrub("heat", size: geo.size, click: { cursor.toggle(dayAt($0)) }) {
+                    cursor.move($0.flatMap(dayAt))
+                }
             }
         }
     }
@@ -86,37 +97,40 @@ struct ActivityMap: View {
 
 struct MigrationView: View {
     let state: TokenState
-    @State private var cursor: Int?
+    @State private var cursor = ChartCursor()
+    private static let columns = [GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
         let points = state.migration
-        let selected = cursor.flatMap { points.indices.contains($0) ? points[$0] : nil } ?? points.last
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("平台份额迁移 · " + state.comparisonRange).ui(12.5, .semibold)
                 Spacer()
                 Text("每期合计 100%").ui(11, .regular, Theme.control)
             }
-            if let selected, !selected.parts.isEmpty {
-                plot(points).frame(height: 110).controlID(cursor == nil ? "" : "readout-migration")
-                HStack {
-                    Text(points[0].label)
-                    if let cursor, cursor > 0 && cursor < points.count - 1 {
-                        Spacer()
-                        Text(selected.label).foregroundStyle(Theme.graphite)
-                    }
-                    if points.count > 1 {
-                        Spacer()
-                        Text(points[points.count - 1].label)
-                    }
-                }.ui(11, .regular, Theme.ink2)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(selected.parts.indices, id: \.self) { i in
-                        let part = selected.parts[i]
-                        HStack {
-                            Legend(label: TokenState.clientName(part.label), color: Theme.series[i % Theme.series.count])
-                            Spacer(minLength: 0)
-                            Text(Display.percent(part.share * 100)).ui(11.5, .medium)
+            if let last = points.last, !last.parts.isEmpty {
+                plot(points).frame(height: 110)
+                CursorLayer(cursor: cursor) { cursor in
+                    let selected = cursor.flatMap { points.indices.contains($0) ? points[$0] : nil } ?? last
+                    HStack {
+                        Text(points[0].label)
+                        if let cursor, cursor > 0 && cursor < points.count - 1 {
+                            Spacer()
+                            Text(selected.label).foregroundStyle(Theme.graphite)
+                        }
+                        if points.count > 1 {
+                            Spacer()
+                            Text(points[points.count - 1].label)
+                        }
+                    }.ui(11, .regular, Theme.ink2).controlID(cursor == nil ? "" : "readout-migration")
+                    LazyVGrid(columns: Self.columns, spacing: 8) {
+                        ForEach(selected.parts.indices, id: \.self) { i in
+                            let part = selected.parts[i]
+                            HStack {
+                                Legend(label: TokenState.clientName(part.label), color: Theme.series[i % Theme.series.count])
+                                Spacer(minLength: 0)
+                                Text(Display.percent(part.share * 100)).ui(11.5, .medium)
+                            }
                         }
                     }
                 }
@@ -129,7 +143,6 @@ struct MigrationView: View {
             let width = geo.size.width / CGFloat(points.count)
             Canvas { context, size in
                 for (i, period) in points.enumerated() {
-                    context.opacity = cursor == nil || cursor == i ? 1 : 0.72
                     var y = size.height
                     for (j, part) in period.parts.enumerated() where part.share > 0 {
                         let height = size.height * part.share
@@ -137,15 +150,19 @@ struct MigrationView: View {
                         let frame = CGRect(x: CGFloat(i) * width, y: y, width: width > 6 ? width - 1.5 : width, height: height)
                         context.fill(Path(frame), with: .color(Theme.series[j % Theme.series.count]))
                     }
-                    if cursor == i {
-                        let rect = CGRect(x: CGFloat(i) * width, y: 0, width: width > 6 ? width - 1.5 : width,
-                                          height: size.height)
-                        context.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(Theme.ink), lineWidth: 1)
-                    }
                 }
+            }.overlay {
+                CursorLayer(cursor: cursor) { index in
+                    if let index, points.indices.contains(index) {
+                        let rect = CGRect(x: CGFloat(index) * width, y: 0, width: width > 6 ? width - 1.5 : width,
+                                          height: geo.size.height)
+                        ColumnFocus(rect: rect, opacity: 0.28)
+                        Path(rect.insetBy(dx: 0.5, dy: 0.5)).stroke(Theme.ink, lineWidth: 1)
+                    }
+                }.allowsHitTesting(false)
             }.clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .scrub("migration", size: geo.size) {
-                    cursor = ChartScrub.column($0, width: geo.size.width, count: points.count)
+                    cursor.move(ChartScrub.column($0, width: geo.size.width, count: points.count))
                 }
         }
     }
