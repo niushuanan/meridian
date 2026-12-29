@@ -196,7 +196,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                 guard let self, controller == nil, !exiting else { return }
                 retire?.cancel()
                 retire = Task { [weak self, weak model] in
-                    do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(300), tolerance: .milliseconds(100)) } catch { return }
                     guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
                     receive(nil, model: model)
                 }

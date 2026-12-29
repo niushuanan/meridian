@@ -85,7 +85,7 @@ package actor HarnessBridge {
         guard waiting.isEmpty, turns.isEmpty, child != nil else { return }
         let delay = idleDelay
         idle = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await Task.sleep(for: delay, tolerance: .milliseconds(100))
             if !Task.isCancelled { await self?.expire() }
         }
     }

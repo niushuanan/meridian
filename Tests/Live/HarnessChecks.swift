@@ -227,12 +227,17 @@ import AppKit
                 await client.close(key)
             }
             log("PASS 再次恢复 · 两条会话均从恢复清单重新打开并正常关闭")
+            if useDefaultIdle {
+                async let routeSession = client.open(purpose: .route)
+                async let textSession = client.open(purpose: .polish)
+                _ = try await (routeSession, textSession)
+                log("两条路由会话保持打开，开始等待默认空闲回收")
+            }
             let start = ContinuousClock.now
             if useDefaultIdle {
-                log("开始等待默认空闲回收，期间不向引擎发请求")
-                try await Task.sleep(for: .seconds(295))
+                try await Task.sleep(for: .seconds(295), tolerance: .milliseconds(100))
                 try require(await client.memory != nil, "空闲回收早于预期。")
-                try await Task.sleep(for: .seconds(6))
+                try await Task.sleep(for: .seconds(6), tolerance: .milliseconds(100))
             } else { try await Task.sleep(for: .seconds(3)) }
             try require(await client.memory == nil, "闲置任务未释放进程。")
             let stop = ContinuousClock.now + .seconds(6)
