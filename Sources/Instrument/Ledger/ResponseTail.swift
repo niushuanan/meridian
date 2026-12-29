@@ -12,17 +12,40 @@ package struct ResponseTail: Sendable {
         package var hour: Int { time / 3600 % 24 }
     }
 
+    // Keep a single descriptor for the header, commit check and bounded reads.
+    private struct Log {
+        let handle: FileHandle
+        let count: Int
+
+        init(_ url: URL) throws {
+            handle = try FileHandle(forReadingFrom: url)
+            count = Int(try handle.seekToEnd())
+        }
+
+        func read(_ offset: Int, into data: inout Data) throws {
+            let n = data.withUnsafeMutableBytes { pread(handle.fileDescriptor, $0.baseAddress, $0.count, off_t(offset)) }
+            if n < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard n == data.count else { throw Problem("Incomplete ledger read at \(offset)") }
+        }
+
+        func bytes(_ offset: Int, _ count: Int) throws -> Bytes {
+            var block = Bytes(data: Data(count: count))
+            try read(offset, into: &block.data)
+            return block
+        }
+    }
+
     private struct Position: Codable {
         var offset = 0
         var sequence: UInt64 = 0
 
-        func committed(in data: Data) -> Bool {
-            guard offset >= 48, offset <= data.count, sequence > 0 else { return false }
-            var tail = Bytes(data: data, pos: offset - 16)
-            guard let length = try? tail.read(UInt64.self), length <= offset - 48 else { return false }
-            var start = Bytes(data: data, pos: offset - 48 - Int(length))
-            guard let frame = try? start.header(2) else { return false }
-            return frame.end == offset - 16 && frame.seq == sequence
+        func committed(in log: Log) -> Bool {
+            guard offset >= 48, offset <= log.count, sequence > 0,
+                  var tail = try? log.bytes(offset - 16, 16),
+                  let length = try? tail.read(UInt64.self), length <= offset - 48 else { return false }
+            let size = Int(length) + 48
+            guard var start = try? log.bytes(offset - size, size), let frame = try? start.header(2) else { return false }
+            return frame.end == size - 16 && frame.seq == sequence
         }
     }
 
@@ -51,37 +74,56 @@ package struct ResponseTail: Sendable {
         }
         cutoff = ms
         guard stamp != file else { return }
-        let bytes = try Data(contentsOf: url, options: .alwaysMapped)
-        let head = bytes.prefix(32)
+        let log = try Log(url)
+        let head = try log.bytes(0, min(32, log.count)).data
         // A live cursor can follow a verified append. A cursor from disk requires the exact file stamp.
         if let file, stamp.device != file.device || stamp.inode != file.inode || stamp.size <= file.size ||
-            head != header || !position.committed(in: bytes) {
+            head != header || !position.committed(in: log) {
             self = Self()
             cutoff = ms
         }
         let cold = file == nil
         let cache = checkpoint.map { LedgerCache<Checkpoint>($0, inputs: [stamp]) }
-        if cold, bytes.count == stamp.size, let hint = cache?.read(), hint.header == head,
-           hint.cutoff <= ms, hint.prefix.committed(in: bytes) {
-            position = hint.prefix
-            prefix = position
+        // Advance a local cursor until all complete frames have passed validation.
+        var next = self
+        if cold, log.count == stamp.size, let hint = cache?.read(), hint.header == head,
+           hint.cutoff <= ms, hint.prefix.committed(in: log) {
+            next.position = hint.prefix
+            next.prefix = hint.prefix
         }
-        let start = offset
-        var added = [Response]()
-        try consume(bytes, after: ms) { added.append($0) }
+        let start = next.offset
+        let added = try next.readWindows(log, after: ms)
+        position = next.position
+        prefix = next.prefix
         if rows.isEmpty { rows = added } else { rows += added }
-        header = head.withUnsafeBytes { Data($0) }
+        header = head
         file = stamp
         // The resident can publish the same proven prefix after a verified append.
-        if let cache, prefix.offset > 0, !cold || prefix.offset > start, bytes.count == stamp.size, stamp == FileStamp(url) {
+        if let cache, prefix.offset > 0, !cold || prefix.offset > start, log.count == stamp.size, stamp == FileStamp(url) {
             cache.save(Checkpoint(header: header, cutoff: ms, prefix: prefix))
         }
     }
 
-    package mutating func consume(_ data: Data, after ms: UInt64, visit: (Response) -> Void) throws {
+    private mutating func readWindows(_ log: Log, after ms: UInt64) throws -> [Response] {
+        let window = 256 * 1024
+        var data = Data(), width = window
+        var added = [Response]()
+        while offset < log.count {
+            let base = offset
+            data.count = min(width, log.count - base)
+            try log.read(base, into: &data)
+            try consume(data, after: ms, base: base) { added.append($0) }
+            if base + data.count == log.count { break }
+            // Restart at the first incomplete frame. A single large frame can exceed a window.
+            width = offset == base ? width * 2 : window
+        }
+        return added
+    }
+
+    package mutating func consume(_ data: Data, after ms: UInt64, base: Int = 0, visit: (Response) -> Void) throws {
         var cursor = position, skipped = prefix
         try data.withUnsafeBytes { bytes in
-            var b = FrameReader(bytes: bytes, pos: cursor.offset)
+            var b = FrameReader(bytes: bytes, pos: cursor.offset - base)
             var skipping = skipped.offset == cursor.offset
             var previous = 0..<0, name = ""
             while let frame = try b.header(2) {
@@ -108,7 +150,7 @@ package struct ResponseTail: Sendable {
                 }
                 guard b.pos <= frame.end else { throw Problem("Ledger frame length") }
                 b.pos = frame.end + 16
-                cursor = Position(offset: b.pos, sequence: frame.seq)
+                cursor = Position(offset: base + b.pos, sequence: frame.seq)
                 if skipping { skipped = cursor }
             }
         }
@@ -117,7 +159,7 @@ package struct ResponseTail: Sendable {
     }
 }
 
-// One borrow spans the entire projection. The writer and all readers use the same frame checks.
+// One borrow spans a complete window. The writer and all readers use the same frame checks.
 struct FrameReader {
     let bytes: UnsafeRawBufferPointer
     var pos: Int

@@ -51,7 +51,8 @@ extension Core {
             return b.frame(2, sequence, 1)
         }
         let first = frame(1, 100) + frame(2, 150, "total/5")
-        let data = first + frame(3, 121) + frame(4, 80) + frame(5, 110, "ag/2")
+        let large = frame(3, 121, String(repeating: "r", count: 300_000))
+        let data = first + large + frame(4, 80) + frame(5, 110, "ag/2")
         try data.write(to: log)
         var full = ResponseTail()
         try full.update(log, after: 100, checkpoint: hint)
