@@ -143,7 +143,9 @@ extension InterfaceChecks {
         try require(Capture.frame(window, "sidebar-relay-current") == nil, "Relay indicator remained on official login")
         try await click("switch-standby")
         try require(model.accounts.prompt?.id == "standby" && model.accounts.store == nil, "Switch did not stop at confirmation")
-        try await click("page-2")
+        try await click("page-\(Page.board.rawValue)")
+        try require(model.page == .board, "Board navigation")
+        try await click("page-\(Page.pipeline.rawValue)")
         try require(model.page == .pipeline, "Pipeline navigation")
         let tabs = DeliveryTab.allCases.map(\.title)
         let frames = try checkPipelineRow(window, collapsed: false)
@@ -166,7 +168,7 @@ extension InterfaceChecks {
                             "Month retained another period's offset")
             }
         }
-        try await click("page-3")
+        try await click("page-\(Page.memory.rawValue)")
         try require(model.page == .memory && model.memory.snapshot != nil, "Memory navigation")
         try await click("搜索或提问")
         guard model.commands.visible, let editor = window.firstResponder as? NSTextView else {

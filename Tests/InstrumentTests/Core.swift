@@ -47,6 +47,7 @@ import Foundation
         print("PASS Analytics · rates, forecasts, milestones, models, Shanghai day boundaries")
         try await suite.testFactory()
         try suite.testFactoryDelta()
+        try suite.testBoard()
         try await suite.testConversations()
         try await suite.testAccounts()
         try await suite.testRelaySwitch()

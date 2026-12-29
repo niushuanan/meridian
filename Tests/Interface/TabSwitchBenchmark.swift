@@ -8,7 +8,7 @@ import QuartzCore
 /// actor up to the Core Animation commit. Settling time and screen refresh are separate.
 @MainActor enum TabSwitchBenchmark {
     private static let clock = ContinuousClock()
-    private static let targets: [Page] = [.accounts, .pipeline, .memory, .token]
+    private static let targets: [Page] = [.accounts, .board, .pipeline, .memory, .token]
 
     private struct Timing {
         let target: Page
@@ -66,7 +66,7 @@ import QuartzCore
                 try await Task.sleep(for: .milliseconds(150))
             }
         }
-        try require(samples.count == 80, "Incomplete tab cycles")
+        try require(samples.count == targets.count * 20, "Incomplete tab cycles")
         let dispatch = distribution(samples.map(\.dispatch))
         let commit = distribution(samples.map(\.commit))
         for target in targets {

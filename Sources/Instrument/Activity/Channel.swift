@@ -1,8 +1,8 @@
 import Foundation
 
 package enum Page: Int, Sendable, Codable, CaseIterable {
-    case token, accounts, pipeline, memory
-    package var title: String { ["Token 观测台","Codex 账号台","交付流水线","内存看板"][rawValue] }
+    case token, accounts, board, pipeline, memory
+    package var title: String { ["Token 观测台", "Codex 账号台", "监控画板", "交付流水线", "内存看板"][rawValue] }
 }
 
 package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
@@ -58,6 +58,7 @@ package struct Message: Sendable, Codable {
         guard url.scheme == "meridian", let name = url.host, var message = destination(name) else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ key: String) -> String { items.first { $0.name == key }?.value ?? "" }
+        if name == "board", !value("id").isEmpty { message.id = "pin:" + value("id") }
         if name == "pipeline", !value("id").isEmpty { message.id = "work:" + value("id") }
         if name == "digest", !items.isEmpty {
             let period = ["day", "week", "month"].contains(value("period")) ? value("period") : "day"
@@ -72,6 +73,7 @@ package struct Message: Sendable, Codable {
         switch name {
         case "token": Message(.open, .token)
         case "accounts": Message(.open, .accounts)
+        case "board": Message(.open, .board)
         case "pipeline": Message(.open, .pipeline)
         case "digest": Message(.open, .pipeline, id: "digest")
         case "memory": Message(.open, .memory)

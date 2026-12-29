@@ -42,7 +42,7 @@ extension Core {
         precondition(interactive.decide(shell) == .allow)
         equal(HarnessModel.kimi.route, "kimi-coding/k3.2-flash")
         equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
-        equal(Page.allCases.count, 4)
+        equal(Page.allCases.count, 5)
         precondition(Message.destination("agent") == nil && Message.destination("dsh") == nil)
         precondition(Message.destination(URL(string: "dsh://session")!) == nil)
         equal(Message.destination(URL(string: "meridian://pipeline?id=work-1")!)?.id, "work:work-1")

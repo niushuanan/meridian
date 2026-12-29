@@ -97,7 +97,7 @@ if /usr/bin/grep -inE 'board\.json|rollout-|kqueue|calibration|meridian_lane_|me
    "$factory"/*.swift Sources/Instrument/Factory/*.swift Sources/WorkbenchCore/Pipeline/*.swift Sources/MeridianCLI/*.swift Packaging/Skills/*/SKILL.md; then exit 1; fi
 /usr/bin/grep -qF 'static let headerHeight: CGFloat = 44' "$design/Theme.swift"
 /usr/bin/grep -qF '.frame(height: Theme.headerHeight)' "$design/PageHeader.swift"
-for file in Sources/Dashboard/{Token/TokenMonitor,Accounts/AccountsView,Pipeline/PipelineView,Memory/MemoryView}.swift; do
+for file in Sources/Dashboard/{Token/TokenMonitor,Accounts/AccountsView,Monitor/BoardView,Pipeline/PipelineView,Memory/MemoryView}.swift; do
     /usr/bin/grep -qF 'PageHeader(page: .' "$file"
 done
 /usr/bin/grep -qF 'brand: BrandLogos?' "$design/Controls.swift"

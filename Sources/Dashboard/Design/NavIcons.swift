@@ -44,6 +44,13 @@ struct NavIcon: View {
                 stroke(shoulders, width: 1.3)
                 line(9.6, 6.7, 12.2, 6.7, 1.3)
                 line(9.6, 9.3, 12.2, 9.3, 1.3)
+            case .board:
+                let frame = rounded(2.0, 2.8, 12.0, 10.4, 2.5)
+                if selected { context.fill(frame, with: .color(ink.opacity(0.08))) }
+                stroke(frame, width: weight)
+                context.fill(point(6.1, 7.6, 1.8), with: .color(ink))
+                context.fill(point(10.6, 6.2, 1.15), with: .color(ink.opacity(0.45)))
+                context.fill(point(9.8, 10.0, 1.15), with: .color(ink.opacity(0.45)))
             case .pipeline:
                 let nodes: [(CGFloat, CGFloat)] = [(10, 5.2), (5.8, 10.8)]
                 for (x, y) in nodes {
