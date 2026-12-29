@@ -9,10 +9,15 @@ package struct TokenSnapshot: Sendable {
     package let today: String
 
     package var increments: [ResponseTail.Response] {
-        let cutoffs = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.observedThrough) })
+        let start = LocalDay.index(lockedThrough) ?? -1
+        guard let end = LocalDay.index(today) else { return [] }
+        var cutoffs = [Int: UInt64]()
+        for day in days {
+            if let index = LocalDay.index(day.date) { cutoffs[index] = day.observedThrough }
+        }
         return log.rows.filter { row in
-            let date = LocalDay.string(row.day)
-            return date > lockedThrough && date <= today && row.ms > (cutoffs[date] ?? 0)
+            let day = row.day
+            return day > start && day <= end && row.ms > (cutoffs[day] ?? 0)
         }
     }
 }

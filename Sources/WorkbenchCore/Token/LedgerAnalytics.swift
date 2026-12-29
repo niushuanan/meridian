@@ -126,11 +126,8 @@ package struct LedgerAnalytics:Sendable {
         rows.sort { ($0.day,$0.model) < ($1.day,$1.model) }
     }
     static func number(_ s:String) throws -> Int {
-        let parts = s.split(separator:"-").compactMap { Int($0) }
-        guard parts.count == 3 else { throw Problem("Invalid ledger date · \(s)") }
-        var t = tm()
-        t.tm_year = Int32(parts[0]-1900); t.tm_mon = Int32(parts[1]-1); t.tm_mday = Int32(parts[2])
-        return timegm(&t)/86400
+        guard let day = LocalDay.index(s) else { throw Problem("Invalid ledger date · \(s)") }
+        return day
     }
     mutating func client(_ name:String) -> Int {
         if let c = clients.firstIndex(of:name) { return c }

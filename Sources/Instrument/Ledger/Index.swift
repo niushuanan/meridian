@@ -118,9 +118,3 @@ struct LedgerIndex {
         return pulse
     }
 }
-
-package enum LocalDay {
-    package static func string(_ index: Int) -> String {
-        Date(timeIntervalSince1970:TimeInterval(index*86400)).formatted(.iso8601.year().month().day())
-    }
-}

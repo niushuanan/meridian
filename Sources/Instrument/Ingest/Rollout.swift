@@ -56,6 +56,7 @@ private struct Line: Decodable {
 
 enum Rollout {
     static let block = 256*1024
+    private static let decoder = JSONDecoder()
     // A suffix after "_" identifies a rollout segment. The thread precedes it.
     static func thread(_ url: URL) -> String? {
         let stem = url.deletingPathExtension().lastPathComponent
@@ -70,6 +71,14 @@ enum Rollout {
         let fd = Darwin.open(url.path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO) }
         return fd
+    }
+
+    // Test the bounded prefix in place. Ordinary conversation lines never need a String or Data copy.
+    private static func relevant(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool {
+        func contains(_ marker: StaticString) -> Bool {
+            memmem(bytes, count, marker.utf8Start, marker.utf8CodeUnitCount) != nil
+        }
+        return contains(#""token_usage_record""#) || contains(#""token_count""#)
     }
 
     static func scan(fd: Int32, cursor: inout Cursor, line: (Data) throws -> Void) throws {
@@ -105,14 +114,20 @@ enum Rollout {
                     let newline = memchr(base+start,10,n-start)
                     let end = newline.map { base.distance(to:$0) } ?? n
                     if !skip {
-                        let prefix = min(end-start,max(0,512-partial.count))
-                        partial.append((base+start).assumingMemoryBound(to:UInt8.self),count:prefix)
-                        if partial.count >= 512 || newline != nil {
-                            let p = String(decoding:partial.prefix(512),as:UTF8.self)
-                            let relevant = p.contains("\"token_usage_record\"") || p.contains("\"token_count\"")
-                            skip = !relevant
+                        var rest = start
+                        if partial.isEmpty && (newline != nil || end - start >= 512) {
+                            skip = !relevant(base + start, min(end - start, 512))
+                        } else if partial.count < 512 {
+                            let size = min(end - start, 512 - partial.count)
+                            partial.append((base + start).assumingMemoryBound(to: UInt8.self), count: size)
+                            rest += size
+                            if partial.count == 512 || newline != nil {
+                                skip = !partial.withUnsafeBytes { relevant($0.baseAddress!, $0.count) }
+                            }
                         }
-                        if !skip { partial.append((base+start+prefix).assumingMemoryBound(to:UInt8.self),count:end-start-prefix) }
+                        if !skip && rest < end {
+                            partial.append((base + rest).assumingMemoryBound(to: UInt8.self), count: end - rest)
+                        }
                     }
                     if newline != nil {
                         if !skip && !partial.isEmpty { try line(partial) }
@@ -128,10 +143,9 @@ enum Rollout {
     }
 
     static func parse(_ data: Data, thread: String) throws -> Fact? {
-        let record = try JSONDecoder().decode(Line.self, from:data)
+        let record = try decoder.decode(Line.self, from:data)
         let p = record.payload
         let kind = p.type ?? record.type
-        let stamp = try Date(record.timestamp,strategy:Date.ISO8601FormatStyle(includingFractionalSeconds:record.timestamp.contains(".")))
         let isCount = kind == "token_count"
         guard isCount || record.type == "token_usage_record" else { return nil }
         guard let u = isCount ? p.info?.total_token_usage : p.usage else {
@@ -141,7 +155,7 @@ enum Rollout {
         let end = isCount ? u.usage.processed : p.thread_token_usage?.usage.processed ?? 0
         guard let id = isCount ? "total/\(end)" : p.response_id, !id.isEmpty else { throw Problem("Missing response ID") }
         return Fact(thread:p.thread_id ?? thread,id:id,model:p.model ?? "",turn:p.turn_id ?? "",
-                    ms:UInt64((stamp.timeIntervalSince1970*1000).rounded()),usage:u.usage,cumulative:end)
+                    ms:try LocalDay.milliseconds(record.timestamp),usage:u.usage,cumulative:end)
     }
     static func latest(_ fd:Int32,_ id:String,before end:off_t) throws -> Usage? {
         // A cursor always points one byte beyond a committed newline.

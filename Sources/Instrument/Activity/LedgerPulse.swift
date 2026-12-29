@@ -38,7 +38,8 @@ public struct LedgerPulse: Sendable {
                 for i in slots.indices { value.hours[i] += slots[i].tokens }
             }
         }
-        for row in snapshot.increments where LocalDay.string(row.day) == day {
+        let todayIndex = LocalDay.index(day)
+        for row in snapshot.increments where row.day == todayIndex {
             if !value.sources.contains(row.client) { value.sources.append(row.client) }
             value.today += row.usage.processed
             value.cached += row.usage.cache + row.usage.write

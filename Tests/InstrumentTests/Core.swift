@@ -28,6 +28,7 @@ import Foundation
         try suite.testAtomicReplay()
         try suite.testLiveTail()
         try suite.testSegment()
+        try suite.testCalendarMath()
         try suite.testEngine()
         try await suite.testChannel()
         print("PASS Ledger · billing, scanner, paths, atomic replay, live tail, segments")
