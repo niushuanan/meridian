@@ -7,10 +7,10 @@ import MenuPanel
     private(set) var menuWindow: MenuWindow?
     private var panel: StatusPanel?
     var data = PanelContent()
-    private var raw = LedgerPulse()
     private var root = LedgerPulse.root
     private var engine: Engine?
-    private let feed = MenuFeed()
+    private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
+    private var forecastSequence: UInt64?
     let link = WindowLink()
     private(set) var control: Channel?
     var terminating = false
@@ -36,12 +36,11 @@ import MenuPanel
             if args.contains("--controlled") { fixture = root }
         } else if sampled { link.arguments = ["--sample"] }
         configureMenu()
-        if control == nil && !sampled { data.unit = Display.savedUnit() }
         configureLink()
         if !link.arguments.isEmpty {
             control = Channel(.standardOutput)
             Channel.receive(.standardInput) { [weak self] message in self?.receiveControl(message) }
-        }
+        } else { data.unit = Display.savedUnit(.standard) }
         if sampled {
             control?.send(Message(.ready))
             return
@@ -52,7 +51,7 @@ import MenuPanel
         }
         engine?.start()
         refresh = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.renew() }
+            Task { @MainActor in self?.feed.renew() }
         }
         refresh?.tolerance = 5
         if control == nil && root.appending(path: "Accounts/pending.json").exists { link.request(.check) }
@@ -94,11 +93,15 @@ import MenuPanel
                 watchReservation()
                 render()
             case .batch:
-                if let raw = message.unit, let unit = TokenUnit(rawValue: raw) {
+                if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
                     data.unit = unit
                     if data.pulse.isReady { status.button?.title = " " + data.reading }
                 }
-                if let forecast = message.forecast { data.remaining = forecast; data.cost = message.cost }
+                if let forecast = message.forecast {
+                    data.remaining = forecast
+                    data.cost = message.cost
+                    forecastSequence = message.sequence
+                }
                 if message.unit != nil || message.forecast != nil { render() }
             case .quit:
                 control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
@@ -139,45 +142,35 @@ import MenuPanel
                 if errors.hasPrefix("账本") { errors = "" }
                 link.notify(Message(.batch, sequence: pulse.sequence))
             }
-            raw = pulse
-            renew()
+            feed.accept(pulse, panelOpen: panel != nil)
         }
     }
 
-    private func renew() {
-        let now = Date()
-        let day = LocalDay.string(Int(now.timeIntervalSince1970 + 28800) / 86400)
-        if raw.day < day && raw.isReady {
-            raw = LedgerPulse()
-            raw.isReady = true
-            raw.day = day
+    private func display(_ result: Result<LedgerPulse, Error>) {
+        guard case .success(let mixed) = result else {
+            errors = "账本同步中断，已保留上次读数。"
+            render()
+            control?.send(Message(.status, id: "failure"))
+            return
+        }
+        let previous = data.pulse
+        if errors.hasPrefix("账本同步中断，已保留") { errors = "" }
+        if previous.isReady && previous.day != mixed.day {
             data.remaining = []
             data.cost = nil
+            forecastSequence = nil
             link.notify(Message(.batch))
         }
-        guard !raw.day.isEmpty else { return }
-        let pulse = raw
-        Task {
-            let mixed = try? await feed.merge(pulse, root: root, now: now)
-            // A warm index and its catch-up can share the same sequence. The provisional
-            // read must never overwrite the ready state if their requests finish out of order.
-            guard raw.day == pulse.day, raw.sequence == pulse.sequence, raw.isReady == pulse.isReady else { return }
-            guard let mixed else {
-                errors = "账本同步中断，已保留上次读数。"
-                render()
-                control?.send(Message(.status, id: "failure"))
-                return
-            }
-            if errors.hasPrefix("账本同步中断，已保留") { errors = "" }
-            let ready = !data.pulse.isReady && mixed.isReady
-            data.pulse = mixed
-            status.button?.title = " " + data.reading
+        data.pulse = mixed
+        if previous.today != mixed.today || previous.isReady != mixed.isReady || previous.day != mixed.day {
+            let title = " " + data.reading
+            if status.button?.title != title { status.button?.title = title }
             status.button?.toolTip = "Meridian · 今日 \(mixed.today.formatted()) Token"
-            render()
-            if ready {
-                releaseScratch()
-                control?.send(Message(.ready, sequence: mixed.sequence))
-            }
+        }
+        render()
+        if !previous.isReady && mixed.isReady {
+            releaseScratch()
+            control?.send(Message(.ready, sequence: mixed.sequence))
         }
     }
 
@@ -248,15 +241,20 @@ import MenuPanel
 
     private func reloadPanel(force: Bool) {
         readMemory()
-        renew()
-        if force || Date().timeIntervalSince(accountRead) > 60 { link.request(.refresh, quota: force && control == nil) }
+        feed.renew()
+        let current = forecastSequence.map { $0 >= feed.sequence } ?? false
+        if force || !current || Date().timeIntervalSince(accountRead) > 60 {
+            link.request(.refresh, quota: force && control == nil)
+        }
         loadTasks()
     }
 
     private func loadTasks() {
         Task {
             do {
-                data.tasks = try await feed.alerts(root: root)
+                let tasks = try await Task.detached(priority: .utility) { [root] in try FactoryLedger(root: root).active() }.value
+                guard panel != nil else { return }
+                data.tasks = tasks
                 data.activityIssue = ""
             } catch { data.activityIssue = "打卡记录暂时读不了，点刷新再试试。" }
             render()
