@@ -10,7 +10,8 @@ struct WorkspaceView: View {
     var body: some View {
         let removal = model.accounts.relayRemovePrompt
         let preview = model.delivery.preview
-        let covered = removal != nil || model.commands.visible || preview != nil
+        let finish = model.delivery.finishPrompt
+        let covered = removal != nil || model.commands.visible || preview != nil || finish != nil
         ZStack {
             HStack(spacing: 0) {
                 Sidebar(model: model, titlebarHeight: titlebarHeight)
@@ -23,9 +24,12 @@ struct WorkspaceView: View {
             .accessibilityHidden(covered)
             if let preview {
                 MediaLightbox(state: model.delivery, preview: preview)
+                    .allowsHitTesting(finish == nil)
+                    .accessibilityHidden(finish != nil)
                     .transition(reduced ? .identity : .opacity)
             }
-            if let removal { RelayRemoval(state: model.accounts, relay: removal) }
+            if let finish { FinishConfirmation(state: model.delivery, item: finish) }
+            else if let removal { RelayRemoval(state: model.accounts, relay: removal) }
             else if model.commands.visible { CommandPalette(model: model) }
         }
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: preview != nil)

@@ -37,7 +37,7 @@ struct FinishButton: View {
     var body: some View {
         if state.canFinish(item) {
             ActionButton(compact ? "" : "标记收工", icon: compact ? "checkmark.square" : "checkmark",
-                         tint: Theme.done, height: 25) { state.finish(item) }
+                         tint: Theme.done, height: 25) { state.requestFinish(item) }
                 .controlID("finish-" + item.id)
                 .accessibilityLabel("标记收工 · " + item.title)
                 .help("标记收工")
@@ -54,7 +54,7 @@ struct WorkActions: View {
         let event = item.latest
         SelectMenu(value: "", options: options, prompt: "更多操作", actions: true) { choice in
             switch choice {
-            case "finish": state.finish(item)
+            case "finish": state.requestFinish(item)
             case "terminal":
                 if let agent { state.open(agent, terminal: true) }
             case "workspace": state.actions.revealRepository(URL(fileURLWithPath: event.workspace))

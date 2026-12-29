@@ -33,6 +33,11 @@ import AppKit
     }
 
     override package var canBecomeKey: Bool { true }
+    override package func close() {
+        panel.cancelFinish()
+        super.close()
+    }
+
     // The shadow can extend behind the menu bar. Keep the visible content anchored.
     override package func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 

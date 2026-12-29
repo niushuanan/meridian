@@ -169,10 +169,11 @@ extension StatusPanel {
             text("\(event.progress)%", 266, center, 36, 12, Daylight.ink, .semibold, right: true)
             text(event.state.label, 305, center, 50, 11.5, tone, .medium, right: true)
             if event.state != .done {
+                let confirming = confirmingTask == event.taskID
                 let active = hovered == .finish(event.taskID)
                 block(CGRect(x: 362, y: center - 11, width: 56, height: 22),
-                      active ? Daylight.pill : Daylight.inset, radius: 6)
-                text("标记收工", 367, center, 50, 11.5, Daylight.done, .medium)
+                      confirming ? Daylight.done : active ? Daylight.pill : Daylight.inset, radius: 6)
+                text(finishTitle(event.taskID), 367, center, 50, 11.5, confirming ? .white : Daylight.done, .medium)
             }
         }
     }

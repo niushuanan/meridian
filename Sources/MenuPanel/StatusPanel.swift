@@ -8,6 +8,9 @@ import Instrument
     package var activate: (PanelAction) -> Void = { _ in }
     package var content: PanelContent {
         didSet {
+            if confirmingTask != nil, content.tasks != oldValue.tasks || content.activityIssue != oldValue.activityIssue {
+                confirmingTask = nil
+            }
             let unchanged = oldValue.tasks.prefix(2).elementsEqual(content.tasks.prefix(2))
             let expired = content.accounts.prefix(3).contains {
                 $0.available(at: oldValue.now).count != $0.available(at: content.now).count
@@ -23,6 +26,7 @@ import Instrument
     }
     private var actions = [(rect: NSRect, action: PanelAction, label: (PanelContent) -> String)]()
     private(set) var hovered: PanelAction?
+    private(set) var confirmingTask: String?
     private let refreshImage = NSImageView(frame: NSRect(x: 364, y: 15, width: 16, height: 16))
 
     package init(_ content: PanelContent) {
@@ -104,7 +108,9 @@ import Instrument
                 return "\(event.client.name) · \(event.title)\n\(event.headline) · \(event.state.label) · \(event.progress)%"
             }
             if event.state != .done {
-                target(end, top, 60, height, .finish(event.taskID)) { _ in "标记收工 · " + event.title }
+                target(end, top, 60, height, .finish(event.taskID)) { [unowned self] _ in
+                    finishTitle(event.taskID) + " · " + event.title
+                }
             }
         }
         target(14, box.memory.minY, 404, box.memory.height, .open(.memory)) { "打开内存看板 · 剩余可用 " + $0.remainingText }
@@ -124,8 +130,24 @@ import Instrument
         needsDisplay = true
     }
 
+    func finishTitle(_ id: String) -> String {
+        confirmingTask == id ? "确认收工" : "标记收工"
+    }
+
+    func cancelFinish() {
+        guard confirmingTask != nil else { return }
+        confirmingTask = nil
+        updateLabels()
+    }
+
     @objc private func pressed(_ sender: NSButton) {
         let action = actions[sender.tag].action
+        if case .finish(let id) = action, confirmingTask != id {
+            confirmingTask = id
+            updateLabels()
+            return
+        }
+        cancelFinish()
         if action == .refresh, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
            let layer = refreshImage.layer {
             let frame = refreshImage.frame

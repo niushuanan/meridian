@@ -89,8 +89,11 @@ import MenuPanel
         if commands.visible { commands.close() }
         if target != .accounts { accounts.dismissPrompt() }
         if target != .memory { memory.cancelConfirmation() }
-        if target != .pipeline && delivery.launch != nil { delivery.launch = nil }
-        if target != .pipeline && delivery.preview != nil { delivery.dismissPreview() }
+        if target != .pipeline {
+            delivery.finishPrompt = nil
+            if delivery.launch != nil { delivery.launch = nil }
+            if delivery.preview != nil { delivery.dismissPreview() }
+        }
         if page != target { page = target }
         switch target {
         case .token: break
@@ -110,7 +113,7 @@ import MenuPanel
     }
 
     func showCommands() {
-        if commands.visible || accounts.relayRemovePrompt != nil { return }
+        if commands.visible || accounts.relayRemovePrompt != nil || delivery.finishPrompt != nil { return }
         commands.open()
     }
 
@@ -134,6 +137,10 @@ import MenuPanel
     }
 
     func shortcut(_ event: NSEvent) -> Bool {
+        if delivery.finishPrompt != nil {
+            if event.keyCode == 53 { delivery.cancelFinish(); return true }
+            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
+        }
         if accounts.relayRemovePrompt != nil {
             if event.keyCode == 53, !accounts.working { accounts.dismissPrompt() }
             return event.keyCode == 53
