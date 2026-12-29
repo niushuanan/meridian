@@ -6,8 +6,9 @@ struct Args {
         "token": ["summary", "models", "forecast"],
         "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit", "auto-switch"],
         "work": ["update", "done", "list", "feed", "stats"],
+        "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect"],
         "digest": ["day", "week", "month"],
-        "open": ["token", "accounts", "pipeline", "digest", "memory", "commands"],
+        "open": ["token", "accounts", "board", "pipeline", "digest", "memory", "commands"],
         "skill": ["check", "install"]
     ]
     static let usage = """
@@ -40,14 +41,16 @@ struct Args {
     meridian digest [day|week|month] [--offset 0|-1] [--project 名称]
     meridian digest --hours 1|3|6|12|24 [--project 名称]
     meridian memory [--top N]
-    meridian open [token|accounts|pipeline|digest|memory|commands]
+    meridian board [list|add|act|decline|restore|run-start|run-finish|memories|collect]
+    meridian open [token|accounts|board|pipeline|digest|memory|commands]
     meridian skill [install|check] [--target antigravity|codex|all]
     """
     let group, action, command: String
     let target: String?
     private var options = [String: String]()
     private(set) var media = [String]()
-    var hasOptions: Bool { !options.isEmpty || !media.isEmpty }
+    private(set) var metrics = [String]()
+    var hasOptions: Bool { !options.isEmpty || !media.isEmpty || !metrics.isEmpty }
     subscript(_ key: String) -> String? { options[key] }
     func has(_ key: String) -> Bool { options[key] != nil }
     func positive(_ key: String, fallback: Int) throws -> Int {
@@ -85,6 +88,15 @@ struct Args {
         case "work.list": keys = ["state", "stage", "project"]
         case "work.feed": keys = ["hours", "project"]
         case "work.stats": keys = ["days", "project"]
+        case "board.list": keys = ["day", "status", "kind", "env"]
+        case "board.add":
+            keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "proposal", "modules", "raw-sample", "media", "gif", "x", "y"]
+        case "board.act": keys = ["id", "note"]; flags = ["dry-run"]
+        case "board.decline": keys = ["id", "reason"]
+        case "board.restore": keys = ["id"]
+        case "board.run-start": keys = ["env", "window", "conversation", "note"]
+        case "board.run-finish": keys = ["id", "status", "count", "conversation", "note"]
+        case "board.collect": keys = ["env", "window"]; flags = ["dry-run"]
         default:
             switch group {
             case "token": keys = ["range", "client", "model", "cny", "top"]
@@ -104,11 +116,12 @@ struct Args {
             if flags.contains(key) { options[key] = "true" }
             else if keys.contains(key), let value = rest.popFirst(), !value.hasPrefix("--"), !value.isEmpty {
                 if key == "media" || key == "gif" { media.append(value) }
+                else if key == "metric" { metrics.append(value) }
                 else { options[key] = value }
             } else { throw Failure.usage }
         }
         target = positional
-        if command == "work.done" && !has("id") { throw Failure.usage }
+        if (command == "work.done" || ["board.act", "board.decline", "board.restore", "board.run-finish"].contains(command)) && !has("id") { throw Failure.usage }
         if (name == "ask" || name == "run") && [positional != nil, has("models"), has("sessions")].count(where: { $0 }) != 1 {
             throw Failure.usage
         }

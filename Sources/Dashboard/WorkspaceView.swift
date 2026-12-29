@@ -81,6 +81,7 @@ struct MountedPages: NSViewRepresentable {
             let host = switch page {
             case .token: mount(TokenMonitor(state: model.token))
             case .accounts: mount(AccountsView(state: model.accounts))
+            case .board: mount(BoardView(state: model.board))
             case .pipeline: mount(PipelineView(state: model.delivery))
             case .memory: mount(MemoryBoardView(state: model.memory))
             }

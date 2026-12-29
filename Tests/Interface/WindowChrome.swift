@@ -53,6 +53,7 @@ extension InterfaceChecks {
                     try require(model.token.range == 2 && model.token.filtersOpen, "Title bar intercepted token controls")
                     model.token.reset()
                 }
+                if page == .board { try await shot("02a-board-expanded") }
                 if page == .pipeline { try await shot("02-pipeline-expanded") }
             }
             try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
@@ -73,7 +74,7 @@ extension InterfaceChecks {
                 try await clickTop("page-switcher")
                 guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("No page list") }
                 try require(list.minX == title.minX && list.minY >= Theme.headerHeight && list.maxX <= size.width &&
-                            list.height == 4 * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
+                            list.height == CGFloat(Page.allCases.count) * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
                 if next == .memory { try await shot("05-page-switcher") }
                 let y = list.minY + 6 + (CGFloat(next.rawValue) + 0.5) * SelectMetrics.row
                 try await Capture.click(window, x: list.midX, y: y)

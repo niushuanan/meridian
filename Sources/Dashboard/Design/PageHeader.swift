@@ -52,7 +52,7 @@ struct PageHeader<Controls: View>: View {
             let leading = collapsed ? SidebarHeader.compactWidth : 0
             // The toolbar shares space with search, while the body gets the full canvas.
             let compact = bounds.size.width - leading < 910
-            let inset: CGFloat = page == .pipeline ? (compact ? 12 : 20) : 24
+            let inset: CGFloat = (page == .pipeline || page == .board) ? (compact ? 12 : 20) : 24
             HStack(spacing: compact ? 8 : 12) {
                 if collapsed {
                     let pages = Page.allCases.map { SelectOption($0, $0.title, detail: model.badge(for: $0)) }
@@ -67,7 +67,7 @@ struct PageHeader<Controls: View>: View {
                 }
                 controls(compact)
             }
-            .frame(maxWidth: collapsed || page == .pipeline ? .infinity : Theme.maxPageWidth)
+            .frame(maxWidth: collapsed || page == .pipeline || page == .board ? .infinity : Theme.maxPageWidth)
             .padding(.leading, collapsed ? leading + 4 : inset).padding(.trailing, inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

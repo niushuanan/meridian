@@ -7,6 +7,7 @@ import MenuPanel
     let sample: Bool
     let token: TokenState
     let accounts: AccountState
+    let board: BoardState
     let delivery: DeliveryState
     let memory: MemoryState
     let commands: CommandState
@@ -33,6 +34,7 @@ import MenuPanel
         }
         accounts = AccountState(store: store, online: codex?.appending(path: "auth.json"), now: now, preferences: preferences)
         commands = CommandState(profile: profile)
+        board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
                                  actions: profile == nil ? Scenes.inertConversations : .init())
         memory = MemoryState(live: profile != nil)
@@ -82,6 +84,8 @@ import MenuPanel
         let pipeline = shown && page == .pipeline
         if delivery.visible != pipeline { delivery.visible = pipeline }
         delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
+        board.setVisible(shown && page == .board)
+        if shown && page != .board { board.refreshBadgeOnly() }
         if pipeline { delivery.now = Date(); lastPipelineTick = delivery.now }
         if shown && page == .accounts { accounts.now = Date() }
         scheduleClock()
@@ -129,6 +133,7 @@ import MenuPanel
         accountRead?.cancel()
         token.setVisible(false)
         memory.active = false
+        board.stop()
         delivery.stop()
         accounts.cancelLogin()
         accounts.stopRefreshing()
@@ -161,6 +166,8 @@ import MenuPanel
             if !id.isEmpty, let card = accounts.cards.first(where: { $0.id == id }), accounts.pending.isEmpty {
                 accounts.choose(card)
             }
+        case .board:
+            if id.hasPrefix("pin:") { board.openPin(String(id.dropFirst(4))) }
         case .pipeline:
             if id == "digest" { delivery.tab = .digest }
             else if id.hasPrefix("digest:") { delivery.openSummary(id) }
@@ -173,6 +180,7 @@ import MenuPanel
     }
 
     func badge(for page: Page) -> String {
+        if page == .board { return board.badgeText }
         if page == .pipeline { return String(delivery.activeCount) }
         if page == .memory, let used = memory.used {
             return String(format: "%.1fG", Double(used) / 1_073_741_824)
@@ -239,6 +247,10 @@ import MenuPanel
         if event.keyCode == 53 {
             if page == .accounts && accounts.prompting { accounts.dismissPrompt(); return true }
             if page == .memory && memory.quitting != nil { memory.cancelConfirmation(); return true }
+        }
+        if page == .board {
+            let typing = event.window?.firstResponder is NSTextView
+            if !typing || event.keyCode == 53 { return board.shortcut(event) }
         }
         if page == .pipeline {
             let typing = event.window?.firstResponder is NSTextView

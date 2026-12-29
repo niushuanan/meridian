@@ -23,6 +23,7 @@ description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴�
 ## 按需查询
 
 - 任务用 `meridian work list --json`，播报用 `meridian work feed --hours 3`，周进展用 `meridian work stats --days 7` 或 `meridian digest week`，看板用 `meridian open pipeline`。
+- 监控画板写入用 `meridian board add --title "..." --env "线上主站" --kind frontend|backend --media "图|说明" --json`，查避坑记忆用 `meridian board memories --json`，完结采集用 `meridian board run-finish --id ID --count N`，打开画板用 `meridian open board`。
 - 用量用 `meridian token summary --range today --json`，内存用 `meridian memory --top 10 --json`。
 - 账号与策略用 `meridian accounts current --json` 和 `meridian accounts policy --json`。查额度用 `meridian accounts check-limit --thread 线程ID --json`，预演用 `meridian accounts auto-switch --thread 线程ID --dry-run --json`。
 - 运行中的 Codex 只查不切，不自行重启。开启 `autoSwitchOnLimit` 后，`effectiveThreshold` 取全局和单号下限较高者，0 只看限额。正常结束触发 `thresholdReached` 只切号不续发，过载、断网或登录失败不换号。

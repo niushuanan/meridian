@@ -23,6 +23,7 @@ import SwiftUI
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
                 if CommandLine.arguments.contains("--chrome") {
+                    try await testBoardInterface(captureTo: work)
                     try await testWindowChrome(output: work)
                     try await testPipelineToolbar()
                     exit(0)
@@ -46,6 +47,7 @@ import SwiftUI
                 } else {
                     try await testVisibility(work)
                     try await testNavigation()
+                    try await testBoardInterface()
                     try await testWindowChrome()
                     try await testClicks()
                     try await testControls()
@@ -211,7 +213,7 @@ import SwiftUI
         pipeline.tab = .history
         pipeline.query = "交班流程建议"
         try require(pipeline.history.map(\.id) == ["work-4"], "Non-code deliverable not found")
-        try require(Page.allCases == [.token, .accounts, .pipeline, .memory], "Four top-level pages")
+        try require(Page.allCases == [.token, .accounts, .board, .pipeline, .memory], "Five top-level pages")
         let memory = model.memory
         try require(!memory.live && memory.current?.name == "ChatGPT" && memory.current?.canQuit == true &&
                     memory.apps.filter { $0.background || $0.bundleID == "com.apple.finder" }.allSatisfy { !$0.canQuit },
