@@ -59,6 +59,10 @@ extension Core {
         try save(".config/tokscale/cache/pricing-litellm.json", ["data": updated])
         equal(prices.find("cloud/variant")?.input, 8)
         equal(Pricing.read(folder).find("variant-tiered-low")?.input, 9)
+        try save(dsh + "a/runtime.json", ["pricingRows": [["model": "runtime", "input": 4, "output": 5, "source": "runtime"]]])
+        let refreshed = Pricing.read(folder)
+        equal(refreshed.find("runtime")?.input, 4)
+        equal(refreshed.find(model)?.input, 8)
         let series = #"{"inputTokens":[1,100],"cacheReadTokens":[0,8],"cacheWriteTokens":[0,12],"calls":[1,2],"cost":[0,3]}"#
         let reportURL = folder.appending(path: dsh + "a/dashboard.data.json")
         let reportData = """

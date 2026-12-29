@@ -54,36 +54,50 @@ struct Pricing: Sendable {
         return keys.dropFirst(unresolved.count).first.flatMap { rates[$0] }
     }
 
-    static func files(_ base: URL) -> [URL] {
-        let folder = base.appending(path: ".dsh/token-overview")
-        let cache = base.appending(path: ".config/tokscale/cache")
-        return [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
-                folder.appending(path: "active.json"),
-                ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json"),
-                cache.appending(path: "pricing-litellm.json"),
-                cache.appending(path: "pricing-models-dev.json")].compactMap { $0 }
+    struct Sources {
+        let primary, fallback: [URL]
+        let primaryStamps: [FileStamp?]
     }
 
-    static func read(_ base: URL, sources: [URL]? = nil) -> Self {
+    static func files(_ base: URL) -> Sources {
+        let folder = base.appending(path: ".dsh/token-overview")
+        let cache = base.appending(path: ".config/tokscale/cache")
+        let primary = [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
+                       folder.appending(path: "active.json"),
+                       ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json")].compactMap { $0 }
+        let fallback = [cache.appending(path: "pricing-litellm.json"), cache.appending(path: "pricing-models-dev.json")]
+        return Sources(primary: primary, fallback: fallback, primaryStamps: primary.map(FileStamp.init))
+    }
+
+    static func read(_ base: URL, sources: Sources? = nil) -> Self {
+        let files = sources ?? Self.files(base)
+        let folder = base.ledgerCache
+        let disk = LedgerCache<[String: Rate]>(folder.appending(path: "primary.json"), inputs: files.primaryStamps)
         var table = Self()
-        var fallback = [URL]()
-        for url in sources ?? files(base) {
+        table.catalog = PriceCatalog(files.fallback, at: folder.appending(path: "rates.json"))
+        if let saved = disk.read() {
+            table.rates = saved
+            return table
+        }
+        var complete = true
+        for url in files.primary where url.exists {
             do {
                 switch url.lastPathComponent {
-                case "official-pricing-cache.json" where url.exists:
+                case "official-pricing-cache.json":
                     let cache = try url.decode(Official.self)
                     for name in cache.sources.keys.sorted() {
                         table.include(cache.sources[name]!.rows.values)
                     }
-                case "runtime.json" where url.exists:
+                case "runtime.json":
                     table.include(try url.decode(Runtime.self).pricingRows)
-                case "pricing-litellm.json", "pricing-models-dev.json":
-                    fallback.append(url)
                 default: break
                 }
-            } catch { NSLog("Pricing · %@ · %@", url.lastPathComponent, error.localizedDescription) }
+            } catch {
+                complete = false
+                NSLog("Pricing · %@ · %@", url.lastPathComponent, error.localizedDescription)
+            }
         }
-        table.catalog = PriceCatalog(fallback, at: base.ledgerCache.appending(path: "rates.json"))
+        if complete && !table.rates.isEmpty { disk.save(table.rates) }
         return table
     }
 }

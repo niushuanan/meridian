@@ -147,7 +147,8 @@ package actor LedgerFeed {
         let lockedURL = base.appending(path: ".codex/tokscale-token-report/locked-history.json")
         let hoursURL = base.appending(path: ".dsh/token-overview/hourly-history.json")
         let catalogs = Pricing.files(base)
-        let current = ([lockedURL, hoursURL] + catalogs).map(FileStamp.init)
+        let current = [FileStamp(lockedURL), FileStamp(hoursURL)] + catalogs.primaryStamps
+            + catalogs.fallback.map(FileStamp.init)
         let refresh = force || current != stamps || root != previousRoot || history == nil
         let locked = refresh && lockedURL.exists ? try lockedURL.decode(Locked.self) : nil
         if refresh && locked == nil {
