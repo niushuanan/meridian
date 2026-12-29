@@ -30,7 +30,7 @@ import WorkbenchCore
         receipt = result
         if floating {
             refresh()
-            return result.taskID.isEmpty ? .seconds(3) : .milliseconds(105)
+            return result.taskID.isEmpty ? .seconds(3) : .milliseconds(100)
         }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let launchTime = Date()
@@ -120,6 +120,7 @@ struct DispatchToast: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
+        let outline = RoundedRectangle(cornerRadius: 18, style: .circular)
         HStack(spacing: 9) {
             ClientMark(client: receipt.client)
             Image(systemName: "checkmark").ui(11, .bold, Theme.done)
@@ -142,7 +143,8 @@ struct DispatchToast: View {
                 }.frame(height: 1.5)
             }
         }
-        .clipShape(Capsule()).hairline(radius: 18)
+        .clipShape(outline)
+        .overlay { outline.strokeBorder(Theme.line, lineWidth: Theme.pixel).allowsHitTesting(false) }
         .transition(.opacity)
     }
 }

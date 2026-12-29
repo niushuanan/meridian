@@ -48,5 +48,11 @@ import AppKit
     input.candidate = 2
     let bottom = live.frame(input, at: 1.5)
     try require(top.pitch > bottom.pitch + 10, "The sprite did not follow the candidate row")
+    input.candidate = nil
+    input.phase = .dispatching
+    _ = live.frame(input, at: 2)
+    let launch = live.frame(input, at: 2.20), exit = live.frame(input, at: 2.28)
+    try require(launch.x > 0.24 && launch.y < -0.20 && exit.alpha < 0.001,
+                "HUD closed before the sprite completed its launch")
     print("PASS Sprite · 64 cubics, 512 radii, projected eyes, independent feedback and audio envelope")
 }

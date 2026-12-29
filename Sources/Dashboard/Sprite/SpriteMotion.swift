@@ -80,7 +80,9 @@ private struct SpriteSpring {
         let dt = min(0.2, max(0, now - lastTime)), time = now - entered
         lastTime = now
         envelope.advance(rms: input.rms, dt: dt)
-        var p = SpriteClips.pose(input.phase, at: time, level: envelope.level, floating: input.floating)
+        // Fit the entire 440 ms launch into the HUD's 100 ms confirmation and 180 ms exit.
+        let clipTime = input.floating && input.phase == .dispatching ? time * (0.44 / 0.28) : time
+        var p = SpriteClips.pose(input.phase, at: clipTime, level: envelope.level, floating: input.floating)
         switch input.phase {
         case .idle:
             idle(&p, input, now, dt)

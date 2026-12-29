@@ -148,6 +148,8 @@ struct AgentHudView: View {
                     VoicePulse(state: state).padding(.top, 8)
                 } else {
                     AgentCapsules(state: state)
+                        .scaleEffect(smooth && state.stage == .dispatched ? 0.97 : 1)
+                        .animation(smooth ? .easeOut(duration: 0.07) : nil, value: state.stage == .dispatched)
                         .transition(.scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
                 }
             }

@@ -80,12 +80,13 @@ struct HudSurface: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     func body(content: Content) -> some View {
+        // Match the panel's circular hit path, including the full semicircles on a short capsule.
+        let outline = RoundedRectangle(cornerRadius: radius, style: .circular)
         content
-            .insetWell(radius: radius, color: fill)
+            .background(fill, in: outline)
             .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(active ? HudPalette.accent.opacity(0.7) : glint ? HudPalette.soft.opacity(0.48) : edge,
-                                  lineWidth: active ? 1 : Theme.pixel)
+                outline.strokeBorder(active ? HudPalette.accent.opacity(0.7) : glint ? HudPalette.soft.opacity(0.48) : edge,
+                                     lineWidth: active ? 1 : Theme.pixel)
                     .animation(reduced ? nil : .easeOut(duration: glint ? 0.06 : 0.42), value: glint)
                     .allowsHitTesting(false)
             }
