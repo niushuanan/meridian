@@ -40,7 +40,7 @@ package struct WakeKey: Sendable, Equatable {
 // Only the bound key is tracked. A second key or mouse button invalidates the whole press.
 package struct WakeGesture {
     package var binding: WakeKey
-    private var pressed = false
+    package private(set) var pressed = false
     private var holding = false
     package init(_ binding: WakeKey) { self.binding = binding }
 

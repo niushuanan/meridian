@@ -68,9 +68,15 @@ import Instrument
         guard let action = gesture.handle(type, code: code, flags: event.flags) else { return combo }
         hold?.cancel()
         if action == .voicePrepare {
-            link?.notify(Message(action))
+            let deadline = ContinuousClock.now + .milliseconds(220)
             hold = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+                do {
+                    // Skip quick typing chords. Start a cold helper during the rest of the hold.
+                    if self?.link?.running == false { try await Task.sleep(for: .milliseconds(50)) }
+                    guard !Task.isCancelled, self?.gesture.pressed == true else { return }
+                    self?.link?.open(Message(.voicePrepare))
+                    try await Task.sleep(until: deadline, tolerance: .milliseconds(4))
+                } catch { return }
                 if let signal = self?.gesture.hold() { self?.link?.open(Message(signal)) }
             }
         } else {

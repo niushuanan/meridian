@@ -67,10 +67,13 @@ extension Core {
     private func testWake() {
         var tap = WakeGesture(.standard)
         equal(tap.handle(.flagsChanged, code: 60, flags: .maskShift), .voicePrepare)
+        equal(tap.pressed, true)
         equal(tap.handle(.flagsChanged, code: 60, flags: []), .voiceToggle)
+        equal(tap.pressed, false)
         for type: CGEventType in [.keyDown, .leftMouseDown, .flagsChanged] {
             _ = tap.handle(.flagsChanged, code: 60, flags: .maskShift)
             _ = tap.handle(type, code: 0, flags: .maskShift)
+            equal(tap.pressed, false)
             equal(tap.hold(), nil)
             equal(tap.handle(.flagsChanged, code: 60, flags: []), nil)
         }

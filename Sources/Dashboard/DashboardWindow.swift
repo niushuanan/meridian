@@ -193,13 +193,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             model.accounts.menuAddresses = Self.menuLabels
             model.agent.recorder.notify = { output.send($0) }
             model.agent.idle = { [weak self, weak model] in
-                guard let self, controller == nil, !exiting else { return }
-                retire?.cancel()
-                retire = Task { [weak self, weak model] in
-                    do { try await Task.sleep(for: .seconds(300), tolerance: .milliseconds(100)) } catch { return }
-                    guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
-                    receive(nil, model: model)
-                }
+                if let model { self?.retireIfIdle(model, after: .seconds(300)) }
             }
             model.accounts.onUpdate = { output.send($0) }
             model.token.forecast = { output.send($0) }
@@ -210,6 +204,16 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             Channel.receive(.standardInput) { [weak self] message in self?.receive(message, model: model) }
         } else {
             attach(model).show(activate: true)
+        }
+    }
+
+    private func retireIfIdle(_ model: Workspace, after delay: Duration) {
+        guard controller == nil, !exiting else { return }
+        retire?.cancel()
+        retire = Task { [weak self, weak model] in
+            do { try await Task.sleep(for: delay, tolerance: .milliseconds(100)) } catch { return }
+            guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
+            receive(nil, model: model)
         }
     }
 
@@ -244,6 +248,8 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     }
 
     private func present(_ message: Message, model: Workspace) {
+        // A modifier chord may abandon a cold start before a recording ever begins.
+        if message.action == .voicePrepare, retire == nil { retireIfIdle(model, after: .seconds(5)) }
         model.handle(message)
         if [.open, .assistant, .account].contains(message.action) {
             let controller = controller ?? attach(model)
