@@ -206,9 +206,9 @@ extension Metric {
         do {
             let data = try await feed.load(root: root, force: forced)
             var selection = self.selection(in: data)
-            let previous = analysis?.reports
             var daily: AuditReport?
             while visible && !Task.isCancelled {
+                let previous = analysis?.reports
                 let reports = await Task.detached(priority: .userInitiated) { [selection, daily] in
                     TokenReports(data, selection, daily: daily, previous: previous)
                 }.value
