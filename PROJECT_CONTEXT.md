@@ -27,7 +27,7 @@ meridian work done --id ID --note '试用清单验过啦。' --deliverable '访�
 | 开工 | 首次打卡要带 `--title` 和 `--client`。客户端可用 `antigravity`、`codex`、`claude-code` 或 `dsh`。标题用 8–22 字说清交付物，省去派单前缀和分支、MR 号。`--conversation-title` 保留客户端里的准确原题。 |
 | 项目 | `--project` 填产品或项目名。在 Git 仓库或 worktree 里可省略，CLI 从 `--workspace` 或当前目录找到主仓。仓库外开单要填，显式填写的业务名始终优先。`limix-mono`、`limix-wt-fix` 和 `Limix` 统一显示为 `Limix`，`Limix 官网` 单独保留。 |
 | 接力 | 换端时带上自己的客户端和真实会话信息。按 ID 续写和按项目查重都以开单时的项目为准。省略 ID 时优先接上同会话、同项目最近的未收工任务。只带会话且没匹配到仓库时，只有一项未收工任务才自动接上。 |
-| 状态 | `working` 正在做，`needs_you` 等拍板，`blocked` 卡住，`paused` 暂停，`done` 已收工。拍板后用 `--state working` 继续，旧问题保留在事件中。 |
+| 状态 | `working` 正在做，`needs_you` 等用户本人拍板，`blocked` 卡住，`paused` 暂停，`done` 已收工。由 AI 按上下文判断是否真的在等人类用户本人（等 Antigravity 调度方、独立复审、审片官或其他 AI 接力时保持 `working`，不在程序里按客户端或正则硬拦截）。拍板后用 `--state working` 继续，旧问题保留在事件中。 |
 | 环节 | `work update`、`work done` 可带 `--stage`，填写下方英文名、两位编号或中文名。`work list --stage 05` 只查拍板环节。 |
 | 步骤 | `--step` 自由命名，`--step-outcome` 可取 `active`、`done`、`rejected`、`waiting`。同一端同一环节的连续播报更新摘要，换环节或换端保留前一步。打回用 `rejected`，其他返工用 `--rework`。 |
 | 交付 | `--progress` 为 0–100 的整数。`meridian work done --id ID` 自动把进度记为 100%，省略 `--note` 时记录「已标记收工」。可补充 `--deliverable`、`--workspace`、`--branch`、`--mr`，用 `--rework` 标记返工。目录、分支和 MR 可在详情中查看。 |
@@ -58,7 +58,7 @@ meridian work update --id ID --stage verify --media "验收.gif|切换看板并�
 
 `--stage` 仍接受旧列名「改代码」「本机轻检」「热修测试站」「验收录屏」「东京预检」「CI 合入」。省略时按 `--step` 里的关键词判断，调研、方案、UI 设计和写代码都进 01。「测试站」「发布到测试站」进 03，「测试站验收」进 04。未识别的步骤沿用上次环节，新单默认进外轨。
 
-工程单等拍板时统一进 05。外轨单转入工程环节时，带 `--stage verify --ask` 也会显示在「确认拍板」。纯外轨单仍留在外轨。工程单只有显式指定 `--stage other` 才会转入外轨。
+工程单等用户本人拍板时统一进 05；若只是多 Agent 间的交接、复审或审片等待，由 AI 自行判断并保持 `working` 与当前真实环节，不进 05。外轨单转入工程环节时，带 `--stage verify --ask` 也会显示在「确认拍板」。纯外轨单仍留在外轨。工程单只有显式指定 `--stage other` 才会转入外轨。
 
 在 06、07 解冲突或复跑检查，即使标记为 `blocked`，卡片也留在当前环节。确需退回时加 `--rework` 或 `--step-outcome rejected`。这些规则只在打卡时执行，已有环节的历史记录保持原样。
 
