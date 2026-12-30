@@ -8,7 +8,8 @@ struct TourOverlay: View {
 
     var body: some View {
         ZStack {
-            Theme.canvas.contentShape(Rectangle()).onTapGesture {}
+            (tour.showcase == nil ? Theme.ink.opacity(0.16) : Theme.canvas)
+                .contentShape(Rectangle()).onTapGesture {}
             if let demo = tour.showcase {
                 TourStage(tour: tour, demo: demo)
                     .environment(\.tourShowcase, demo)
