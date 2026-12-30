@@ -24,12 +24,12 @@ package struct RoomSummarizer: Sendable {
         let end, profileEnd: ContinuousClock.Instant?
 
         init(backfill: Bool, reserveRooms: Bool, now: ContinuousClock.Instant = .now) {
-            end = backfill ? nil : now + .seconds(60)
-            profileEnd = reserveRooms ? end.map { $0 - .seconds(20) } : end
+            end = backfill ? nil : now + .seconds(80)
+            profileEnd = reserveRooms ? end.map { $0 - .seconds(25) } : end
         }
 
         func deadline(forProfile: Bool, now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
-            (forProfile ? profileEnd : end).map { min(now + .seconds(25), $0) }
+            (forProfile ? profileEnd : end).map { min(now + .seconds(forProfile ? 55 : 25), $0) }
         }
     }
 
