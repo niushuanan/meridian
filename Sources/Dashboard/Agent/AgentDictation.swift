@@ -69,8 +69,10 @@ extension AgentState {
         else { dismiss() }
     }
 
-    func process(_ audio: VoiceAudio) {
+    func process(_ audio: VoiceAudio,
+                 offline: @escaping @MainActor (VoiceAudio, [String]) async -> String = VoiceController.offline) {
         recordingSeconds = audio.duration
+        let before = prompt, priorSpoken = spoken
         let prefix = appended("")
         clearSuggestion()
         if !pinned { locate(prompt, .request(audio)) }
@@ -87,10 +89,12 @@ extension AgentState {
             } ?? ""
             guard !Task.isCancelled else { return }
             if result.isEmpty {
-                result = await VoiceController.offline(audio, words: snapshot.contextualStrings)
+                result = await offline(audio, snapshot.contextualStrings)
                 guard !Task.isCancelled else { return }
             }
             if result.isEmpty {
+                prompt = before
+                spoken = priorSpoken
                 issue = "没听清这段话，请再说一次或直接输入。"
                 focusRequested = true
             } else {

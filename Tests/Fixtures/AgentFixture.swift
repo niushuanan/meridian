@@ -127,7 +127,7 @@ enum AgentFixture {
             if "timeout" in text: continue
             if "invalid" in text:
                 chunk(sid,"{}")
-                answer(i,stopReason="end_turn")
+                answer(prompts.pop(sid),stopReason="end_turn")
                 continue
             if role == "command" and text == "reject":
                 sessions[sid]["role"] = "reject"
@@ -141,7 +141,12 @@ enum AgentFixture {
             assert cfg["model"] == ("gemini-4-hydrogen" if role=="route" else "gemini-helium")
             audio = p["prompt"][1]
             assert audio["type"] == "audio" and audio["mimeType"] == "audio/mp4"
-            assert base64.b64decode(audio["data"])[4:8] == b"ftyp"
+            payload = base64.b64decode(audio["data"])
+            if role == "polish" and payload == b"partial":
+                chunk(sid,"只写了半句")
+                answer(prompts.pop(sid),stopReason="max_tokens")
+                continue
+            assert payload[4:8] == b"ftyp"
             sessions[sid]["audio"] = audio
             if len(prompts) == 2:
                 first, second = [sessions[key] for key in prompts]

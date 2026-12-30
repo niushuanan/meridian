@@ -52,10 +52,20 @@ extension InterfaceChecks {
         try require(ContinuousClock.now - began >= .milliseconds(550) && state.target == rows.last && state.canSend &&
                     state.prompt == final && state.title == "直接修改", "Debounced routing did not replace the local suggestion")
         let previous = state.target
-        state.edited("改动测试手动指定")
+        let codex = RouterCandidate(client: .codex, folderPath: "/Other", conversationId: "c3")
+        state.snapshot = Task { ContextSnapshot(candidates: rows + [codex], profile: profile) }
+        state.edited("invalid 改发到 Codex 的 Other 项目")
         try await Task.sleep(for: .milliseconds(140))
         try require(previous == rows.last && state.target == previous && state.routeBusy && !state.canSend,
                     "Editing cleared the selected conversation during the second lookup")
+        await state.locating?.value
+        try require(state.target == codex && state.plan?.matched == false && state.canSend,
+                    "在线复核未命中，未按最新输入改用本地匹配")
+        state.expanded = true
+        state.edited("invalid 转回 sample 项目")
+        await state.locating?.value
+        try require(state.target == codex && state.expanded, "候选列表展开时被复核结果替换")
+        state.edited("改动测试手动指定")
         state.select(0)
         let pinned = state.target
         state.mode = "plan"
@@ -66,9 +76,33 @@ extension InterfaceChecks {
         state.handle(.voiceCancel, onPage: true)
         try require(state.recordingSeconds == 0 && state.prompt == final && state.target == pinned, "Cancelled speech entered the draft")
         state.mode = "plan"
-        state.process(VoiceAudio(data: Data(), format: .m4a, duration: 1.0))
-        try require(state.mode == "execute" && state.target == pinned, "Appended speech kept an earlier plan")
-        state.stopPolishing()
+        state.spoken = "原口述"
+        state.promptBusy = true
+        let partial = VoiceAudio(data: Data("partial".utf8), format: .m4a, duration: 1.0)
+        var sawPartial = false
+        state.process(partial) { _, _ in
+            sawPartial = state.streaming && state.prompt == final + "\n只写了半句"
+            return ""
+        }
+        try require(state.mode == "execute" && state.target == pinned && state.locating == nil,
+                    "手选目标后追加口述不应重新路由")
+        await state.polishing?.value
+        try require(sawPartial && state.prompt == final && state.spoken == "原口述" &&
+                    !state.promptBusy && !state.streaming && state.issue == "没听清这段话，请再说一次或直接输入。",
+                    "在线流式中断且离线无结果时，未恢复口述前的草稿")
+        state.promptBusy = true
+        state.process(partial) { _, _ in
+            state.edited("我接着输入")
+            return ""
+        }
+        await state.polishing?.value
+        try require(state.prompt == "我接着输入" && state.issue.isEmpty, "离线失败覆盖了用户接管后的编辑")
+        let folder = RouterScope.Folder(.codex, path: codex.folderPath)
+        state.routing.overview.scope = RouterScope(folders: [folder, .init(.antigravity, path: "/sample")])
+        state.handle(.voiceStart, onPage: true)
+        state.routing.enable(folder, false)
+        try require(state.stage == .listening && !state.pinned && state.target?.client == .antigravity &&
+                    !state.candidates.contains(codex) && state.locating == nil, "聆听时停用目录后仍锁定旧目标")
         state.reset()
         state.stage = .composing
         state.snapshot = Task { ContextSnapshot(candidates: rows, profile: profile) }
@@ -95,7 +129,7 @@ extension InterfaceChecks {
         await bridge.shutdown()
         let seen = try String(contentsOf: bridge.workspace.appending(path: "routes"), encoding: .utf8)
         try require(seen == final + "\n", "Routing used stale text or ran after a manual selection")
-        print("PASS Agent · application focus, drop, edit debounce, pinned destination, shared M4A and typing takeover")
+        print("PASS Agent · edit fallback, listening scope, pinned destination, partial rollback, shared M4A and typing takeover")
     }
 
     func testScopeEditing() async throws {

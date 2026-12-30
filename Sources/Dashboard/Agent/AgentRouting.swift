@@ -6,7 +6,7 @@ extension AgentState {
     func scopeChanged() {
         snapshot?.cancel()
         snapshot = nil
-        guard stage == .composing, !locked else { return }
+        guard !locked else { return }
         stopLocating()
         plan = nil
         expanded = false
@@ -14,7 +14,7 @@ extension AgentState {
         candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
         selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
         if current != target { pinned = false; clearSuggestion() }
-        if !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
+        if stage == .composing, !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
     }
 
     func beginSnapshot() -> Task<ContextSnapshot, Never> {
@@ -92,7 +92,7 @@ extension AgentState {
             }
             let plan = await router.route(text, snapshot: snapshot, audio: audio)
             guard !Task.isCancelled, !pinned else { return }
-            if case .edit = input, target != nil && (!plan.matched || expanded) { return }
+            if case .edit = input, expanded { return }
             guard audio != nil else { suggest(plan); return }
             if plan.matched { suggest(plan) }
             await polishing?.value
