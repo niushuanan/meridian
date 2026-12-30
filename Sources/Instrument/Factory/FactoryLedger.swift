@@ -43,6 +43,16 @@ package struct FactoryLedger: Sendable {
             """, afterSeq: afterSeq)
     }
 
+    package func latest(for taskIDs: [String]) throws -> [WorkEvent] {
+        guard !taskIDs.isEmpty, hasLedger else { return [] }
+        let db = try Connection(file, writing: false)
+        let keys = Array(repeating: "?", count: taskIDs.count).joined(separator: ",")
+        let last = "SELECT max(seq) FROM events WHERE task IN (\(keys)) GROUP BY task"
+        var rows = [WorkEvent]()
+        try db.events("SELECT seq, body FROM events WHERE seq IN (\(last))", taskIDs) { row, _ in rows.append(row) }
+        return rows
+    }
+
     package func activeHistories() throws -> [[WorkEvent]] {
         guard hasLedger else { return [] }
         let db = try Connection(file, writing: false)
@@ -89,11 +99,11 @@ package struct FactoryLedger: Sendable {
     }
 
     @discardableResult
-    package func append(_ update: WorkUpdate, closing: Bool = false) throws -> WorkEvent {
+    package func append(_ update: WorkUpdate, closing: Bool = false, beforeCommit: (String) throws -> Void = { _ in }) throws -> WorkEvent {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let db = try Connection(file, writing: true)
-        let saved = try db.record(update, closing: closing, directory: directory)
+        let saved = try db.record(update, closing: closing, directory: directory, beforeCommit: beforeCommit)
         DistributedNotificationCenter.default().postNotificationName(Self.changed, object: channel,
                                                                       userInfo: nil, deliverImmediately: true)
         return saved
@@ -199,7 +209,7 @@ private final class Connection {
         return candidates.first
     }
 
-    func record(_ update: WorkUpdate, closing: Bool, directory: URL) throws -> WorkEvent {
+    func record(_ update: WorkUpdate, closing: Bool, directory: URL, beforeCommit: (String) throws -> Void) throws -> WorkEvent {
         let checkout = update.checkout
         try run("""
             CREATE TABLE IF NOT EXISTS events(
@@ -219,9 +229,8 @@ private final class Connection {
                 sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
             }
         }
-        let id = try openTask(update, checkout: checkout)
         var history = [WorkEvent]()
-        if let id {
+        if let id = try openTask(update, checkout: checkout) {
             try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [id]) { event, _ in history.append(event) }
         }
         if closing && history.isEmpty { throw Problem("没有这项任务，请用 work list 看一下任务 ID。") }
@@ -243,6 +252,7 @@ private final class Connection {
         try query("INSERT INTO events (task,project,conversation,state,body) VALUES (?,?,?,?,?)",
                   [event.taskID, event.project, event.source.conversation, event.state.rawValue, body]) { _, _ in }
         event.id = sqlite3_last_insert_rowid(handle)
+        try beforeCommit(event.taskID)
         try run("COMMIT")
         committed = true
         return event

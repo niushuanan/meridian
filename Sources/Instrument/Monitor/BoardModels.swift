@@ -1,8 +1,25 @@
 import Foundation
 
 package enum BoardPinKind: String, Codable, Sendable, CaseIterable {
-    case frontend, backend
-    package var label: String { self == .frontend ? "前端 UI" : "后端 Bug" }
+    case error, perf, ux
+
+    // The ledger and CLI accept the former wire names. Only new names are written.
+    package init?(rawValue: String) {
+        switch rawValue {
+        case "error", "backend": self = .error
+        case "perf": self = .perf
+        case "ux", "frontend": self = .ux
+        default: return nil
+        }
+    }
+
+    package var label: String {
+        switch self {
+        case .error: "服务报错"
+        case .perf: "性能与资源"
+        case .ux: "体验优化"
+        }
+    }
 }
 
 package enum BoardPinStatus: String, Codable, Sendable, CaseIterable {
@@ -10,7 +27,7 @@ package enum BoardPinStatus: String, Codable, Sendable, CaseIterable {
     package var label: String {
         switch self {
         case .unread: "待审阅"
-        case .active: "流向交付"
+        case .active: "处理中"
         case .done: "已上线"
         case .declined: "已不同意"
         }
@@ -43,6 +60,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var status: BoardPinStatus
     package var declinedReason, userNote: String
     package var linkedTaskID, conversationID: String
+    // Zero lets the canvas place an axis. Saved centers use viewport units, including scrolled rows.
     package var posX, posY: Double
     package var createdAt, updatedAt: Date
 
@@ -52,7 +70,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
                  media: [WorkMedia] = [], status: BoardPinStatus = .unread,
                  declinedReason: String = "", userNote: String = "",
                  linkedTaskID: String = "", conversationID: String = "",
-                 posX: Double = 0.52, posY: Double = 0.44,
+                 posX: Double = 0, posY: Double = 0,
                  createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.id = id; self.day = day; self.environment = environment; self.kind = kind
         self.title = title; self.summary = summary; self.metrics = metrics
@@ -82,8 +100,8 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
         userNote = try c.decodeIfPresent(String.self, forKey: .userNote) ?? ""
         linkedTaskID = try c.decodeIfPresent(String.self, forKey: .linkedTaskID) ?? ""
         conversationID = try c.decodeIfPresent(String.self, forKey: .conversationID) ?? ""
-        posX = try c.decodeIfPresent(Double.self, forKey: .posX) ?? 0.52
-        posY = try c.decodeIfPresent(Double.self, forKey: .posY) ?? 0.44
+        posX = try c.decodeIfPresent(Double.self, forKey: .posX) ?? 0
+        posY = try c.decodeIfPresent(Double.self, forKey: .posY) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
     }
@@ -101,6 +119,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
 }
 
 package struct BoardRun: Codable, Equatable, Sendable, Identifiable {
+    package static let yesterday = "昨天全天（00:00–24:00）"
     package let id: String
     package var day: String
     package var environments, windows: [String]
@@ -129,7 +148,7 @@ package struct BoardRun: Codable, Equatable, Sendable, Identifiable {
 package struct BoardPinInput: Sendable {
     package var id: String?
     package var day, environment: String?
-    package var kind: BoardPinKind = .frontend
+    package var kind: BoardPinKind = .ux
     package var title = ""
     package var summary = ""
     package var metrics = [BoardMetric]()
@@ -161,9 +180,11 @@ package enum BoardClock {
         return cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
-    package static func daysBetween(_ older: String, and newer: String) -> Int {
-        guard let a = date(from: older), let b = date(from: newer) else { return 0 }
-        return max(0, Int((b.timeIntervalSince(a) / 86400).rounded()))
+    package static func shifted(_ day: String, by days: Int) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        guard let base = date(from: day), let moved = cal.date(byAdding: .day, value: days, to: base) else { return day }
+        return dayKey(moved)
     }
 
     package static func shortLabel(_ day: String, today: String) -> String {

@@ -4,290 +4,225 @@ import WorkbenchCore
 
 struct BoardCanvasView: View {
     let state: BoardState
-    let openPipeline: (String) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var draggingID: String?
-    @State private var dragOffset: CGSize = .zero
+    @Environment(Workspace.self) private var workspace
 
     var body: some View {
-        let entries = state.visibleCanvasEntries
-        let running = state.snapshot.activeRuns
-        let isEmptyDay = entries.isEmpty && running.isEmpty && !state.panorama
-
-        GeometryReader { geo in
-            ZStack {
-                BoardGridCanvas(entries: entries, size: geo.size)
-                    .allowsHitTesting(false)
-
-                if isEmptyDay {
-                    quietState
+        GeometryReader { area in
+            let entries = state.canvasEntries
+            let run = state.snapshot.inspection(day: state.selectedDay, environment: state.environment)
+            ZStack(alignment: .bottom) {
+                BoardPalette.canvas.overlay {
+                    Canvas { context, size in
+                        var grid = Path()
+                        for y in stride(from: 10, to: size.height, by: 21) {
+                            for x in stride(from: 10, to: size.width, by: 21) {
+                                grid.addEllipse(in: CGRect(x: x, y: y, width: 2, height: 2))
+                            }
+                        }
+                        context.fill(grid, with: .color(Theme.control.opacity(0.12)))
+                    }.allowsHitTesting(false)
+                }
+                if state.briefOpen || !entries.isEmpty || run?.status == "running" || run?.status == "failed" {
+                    ScrollView(.vertical) {
+                        ZStack(alignment: .topLeading) {
+                            if !state.briefOpen {
+                                BoardCards(state: state, entries: entries, viewport: area.size)
+                            }
+                            anchor(run).padding(.leading, 26).padding(.top, 24)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .id((state.selectedDay ?? "") + "|" + state.environment)
                 } else {
-                    ForEach(entries) { entry in
-                        pinItem(entry, in: geo.size)
-                    }
-                    ForEach(running) { run in
-                        runningPin(run, in: geo.size)
-                    }
-                    if entries.contains(where: { $0.effectiveStatus == .active }) {
-                        pipelineDock(entries: entries, in: geo.size)
-                    }
+                    quietState(width: area.size.width)
+                        .frame(maxHeight: .infinity)
                 }
-
-                VStack {
-                    Spacer()
-                    HStack(alignment: .bottom, spacing: 12) {
-                        if !isEmptyDay { legendBar }
-                        Spacer(minLength: 0)
-                        dayScrubber
-                        Spacer(minLength: 0)
-                        if !isEmptyDay { Color.clear.frame(width: 96, height: 1) }
-                    }
-                    .padding(.horizontal, 20).padding(.bottom, 16)
-                }
+                BoardDates(state: state).padding(.bottom, 18)
             }
         }
-        .background(BoardPalette.canvasBg)
     }
 
-    private func pinItem(_ entry: BoardPinEntry, in size: CGSize) -> some View {
-        let pin = entry.pin
-        let status = entry.effectiveStatus
-        let isDragging = draggingID == entry.id
-        let x = size.width * pin.posX + (isDragging ? dragOffset.width : 0)
-        let y = size.height * pin.posY + (isDragging ? dragOffset.height : 0)
-        let accent = status == .active ? BoardPalette.teal
-            : status == .done ? Theme.done
-            : status == .declined ? BoardPalette.quietMist
-            : entry.faded ? BoardPalette.quietMist
-            : pin.kind == .frontend ? BoardPalette.amber : BoardPalette.indigo
-        let opacity: Double = status == .declined ? 0.64 : entry.faded ? 0.72 : 1.0
-
-        return Button { state.openPin(entry.id) } label: {
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    PinAnchorGlyph(color: accent, dashed: status == .declined, glowing: status == .unread && !entry.faded)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if entry.faded {
-                            Text("\(entry.ageDays) 天未看 · 渐淡").ui(10.5, .regular, Theme.muted)
-                        } else if status == .declined {
-                            Text("已不同意 · \(pin.declinedReason.isEmpty ? "已记入避坑" : pin.declinedReason)")
-                                .ui(11, .regular, Theme.muted).lineLimit(1)
-                        }
-                        Text(pin.title).ui(12.5, status == .declined ? .regular : .semibold,
-                                           status == .declined || entry.faded ? Theme.control : Theme.ink)
-                            .lineLimit(1).frame(maxWidth: 196, alignment: .leading)
-                        if status == .active, let flow = entry.flow {
-                            Text(flow.statusLine).ui(10.5, .medium, Theme.done).lineLimit(1)
-                        } else if status != .declined && !entry.faded {
-                            let detail = pin.summary.isEmpty ? pin.environment : pin.environment + " · " + pin.summary
-                            Text("\(pin.kind.label) · \(detail)").ui(10.5, .regular, Theme.muted).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.horizontal, 11).padding(.vertical, 8)
-                .surfaceCard(radius: 10, edge: status == .unread && !entry.faded ? accent.opacity(0.35) : Theme.line)
-                .opacity(opacity)
+    private func anchor(_ run: BoardRun?) -> some View {
+        let status = workspace.agentName + " · " + inspectionStatus(run)
+        let failed = run?.status == "failed"
+        return HStack(spacing: 9) {
+            SpriteView(size: 24, poster: 0)
+            Text(status).ui(13, .regular, Theme.muted).lineLimit(1).scrollTargetFrame(status)
+            if failed {
+                ActionButton("选时段补采", icon: "plus", kind: .outline, height: 26) { state.toggle(.collector) }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).focusEffectDisabled()
-        .controlID("board-pin-" + entry.id)
-        .position(x: min(size.width - 125, max(125, x)), y: min(size.height - 96, max(54, y)))
-        .gesture(
-            DragGesture(minimumDistance: 8)
-                .onChanged { value in
-                    draggingID = entry.id
-                    dragOffset = value.translation
+        .controlID(failed ? "board-failed" : run?.status == "running" ? "board-inspecting" : "board-anchor")
+    }
+
+    private func inspectionStatus(_ run: BoardRun?) -> String {
+        guard let run else { return "自动守护中" }
+        if run.status == "running" { return "正在巡检…" }
+        if run.status == "failed" { return "巡检失败" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = BoardClock.zone
+        let time = calendar.dateComponents([.hour, .minute], from: run.finishedAt ?? run.startedAt)
+        return String(format: "%02d:%02d 巡检完成", time.hour ?? 0, time.minute ?? 0)
+    }
+
+    private func quietState(width: CGFloat) -> some View {
+        let day = state.selectedDay.map { BoardClock.shortLabel($0, today: "") } ?? "近 7 天"
+        let collecting = state.tool == .collector
+        let period = state.selectedDay == nil ? "近 7 天" : "当日"
+        let message = "\(workspace.agentName) 未在\(period)捕获明显异常或慢等待。"
+        return VStack(alignment: .leading, spacing: 15) {
+            SpriteView(size: 112, phase: .catchDrop, poster: 0.32)
+                .background {
+                    RadialGradient(colors: [BoardPalette.tint(.ux).opacity(0.24), .clear],
+                                   center: .center, startRadius: 36, endRadius: 114)
+                        .frame(width: 232, height: 232)
                 }
-                .onEnded { value in
-                    let nx = Double((size.width * pin.posX + value.translation.width) / max(1, size.width))
-                    let ny = Double((size.height * pin.posY + value.translation.height) / max(1, size.height))
-                    draggingID = nil
-                    dragOffset = .zero
-                    state.movePin(entry.id, x: nx, y: ny)
-                }
-        )
-    }
-
-    private func runningPin(_ run: BoardRun, in size: CGSize) -> some View {
-        VStack(spacing: 6) {
-            PinAnchorGlyph(color: BoardPalette.indigo, dashed: true, glowing: !reduced)
-            Text("Antigravity 正在收集并绘制概念图")
-                .ui(12, .medium, Theme.ink2)
-            Text(run.environments.joined(separator: "、") + " · " + run.windows.joined(separator: "、"))
-                .ui(10.5, .regular, Theme.muted).lineLimit(1)
+                .padding(.bottom, 26)
+            Text(day + " 风平浪静").ui(20, .semibold)
+            Text(message).ui(13.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
+                .scrollTargetFrame(message)
+            Text("自动守护中 · 明日 03:00 巡检").ui(12, .medium, Theme.ink2)
+                .padding(.horizontal, 10).padding(.vertical, 5).background(Theme.pill, in: Capsule())
+            ActionButton("选时段补采", icon: "plus", kind: .outline, height: 30) {
+                state.toggle(.collector)
+            }.controlID("board-quiet-collect").padding(.top, 5)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .surfaceCard(radius: 10, edge: BoardPalette.indigo.opacity(0.35))
-        .position(x: size.width * 0.52, y: size.height * 0.72)
-    }
-
-    private func pipelineDock(entries: [BoardPinEntry], in size: CGSize) -> some View {
-        let firstTask = entries.first { $0.effectiveStatus == .active }?.pin.linkedTaskID ?? ""
-        return Button { openPipeline(firstTask) } label: {
-            VStack(spacing: 4) {
-                ForEach(["交", "付", "流", "水", "线"], id: \.self) { ch in
-                    Text(ch).ui(11.5, .medium, Theme.ink2)
-                }
-                Image(systemName: "arrow.up.right").ui(10, .semibold, Theme.control).padding(.top, 2)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 12)
-            .floatingPanel(radius: 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusEffectDisabled()
-        .controlID("board-pipeline-dock")
-        .position(x: size.width - 24, y: size.height * 0.54)
-    }
-
-    private var quietState: some View {
-        VStack(spacing: 14) {
-            QuietRippleGraphic().frame(width: 150, height: 150).allowsHitTesting(false)
-            Text(BoardClock.shortLabel(state.selectedDay, today: state.snapshot.today) + "风平浪静")
-                .ui(18, .semibold, Theme.ink)
-            Text("当日\(state.snapshot.environments.joined(separator: "与"))运行平稳，未捕获明显报错、异常慢等待或操作卡点。")
-                .ui(12.5, .regular, Theme.control).multilineTextAlignment(.center).frame(maxWidth: 420)
-            HStack(spacing: 6) {
-                Capsule().fill(BoardPalette.teal).frame(width: 7, height: 7)
-                Text("定时采集正常 · 下次自动推送 明日 03:00").ui(11.5, .medium, Theme.control)
-            }
-            .padding(.horizontal, 12).frame(height: 26).surfaceCard(radius: 13)
-            HStack(spacing: 10) {
-                ActionButton("选几个时段立刻补采", icon: "plus", kind: .outline) {
-                    state.collectorOpen = true
-                }.controlID("board-quiet-collect")
-                ActionButton("去「往期沉淀」翻阅历史 →", kind: .ghost) {
-                    state.tab = 1
-                }.controlID("board-quiet-archive")
-            }.padding(.top, 4)
-        }
-        .padding(.bottom, 36)
-    }
-
-    private var legendBar: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            legendItem(BoardPalette.amber, "前端 UI")
-            legendItem(BoardPalette.indigo, "后端 Bug")
-            legendItem(BoardPalette.teal, "流向交付")
-            legendItem(BoardPalette.quietMist, "未看渐淡")
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .floatingPanel(radius: 10)
-    }
-
-    private func legendItem(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 6) {
-            Capsule().fill(color).frame(width: 7, height: 7)
-            Text(text).ui(11, .regular, Theme.control)
-        }
-    }
-
-    private var dayScrubber: some View {
-        let days = state.snapshot.recentDays(count: 5, now: state.now)
-        return HStack(spacing: 4) {
-            ActionButton("", icon: "chevron.left") { state.stepDay(-1) }.controlLabel("前一天")
-            ForEach(days) { item in
-                let active = !state.panorama && state.selectedDay == item.day
-                Button { state.selectDay(item.day) } label: {
-                    HStack(spacing: 4) {
-                        Text(item.label).ui(12, active ? .semibold : .regular, active ? Theme.ink : Theme.control)
-                        if item.unreadCount > 0 && !active {
-                            Capsule().fill(BoardPalette.amber).frame(width: 5, height: 5)
-                        }
-                    }
-                    .padding(.horizontal, 9).frame(height: 26)
-                    .insetWell(radius: 6, color: active ? Theme.selection : .clear)
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain).focusEffectDisabled()
-            }
-            ActionButton("", icon: "chevron.right") { state.stepDay(1) }
-                .disabled(state.selectedDay >= state.snapshot.today).controlLabel("后一天")
-            Hairline(axis: .vertical).frame(height: 14).padding(.horizontal, 4)
-            Button { state.panorama.toggle() } label: {
-                Text("近 7 天全景").ui(12, state.panorama ? .semibold : .regular, state.panorama ? Theme.ink : Theme.control)
-                    .padding(.horizontal, 9).frame(height: 26)
-                    .insetWell(radius: 6, color: state.panorama ? Theme.selection : .clear)
-            }.buttonStyle(.plain).focusEffectDisabled().controlID("board-panorama")
-        }
-        .padding(.horizontal, 8).frame(height: 36).floatingPanel(radius: 10)
+        .frame(width: min(370, width - 410), alignment: .leading)
+        .padding(.trailing, collecting ? min(368, width - 396) : 0)
+        .padding(.bottom, 44).controlID("board-quiet")
     }
 }
 
-private struct PinAnchorGlyph: View {
-    let color: Color
-    let dashed: Bool
-    let glowing: Bool
+private struct BoardDates: View {
+    let state: BoardState
 
     var body: some View {
-        Canvas { ctx, size in
-            let mid = CGPoint(x: size.width / 2, y: size.height / 2)
-            if glowing {
-                let halo = Path(ellipseIn: CGRect(x: mid.x - 10, y: mid.y - 10, width: 20, height: 20))
-                ctx.fill(halo, with: .color(color.opacity(0.18)))
-            }
-            let core = Path(ellipseIn: CGRect(x: mid.x - 5.5, y: mid.y - 5.5, width: 11, height: 11))
-            if dashed {
-                ctx.stroke(core, with: .color(color.opacity(0.85)),
-                           style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2.2]))
-            } else {
-                ctx.fill(core, with: .color(color))
+        let today = state.snapshot.today
+        let day = state.selectedDay ?? today
+        let days = state.snapshot.recentDays(including: day)
+        let titles = days.map { BoardClock.shortLabel($0, today: today) } + ["近 7 天"]
+        let selection = Binding<Int>(get: {
+            state.selectedDay.flatMap { days.firstIndex(of: $0) } ?? days.count
+        }, set: { index in
+            state.selectDay(index < days.count ? days[index] : nil)
+        })
+        HStack(spacing: 2) {
+            ActionButton("", icon: "chevron.left") {
+                state.selectDay(BoardClock.shifted(day, by: -1))
+            }.controlLabel("前一天")
+            InsetSeg(items: titles, selected: selection) { index in
+                if index == days.count {
+                    ActionButton("", icon: "chevron.right") {
+                        state.selectDay(BoardClock.shifted(day, by: 1))
+                    }.controlLabel("后一天").disabled(day >= today)
+                    Hairline(axis: .vertical, color: Theme.line).frame(height: 14).padding(.horizontal, 5)
+                }
             }
         }
-        .frame(width: 22, height: 22).accessibilityHidden(true)
+        .padding(5).insetWell(radius: 11, color: Theme.pill)
+        .hairline(radius: 11).controlID("board-dates")
     }
 }
 
-private struct BoardGridCanvas: View {
+private struct BoardCards: View {
+    let state: BoardState
     let entries: [BoardPinEntry]
-    let size: CGSize
-
-    private static let tile: CGImage? = {
-        let side = 48
-        let space = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.setFillColor(red: 0.831, green: 0.847, blue: 0.875, alpha: 0.55)
-        ctx.fillEllipse(in: CGRect(x: 22, y: 22, width: 4, height: 4))
-        return ctx.makeImage()
-    }()
+    let viewport: CGSize
+    @State private var frames = [String: CGRect]()
 
     var body: some View {
-        ZStack {
-            if let tile = Self.tile {
-                Image(decorative: tile, scale: 2).resizable(resizingMode: .tile)
-            }
-            let active = entries.filter { $0.effectiveStatus == .active }
-            if !active.isEmpty {
-                Canvas { ctx, canvasSize in
-                    let dock = CGPoint(x: canvasSize.width - 42, y: canvasSize.height * 0.54)
-                    for item in active {
-                        let start = CGPoint(x: canvasSize.width * item.pin.posX + 90, y: canvasSize.height * item.pin.posY)
-                        var curve = Path()
-                        curve.move(to: start)
-                        curve.addCurve(to: dock,
-                                       control1: CGPoint(x: (start.x + dock.x) * 0.52, y: start.y),
-                                       control2: CGPoint(x: (start.x + dock.x) * 0.62, y: dock.y))
-                        ctx.stroke(curve, with: .color(BoardPalette.teal.opacity(0.58)),
-                                   style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                    }
+        let placement = BoardPlacement(viewport: viewport, count: entries.count)
+        BoardCardLayout(placement: placement, pins: entries.map(\.pin)) {
+            ForEach(entries) { entry in
+                BoardCanvasCard(entry: entry) {
+                    state.openPin(entry.id)
+                } drop: { translation in
+                    guard let frame = frames[entry.id] else { return }
+                    let others = frames.compactMap { $0.key == entry.id ? nil : $0.value }
+                    state.movePin(entry.id, to: placement.drop(frame, translation: translation, among: others))
                 }
             }
+        }
+        .coordinateSpace(name: "board-content")
+        .onPreferenceChange(BoardFrames.self) { frames = $0 }
+    }
+}
+
+private struct BoardFrames: PreferenceKey {
+    static let defaultValue = [String: CGRect]()
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, rect in rect }
+    }
+}
+
+private struct BoardCardLayout: Layout {
+    let placement: BoardPlacement
+    let pins: [BoardPin]
+
+    func makeCache(subviews: Subviews) -> [CGRect] { [] }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGRect]) -> CGSize {
+        let sizes = subviews.enumerated().map { i, item in
+            let width = placement.width(for: pins[i])
+            let height = item.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            return CGSize(width: width, height: ceil(height))
+        }
+        cache = placement.frames(pins: pins, sizes: sizes)
+        let end = (cache.map(\.maxY).max() ?? 0) + BoardPlacement.bottom
+        return CGSize(width: placement.viewport.width, height: max(end, placement.viewport.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGRect]) {
+        for (item, frame) in zip(subviews, cache) {
+            item.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: .init(frame.size))
         }
     }
 }
 
-private struct QuietRippleGraphic: View {
+private struct BoardCanvasCard: View {
+    let entry: BoardPinEntry
+    let open: () -> Void
+    let drop: (CGSize) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var drag: CGSize = .zero
+
     var body: some View {
-        Canvas { ctx, size in
-            let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            for r: CGFloat in [18, 36, 54, 70] {
-                let ring = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                ctx.stroke(ring, with: .color(BoardPalette.gridMark.opacity(0.75 - Double(r) / 140)),
-                           style: StrokeStyle(lineWidth: 0.9))
-            }
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)),
-                     with: .color(BoardPalette.quietMist))
+        VStack(alignment: .leading, spacing: 14) {
+            let title = entry.pin.title
+            ViewThatFits(in: .horizontal) {
+                Text(title).fixedSize()
+                if let comma = title.firstIndex(of: "，") {
+                    Text(title[..<comma] + "\n" + title[title.index(after: comma)...]).fixedSize()
+                }
+                Text(title).fixedSize(horizontal: false, vertical: true)
+            }.ui(15, .semibold).lineSpacing(3)
+            BoardLabels(entry: entry, limit: entry.deliveryLabel == nil ? 3 : 2, showDelivery: true)
         }
+        .padding(17)
+        .frame(maxWidth: .infinity, minHeight: 134, alignment: .leading)
+        .boardSurface(entry.pin.kind)
+        .controlID("board-pin-" + entry.id)
+        .accessibilityAddTraits(.isButton).accessibilityAction { open() }
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .onChanged { value in
+                let delta = value.translation
+                if drag != .zero || hypot(delta.width, delta.height) >= 4 { drag = delta }
+            }
+            .onEnded { value in
+                guard drag != .zero else { open(); return }
+                withAnimation(reduced ? nil : .spring(duration: 0.27, bounce: 0.12)) {
+                    drag = .zero
+                    drop(value.translation)
+                }
+            })
+        .offset(drag)
+        .background {
+            GeometryReader { area in
+                Color.clear.preference(key: BoardFrames.self, value: [entry.id: area.frame(in: .named("board-content"))])
+            }
+        }
+        .zIndex(drag == .zero ? 0 : 1)
     }
 }

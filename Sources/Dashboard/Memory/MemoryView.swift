@@ -53,8 +53,8 @@ struct MemoryBoardView: View {
         return HStack(spacing: 6) {
             Text(app.name).ui(12.5, .semibold).lineLimit(1)
                 .help(app.name + " · " + MemoryState.size(app.bytes))
-            TracklessSeg(items: ["子进程", "全部应用"], selected: $state.table,
-                         counts: [app.processes.count, nil], compact: true)
+            InsetSeg(items: ["子进程", "全部应用"], selected: $state.table,
+                     counts: [app.processes.count, nil], compact: true)
             Spacer(minLength: 0)
             ActionButton("复制路径") {
                 NSPasteboard.general.clearContents()

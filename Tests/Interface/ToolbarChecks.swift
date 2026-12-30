@@ -4,6 +4,60 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    func checkInsetSegments(_ folder: URL?) async throws {
+        let model = Scenes.make()
+        let controller = DashboardWindow(model)
+        let window = controller.window
+        defer { window.close() }
+        controller.show(activate: false)
+        window.makeKey()
+        Capture.isolatePointer(in: window)
+        try await Capture.settle(window)
+        guard let view = window.contentView else { throw Problem("No dashboard") }
+        func check(_ selected: String, _ other: String, _ name: String) throws {
+            let active = try headerFrame(window, selected)
+            let idle = try headerFrame(window, other)
+            let image = try Capture.raster(view)
+            var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
+            func sample(_ x: CGFloat, _ y: CGFloat, _ expected: [Int]) throws {
+                image.getPixel(&pixel, atX: Int(2 * x), y: Int(2 * y))
+                try require(zip(pixel, expected).allSatisfy { abs($0 - $1) <= 1 },
+                            "\(name) · \(selected) at \(x),\(y) read \(pixel), expected \(expected)")
+            }
+            try require(active.height == 24 && active.midY == idle.midY, "Inconsistent segment dimensions")
+            try sample(active.midX, active.minY + 2, [255, 255, 255])
+            try sample(active.midX, active.minY - 1, [241, 241, 244])
+            try sample(idle.midX, idle.minY + 2, [241, 241, 244])
+            if let folder, let root = view.superview { try Capture.save(root, folder, "tabs-" + name) }
+        }
+
+        try await Capture.click(window, "今日时段")
+        try require(model.token.forecastView == 1, "Forecast segment missed")
+        try check("今日时段", "累计走势", "token")
+        model.token.position.scrollTo(id: "ranking", anchor: .top)
+        try await Capture.settle(window)
+        try await Capture.click(window, "按客户端")
+        try require(model.token.detailTab == 1, "Breakdown segment missed")
+        try check("按客户端", "按模型", "breakdown")
+        model.token.position.scrollTo(id: "lenses", anchor: .top)
+        try await Capture.settle(window)
+        try await Capture.click(window, "用量结构与帕累托")
+        model.token.position.scrollTo(id: "lenses", anchor: .top)
+        try await Capture.settle(window)
+        try await Capture.click(window, "帕累托集中度")
+        try require(model.token.structureTab == 1, "Insight segment missed")
+        try check("帕累托集中度", "用量构成", "lenses")
+        try await Capture.click(window, ["page-\(Page.accounts.rawValue)", "卡片", "列表"])
+        try require(model.accounts.layout == 0, "Account list segment missed")
+        try check("列表", "卡片", "accounts")
+        try await Capture.click(window, ["page-\(Page.pipeline.rawValue)", "时间线", "交付总览"])
+        try check("交付总览", "时间线", "pipeline")
+        try await Capture.click(window, ["page-\(Page.memory.rawValue)", "全部应用", "子进程"])
+        try require(model.memory.table == 0 && model.memory.rows.count == 9, "Process count or segment lost")
+        try check("子进程", "全部应用", "memory")
+        print("PASS Segments · real tab clicks and 2× track, thumb and inactive surface samples")
+    }
+
     func headerFrame(_ window: NSWindow, _ id: String) throws -> CGRect {
         guard let rect = Capture.frame(window, id) else { throw Problem("Missing toolbar item \(id)") }
         return rect
@@ -25,7 +79,7 @@ extension InterfaceChecks {
         for (label, rect) in zip(titles, tabs) {
             let font = NSFont.systemFont(ofSize: compact ? 11.5 : 12.5, weight: .semibold)
             let text = (label as NSString).size(withAttributes: [.font: font]).width
-            try require(rect.width >= text + 10 && rect.height == 27, "Clipped \(label)")
+            try require(rect.width >= text + 10 && rect.height == 24, "Clipped \(label)")
         }
         return tabs
     }
@@ -36,9 +90,9 @@ extension InterfaceChecks {
         model.navigate(.pipeline)
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { window.close(); if NSApp.isActive { previous?.activate() } }
-        controller.show(activate: true)
+        defer { window.close() }
+        controller.show(activate: false)
+        window.makeKey()
         Capture.isolatePointer(in: window)
 
         let titles = DeliveryTab.allCases.map(\.title)

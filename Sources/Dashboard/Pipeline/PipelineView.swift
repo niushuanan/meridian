@@ -70,8 +70,8 @@ private struct FactoryToolbar: View {
     var body: some View {
         let items = state.items
         HStack(spacing: compact ? 5 : 9) {
-            TracklessSeg(items: DeliveryTab.allCases.map(\.title), selected: $state.tab.choiceIndex,
-                         compact: compact, height: 27, filled: true)
+            InsetSeg(items: DeliveryTab.allCases.map(\.title), selected: $state.tab.choiceIndex,
+                     compact: compact)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 forState(.needsYou, "等你拍板", items.count { $0.state == .needsYou })

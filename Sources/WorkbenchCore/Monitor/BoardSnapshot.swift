@@ -1,125 +1,119 @@
 import Foundation
 import Instrument
 
-package struct BoardFlowLink: Equatable, Sendable {
-    package let taskID, stageLabel, statusLine: String
-    package let progress: Int
-    package let done: Bool
-    package let sources: [WorkSource]
-}
-
-package struct BoardDayTab: Equatable, Sendable, Identifiable {
-    package var id: String { day }
-    package let day, label: String
-    package let unreadCount, totalCount: Int
-}
-
 package struct BoardPinEntry: Equatable, Sendable, Identifiable {
     package var id: String { pin.id }
-    package let pin: BoardPin
-    package let ageDays: Int
-    package let flow: BoardFlowLink?
-    package var faded: Bool { pin.status == .unread && ageDays >= 2 }
-    package var settled: Bool { pin.status == .unread && ageDays >= 7 }
-    package var effectiveStatus: BoardPinStatus {
-        if let flow, flow.done { return .done }
-        return pin.status
+    package var pin: BoardPin
+    package var progress: Int?
+    package var workState: WorkState?
+    package var status: BoardPinStatus { workState == .done ? .done : pin.status }
+
+    package var deliveryLabel: String? {
+        guard !pin.linkedTaskID.isEmpty, status == .active || status == .done else { return nil }
+        if status == .done { return "已完成" }
+        if let workState, workState != .working { return workState.label }
+        return progress.map { "处理中 \($0)%" } ?? "处理中"
+    }
+
+    // Keep source values and units intact. A short summary can supply missing metrics.
+    package func labels(limit: Int) -> [String] {
+        var result = [String]()
+        func include(_ value: String) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !result.contains(trimmed) { result.append(trimmed) }
+        }
+        include(pin.environment)
+        for metric in pin.metrics where result.count < limit {
+            let label = metric.value + " " + metric.label
+            include(label.count <= 18 || limit > 3 ? label : metric.value)
+        }
+        if result.count < limit {
+            for part in pin.summary.split(whereSeparator: { "·，；\n".contains($0) }) where result.count < limit {
+                let label = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                if label.count <= 18, !pin.metrics.contains(where: { label.contains($0.value) }) { include(label) }
+            }
+        }
+        return result
     }
 }
 
 package struct BoardSnapshot: Equatable, Sendable {
-    package let today: String
-    package let entries: [BoardPinEntry]
-    package let runs: [BoardRun]
-    package let seenWelcomeDay: String
-    package let configuredEnvironments: [String]
-    package let unreadCount: Int
+    package let today, weekStart: String
+    package var entries: [BoardPinEntry]
+    package var runs: [BoardRun]
+    package var seenWelcomeDay: String
+    package var configuredEnvironments: [String]
 
-    package init(pins: [BoardPin], runs: [BoardRun], workItems: [WorkItem],
-                 seenWelcomeDay: String = "", configuredEnvironments: [String] = ["线上主站", "客户集群"],
+    package init(pins: [BoardPin], runs: [BoardRun], latest: [WorkEvent] = [],
+                 seenWelcomeDay: String = "", configuredEnvironments: [String] = [],
                  now: Date = Date()) {
-        let day = BoardClock.dayKey(now)
-        today = day
+        today = BoardClock.dayKey(now)
+        weekStart = BoardClock.shifted(today, by: -6)
         self.runs = runs
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
-        let built: [BoardPinEntry] = pins.map { pin in
-            let age = BoardClock.daysBetween(pin.day, and: day)
-            let linked = pin.linkedTaskID.isEmpty ? nil : workItems.first { $0.id == pin.linkedTaskID }
-            let flow = linked.map { item in
-                let latest = item.latest
-                let line: String
-                if item.state == .done { line = "已合入上线" }
-                else if latest.stage == .verify { line = "测试站实测 \(latest.progress)%" }
-                else if latest.client == .codex { line = "Codex 开发中 \(latest.progress)%" }
-                else { line = "\(latest.client.name) · \(latest.stage.label) \(latest.progress)%" }
-                return BoardFlowLink(taskID: item.id, stageLabel: latest.stage.label, statusLine: line,
-                                     progress: latest.progress, done: item.state == .done, sources: item.sources)
-            }
-            return BoardPinEntry(pin: pin, ageDays: age, flow: flow)
+        // Updating a position changes the ledger timestamp, never the layout order.
+        entries = pins.sorted {
+            if $0.day != $1.day { return $0.day > $1.day }
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id < $1.id
+        }.map { pin in
+            let event = pin.linkedTaskID.isEmpty ? nil : latest.first { $0.taskID == pin.linkedTaskID }
+            return BoardPinEntry(pin: pin, progress: event?.progress, workState: event?.state)
         }
-        entries = built
-        unreadCount = built.count { $0.effectiveStatus == .unread && !$0.settled }
     }
 
-    package var unreadToday: [BoardPinEntry] {
-        entries.filter { $0.pin.day == today && $0.effectiveStatus == .unread }
+    package var unreadCount: Int {
+        entries.count { $0.status == .unread && $0.pin.day >= weekStart }
     }
 
     package var shouldShowWelcome: Bool {
-        !unreadToday.isEmpty && seenWelcomeDay != today
-    }
-
-    package var activeRuns: [BoardRun] {
-        runs.filter { $0.status == "running" }
+        seenWelcomeDay != today && entries.contains { $0.pin.day == today && $0.status == .unread }
     }
 
     package var environments: [String] {
         var list = configuredEnvironments
-        for entry in entries where !list.contains(entry.pin.environment) {
+        for entry in entries where !entry.pin.environment.isEmpty && !list.contains(entry.pin.environment) {
             list.append(entry.pin.environment)
         }
         return list
     }
 
-    package func recentDays(count: Int = 5, now: Date = Date()) -> [BoardDayTab] {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = BoardClock.zone
-        return (0..<count).reversed().compactMap { offset in
-            guard let date = cal.date(byAdding: .day, value: -offset, to: now) else { return nil }
-            let day = BoardClock.dayKey(date)
-            let dayEntries = entries.filter { $0.pin.day == day }
-            let unread = dayEntries.count { $0.effectiveStatus == .unread }
-            return BoardDayTab(day: day, label: BoardClock.shortLabel(day, today: today),
-                               unreadCount: unread, totalCount: dayEntries.count)
+    package func recentDays(including selected: String) -> [String] {
+        let first = min(selected, BoardClock.shifted(today, by: -4))
+        return (0..<5).map { BoardClock.shifted(first, by: $0) }
+    }
+
+    private func includes(_ date: String, day: String?) -> Bool {
+        if let day { return date == day }
+        return date >= weekStart && date <= today
+    }
+
+    package func canvasEntries(day: String?, environment: String) -> [BoardPinEntry] {
+        entries.filter { entry in
+            let pin = entry.pin
+            return entry.status != .declined && (environment.isEmpty || pin.environment == environment)
+                && includes(pin.day, day: day)
         }
     }
 
-    package func canvasEntries(day: String?, panorama: Bool, kind: BoardPinKind?, environment: String?) -> [BoardPinEntry] {
-        entries.filter { item in
-            if let kind, item.pin.kind != kind { return false }
-            if let environment, !environment.isEmpty, item.pin.environment != environment { return false }
-            if panorama {
-                return item.ageDays <= 6 && (item.effectiveStatus != .done || item.ageDays <= 1)
+    package func inspection(day: String?, environment: String) -> BoardRun? {
+        var latest: BoardRun?
+        var failure: BoardRun?
+        var completed = [String: [String]]()
+        // Newest first. A successful retry clears a failure only for the same day and environment.
+        for run in runs where includes(run.day, day: day) {
+            guard environment.isEmpty || run.environments.contains(environment) else { continue }
+            if run.status == "running" { return run }
+            if latest == nil { latest = run }
+            if failure != nil { continue }
+            if run.status == "done" {
+                completed[run.day, default: []].append(contentsOf: run.environments)
+            } else if run.status == "failed" {
+                let targets = environment.isEmpty ? run.environments : [environment]
+                if targets.contains(where: { completed[run.day]?.contains($0) != true }) { failure = run }
             }
-            let target = day ?? today
-            return item.pin.day == target
         }
-    }
-
-    package var completedArchive: [BoardPinEntry] {
-        entries.filter { $0.effectiveStatus == .done }
-    }
-
-    package var fadedArchive: [BoardPinEntry] {
-        entries.filter { $0.effectiveStatus == .unread && $0.ageDays >= 2 }
-    }
-
-    package var declinedArchive: [BoardPinEntry] {
-        entries.filter { $0.effectiveStatus == .declined }
-    }
-
-    package var lastCompletedRun: BoardRun? {
-        runs.first { $0.status == "done" }
+        return failure ?? latest
     }
 }
