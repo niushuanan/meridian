@@ -176,7 +176,10 @@ import WorkbenchCore
             lastPipelineTick = now
             delivery.now = now
         }
-        if page == .board { board.refreshSchedule(ifChanged: true) }
+        if page == .board {
+            board.refreshSchedule(ifChanged: true)
+            await board.checkPendingReceipts()
+        }
         if page == .memory { memory.sample() }
         else { memory.readBadge() }
         if page == .accounts || !accounts.pending.isEmpty || now.timeIntervalSince(lastCheck) >= 15 {

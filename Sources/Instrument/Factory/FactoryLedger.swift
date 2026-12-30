@@ -41,6 +41,11 @@ package struct FactoryLedger: Sendable {
             """, afterSeq: afterSeq)
     }
 
+    package func history(for taskID: String) throws -> [WorkEvent] {
+        guard hasLedger else { return [] }
+        return try FactoryConnection(file, writing: false).history(for: taskID)
+    }
+
     package func latest(for taskIDs: [String]) throws -> [WorkEvent] {
         guard !taskIDs.isEmpty, hasLedger else { return [] }
         let db = try FactoryConnection(file, writing: false)

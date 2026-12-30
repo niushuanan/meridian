@@ -92,6 +92,7 @@ extension Core {
         let reopened = try board.verify(id: pin.id, cleared: false)
         try require(reopened.status == .unread && reopened.linkedTaskID.isEmpty && reopened.conversationID.isEmpty
                     && reopened.verificationNote.contains("复发"), "Explicit recurrence did not reopen the card")
+        try await checkRecipientHistory(sample, dispatch: dispatch, board: board, factory: factory)
 
         try sample.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET killed=1")
         let fallback = routing.resolve(plan, defaultWorkspace: "")
@@ -123,7 +124,7 @@ extension Core {
         equal(try factory.latest(for: [pending.taskID]).map(\.source.conversation), ["new-conversation"])
         let duplicate = try await dispatch.checkReceipt(for: pending)
         equal(duplicate, next)
-        equal(try factory.histories().filter { $0.first?.taskID == pending.taskID }.first?.count, 1)
+        equal(try factory.history(for: pending.taskID).count, 1)
         equal(try FileManager.default.contentsOfDirectory(atPath: queue.path), [])
         async let collection = boardReply(bridge, conversation: "inspection")
         let run = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [])
@@ -133,6 +134,65 @@ extension Core {
         try RouterScope(folders: []).save(profile: profile)
         equal(try routing.options(), [])
         try require(routing.resolve(plan, defaultWorkspace: "").error != nil, "Disabled directory accepted")
+    }
+
+    private func checkRecipientHistory(_ sample: ContextFixture, dispatch: BoardDispatcher,
+                                       board: BoardLedger, factory: FactoryLedger) async throws {
+        let bridge = DesktopBridge(profile: sample.profile)
+        for (mode, ok, expected) in [("agentapi-new", false, ""), ("conversation-service", false, ""),
+                                     ("", false, sample.ag), ("conversation-service", true, "")] {
+            var input = BoardPinInput()
+            input.title = "核对接收端打卡"
+            input.route = BoardRoutePlan(workspace: sample.folder.path, conversationID: expected)
+            var pin = try board.add(input)
+            var update = WorkUpdate()
+            update.title = input.title
+            update.project = "画板"
+            update.client = .antigravity
+            if !expected.isEmpty {
+                update.conversation = expected
+                let previous = try factory.append(update)
+                pin = try board.update(pin.id) { $0.linkedTaskID = previous.taskID }
+            }
+            let pending: BoardPendingDispatch
+            do {
+                _ = try await dispatch.dispatchExecuteVerified(pin: pin, userNote: "保留现场", receiptTimeout: .zero)
+                preconditionFailure("Accepted before delivery")
+            } catch let waiting as BoardPendingDispatch { pending = waiting }
+            let request = bridge.queueFile(pending.requestID)
+            let conversation = expected.isEmpty ? UUID().uuidString.lowercased() : expected
+            if mode.isEmpty {
+                try FileManager.default.removeItem(at: request)
+            } else {
+                let sent = try await boardReply(bridge.directory, conversation: ok ? conversation : "", ok: ok, mode: mode)
+                equal(object(sent)?.text("taskId"), pending.taskID)
+            }
+            update.id = pending.taskID
+            if !ok {
+                update.client = expected.isEmpty ? .codex : .antigravity
+                update.conversation = expected.isEmpty ? sample.codex : "another-thread"
+                try factory.append(update)
+                do { _ = try await dispatch.checkReceipt(for: pending); preconditionFailure("Unrelated check-in matched") }
+                catch let waiting as BoardPendingDispatch { equal(waiting.requestID, pending.requestID) }
+                equal(try board.pin(id: pin.id), pin)
+            }
+            update.client = .antigravity
+            update.conversation = conversation
+            let received = try factory.append(update)
+            update.client = .codex
+            update.conversation = sample.codex
+            update.progress = 72
+            update.stage = .code
+            let handoff = try factory.append(update)
+            let receipt = try await dispatch.checkReceipt(for: pending)
+            equal(receipt.conversationID, conversation)
+            equal(receipt.action, expected.isEmpty ? "new" : "send")
+            let saved = try board.pin(id: pin.id)!
+            equal(saved.status, .active)
+            equal([saved.linkedTaskID, saved.conversationID, saved.userNote], [pending.taskID, conversation, "保留现场"])
+            equal(Array(try factory.history(for: pending.taskID).suffix(2)), [received, handoff])
+            equal(try FileManager.default.contentsOfDirectory(atPath: request.deletingLastPathComponent().path), [])
+        }
     }
 
     private func checkQueuedDispatch(_ sample: ContextFixture, dispatch: BoardDispatcher, board: BoardLedger) async throws {

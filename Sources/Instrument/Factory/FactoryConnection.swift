@@ -63,6 +63,12 @@ final class FactoryConnection {
         }
     }
 
+    func history(for taskID: String) throws -> [WorkEvent] {
+        var rows = [WorkEvent]()
+        try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [taskID]) { event, _ in rows.append(event) }
+        return rows
+    }
+
     func histories(_ sql: String, afterSeq: Int64? = nil) throws -> [[WorkEvent]] {
         var groups = [[WorkEvent]]()
         try events(sql, afterSeq.map { [String($0)] } ?? []) { event, _ in
@@ -130,10 +136,7 @@ final class FactoryConnection {
                 sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
             }
         }
-        var history = [WorkEvent]()
-        if let id = try openTask(update, checkout: checkout) {
-            try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [id]) { event, _ in history.append(event) }
-        }
+        let history = try openTask(update, checkout: checkout).map { try self.history(for: $0) } ?? []
         if closing && history.isEmpty { throw Problem("没有这项任务，请用 work list 看一下任务 ID。") }
         if var last = history.last, last.state == .done {
             guard update.state == .done else { throw Problem("这项任务已经收工了。开新任务时请省略 --id。") }
