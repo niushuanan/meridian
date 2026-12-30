@@ -1,6 +1,22 @@
 import Foundation
 import Instrument
 
+extension WorkbenchConfig {
+    package func edited(_ edit: (inout Self) throws -> Void) rethrows -> Self {
+        var next = self
+        try edit(&next)
+        guard projects != next.projects else { return next }
+        let names = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0.name) })
+        for i in next.projects.indices {
+            let project = next.projects[i]
+            guard let name = names[project.id], !name.isEmpty, name != project.name,
+                  !project.aliases.contains(name) else { continue }
+            next.projects[i].aliases.append(name)
+        }
+        return next
+    }
+}
+
 package struct ConfigStore: Sendable {
     package let profile, root: URL
     package var file: URL { source.url }
@@ -60,8 +76,7 @@ package struct ConfigStore: Sendable {
                 guard resetAll, file.exists else { throw error }
                 old = WorkbenchConfig()
             }
-            var next = old
-            try edit(&next)
+            let next = try old.edited(edit)
             try ConfigPatch.validate(next)
             guard !dryRun, resetAll || !file.exists || old != next else { return next }
             let data = try JSONEncoder().encode(next)

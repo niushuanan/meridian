@@ -167,16 +167,25 @@ extension InterfaceChecks {
     private func checkSidebarPreference() throws {
         let suite = UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
-        defer { prefs.removePersistentDomain(forName: suite) }
+        let store = ConfigStore(profile: URL.currentDirectory().appending(path: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: store.profile) }
         func reopen() -> Workspace {
-            Workspace(profile: nil, root: FileManager.default.temporaryDirectory, preferences: prefs)
+            Workspace(profile: store.profile, root: store.root, preferences: prefs)
         }
+        try store.update { $0.home = "settings" }
+        prefs.set("旧助手", forKey: "agentDisplayName")
         reopen().sidebarCollapsed = true
+        try require(try store.load().agentDisplayName == "旧助手" && prefs.object(forKey: "agentDisplayName") == nil,
+                    "未将旧名称一次性迁入配置")
         let sample = Workspace(profile: nil, root: nil, preferences: prefs)
         try require(!sample.sidebarCollapsed && reopen().sidebarCollapsed, "Preferences missing or leaking into sample")
         reopen().sidebarCollapsed = false
         try require(!reopen().sidebarCollapsed, "Expanded state did not persist")
         let live = reopen()
+        try require(live.page == .settings && !live.visiblePrimaryPages.isEmpty, "设置首页被侧栏覆盖")
+        try store.apply(Data(#"{"agentDisplayName":"我的助手"}"#.utf8))
+        live.config.reload()
+        try require(live.title(for: .agent) == "我的助手", "CLI 改名未同步")
         live.agentNameDraft = "  小助手  "
         live.saveAgentName()
         sample.agentNameDraft = String(repeating: "云", count: 24)

@@ -15,7 +15,6 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var workflow = WorkflowConfig()
     var agents = [AgentProfile]()
     var projects = [ProjectRule]()
-    @ObservationIgnored var sourceProjects: (rules: [ProjectRule], events: [[WorkEvent]])?
     @ObservationIgnored var skillCheck: Task<Void, Never>?
     @ObservationIgnored var skillsDirty = true
     @ObservationIgnored private var subscriptions = [NSObjectProtocol]()
@@ -33,7 +32,6 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         get { snapshot }
         set {
             let oldValue = snapshot
-            sourceProjects = nil
             snapshot = newValue
             if visible && windowVisible { spriteClock.record(oldValue.tasks, data.tasks) }
             summary = nil

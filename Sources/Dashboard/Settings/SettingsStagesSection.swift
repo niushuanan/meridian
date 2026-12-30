@@ -5,6 +5,25 @@ struct SettingsStagesSection: View {
     let config: ConfigState
     let columns: Bool
     private var workflow: WorkflowConfig { config.value.workflow }
+    @State private var draft: StageDefinition?
+
+    private var preview: WorkflowConfig {
+        var value = workflow
+        guard let draft else { return value }
+        if value.outside?.id == draft.id { value.outside = draft }
+        else if let i = value.stages.firstIndex(where: { $0.id == draft.id }) { value.stages[i] = draft }
+        return value
+    }
+
+    private func previewName(_ stage: StageDefinition) -> (String?) -> Void {
+        { name in
+            draft = name.map { text in
+                var item = stage
+                item.name = text
+                return item
+            }
+        }
+    }
 
     var body: some View {
         let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
@@ -25,7 +44,7 @@ struct SettingsStagesSection: View {
                 if let outside = workflow.outside {
                     HStack {
                         Text("外轨名称").ui(13)
-                        SettingField(title: "外轨名称", value: outside.name, live: true) { name in
+                        SettingField(title: "外轨名称", value: outside.name, preview: previewName(outside)) { name in
                             config.save { $0.workflow.outside?.name = name }
                         }
                     }
@@ -34,8 +53,8 @@ struct SettingsStagesSection: View {
             .frame(width: columns ? 386 : nil)
             VStack(alignment: .leading, spacing: 14) {
                 Text("流水线预览").ui(14, .semibold)
-                StageMiniPreview(workflow)
-                if let outside = workflow.outside { Text("外轨 · \(outside.name)").ui(13, .medium) }
+                StageMiniPreview(preview)
+                if let outside = preview.outside { Text("外轨 · \(outside.name)").ui(13, .medium) }
             }
             .padding(14).surfaceCard().controlID("settings-preview")
         }
@@ -44,7 +63,7 @@ struct SettingsStagesSection: View {
     private func row(_ stage: StageDefinition, _ index: Int) -> some View {
         HStack(spacing: 6) {
             Text(String(format: "%02d", index + 1)).ui(13, .medium, Theme.ink2).frame(width: 20)
-            SettingField(title: "环节名称", value: stage.name, live: true) { name in
+            SettingField(title: "环节名称", value: stage.name, preview: previewName(stage)) { name in
                 edit(stage.id) { $0.name = name }
             }
             .controlID("stage-name-\(stage.id)")
@@ -54,7 +73,12 @@ struct SettingsStagesSection: View {
                 Spacer().frame(width: 90)
             } else {
                 HStack(spacing: 3) {
-                    SettingField(title: "进度", value: String(stage.progress), live: true) { text in
+                    SettingField(title: "进度", value: String(stage.progress), preview: { text in
+                        guard let text, let number = Int(text), (0...100).contains(number) else { draft = nil; return }
+                        var item = stage
+                        item.progress = number
+                        draft = item
+                    }) { text in
                         edit(stage.id) {
                             guard let progress = Int(text), (0...100).contains(progress) else {
                                 throw Problem("进度请填 0 到 100 的整数。")

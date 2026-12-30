@@ -13,7 +13,7 @@ extension Workspace {
         case "runtime": 1
         case "agents", "collaboration": 2
         case "stages", "workflow": 3
-        case "workspaces", "workspace", "projects", "monitor", "sidebar": 4
+        case "workspaces", "workspace", "projects", "monitor", "routing", "sidebar": 4
         case "protocol", "cli", "skills", "health": 5
         default: Int(name).flatMap { (1...5).contains($0) ? $0 : nil }
         }

@@ -62,9 +62,7 @@ import WorkbenchCore
     func save(_ edit: (inout WorkbenchConfig) throws -> Void) -> Bool {
         update {
             if let store { return try store.update(edit) }
-            var draft = value
-            try edit(&draft)
-            return draft
+            return try value.edited(edit)
         }
     }
 
@@ -86,7 +84,7 @@ import WorkbenchCore
     func importJSON(_ data: Data) -> Bool {
         update {
             if let store { return try store.apply(data) }
-            let draft = try ConfigPatch.apply(data, to: value)
+            let draft = try value.edited { $0 = try ConfigPatch.apply(data, to: $0) }
             try ConfigPatch.validate(draft)
             return draft
         }

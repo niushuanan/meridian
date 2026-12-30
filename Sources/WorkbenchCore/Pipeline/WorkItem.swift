@@ -135,6 +135,14 @@ package struct FactorySnapshot: Sendable {
     // Keep the original project spellings for future aliases. Unchanged arrays share WorkItem storage.
     private var records = [String: [WorkEvent]]()
 
+    package func regrouped(by rules: [ProjectRule]) -> Self {
+        var next = Self(records.isEmpty ? tasks.map(\.events) : Array(records.values), rules: rules)
+        next.records = records
+        next.sequence = sequence
+        next.file = file
+        return next
+    }
+
     package func refreshed(from ledger: FactoryLedger) throws -> Self {
         guard let stamp = FileStamp(ledger.file), stamp.size > 0 else { return Self() }
         let rules = ConfigFile(root: ledger.directory.deletingLastPathComponent()).value.projects

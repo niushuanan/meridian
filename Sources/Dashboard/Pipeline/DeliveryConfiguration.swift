@@ -50,19 +50,8 @@ extension DeliveryState {
             if let item = finishPrompt, !canFinish(item) { cancelFinish() }
         }
         if projects != config.projects {
-            let prior = projects
             projects = config.projects
-            guard !data.tasks.isEmpty else { return }
-            // Keep the original events while names are edited repeatedly, until the next ledger update.
-            if sourceProjects == nil { sourceProjects = (prior, data.tasks.map(\.events)) }
-            guard let sourceProjects else { return }
-            var rules = projects
-            for i in rules.indices {
-                if let original = sourceProjects.rules.first(where: { $0.id == rules[i].id }) {
-                    rules[i].aliases.append(original.name)
-                }
-            }
-            relabel(FactorySnapshot(sourceProjects.events, rules: rules))
+            if !data.tasks.isEmpty { relabel(data.regrouped(by: projects)) }
         }
     }
 

@@ -25,18 +25,19 @@ struct SettingsCopyButton: View {
 struct SettingField: View {
     let title: String
     let value: String
-    var live = false
+    var preview: ((String?) -> Void)?
     let save: (String) -> Void
     @State private var draft: String?
 
     var body: some View {
         WorkbenchTextField(title, text: Binding(get: { draft ?? value }, set: { text in
             draft = text
-            if live && !text.isEmpty { save(text) }
+            preview?(text)
         }), icon: nil, size: 13, submitOnBlur: true, submit: {
             if let draft, draft != value { save(draft) }
             draft = nil
-        }, cancel: { draft = nil })
+            preview?(nil)
+        }, cancel: { draft = nil; preview?(nil) })
     }
 }
 

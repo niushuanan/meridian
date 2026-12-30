@@ -116,12 +116,21 @@ package enum ConfigPatch {
         try check(workflow.stages.first?.role == .normal && workflow.stages.last?.role == .terminal &&
                   stages.count { $0.role == .terminal } == 1 && stages.count { $0.role == .approval } <= 1 &&
                   workflow.stages.last?.progress == 100, "流程应以普通环节开始，以唯一的 100% 交付环节结束。")
-        try check(stages.allSatisfy { stage in
-            !stage.name.isEmpty && (0...100).contains(stage.progress) &&
-                ([stage.id, stage.name] + stage.aliases).allSatisfy { workflow.resolve($0) == stage.stage }
-        }, "请核对环节名称、编号、别名和进度。")
+        var owners = [String: String]()
+        var roles = [String: StageDefinition.Role]()
+        for (index, stage) in stages.enumerated() {
+            roles[stage.id] = stage.role
+            try check((0...100).contains(stage.progress), "环节进度应在 0 到 100 之间。")
+            var names = [stage.id, stage.name] + stage.aliases
+            if index < workflow.stages.count { names.append(String(format: "%02d", index + 1)) }
+            for name in names {
+                let key = name.stageKey
+                try check(!key.isEmpty && (owners[key] == nil || owners[key] == stage.id), "请核对环节名称、编号和别名。")
+                owners[key] = stage.id
+            }
+        }
         for rule in workflow.rules {
-            try check(stages.contains { $0.id == rule.to && $0.role != .terminal }, "匹配规则指向了无效环节。")
+            try check(roles[rule.to] != nil && roles[rule.to] != .terminal, "匹配规则指向了无效环节。")
             let values = rule.equals + rule.contains + rule.words
             try check((rule.state != nil || !values.isEmpty) && values.allSatisfy { !$0.allSatisfy(\.isWhitespace) },
                       "匹配规则需要有效的状态或关键词。")
@@ -156,7 +165,7 @@ package enum ConfigPatch {
             try unique(loop.steps.map(\.id), "协作步骤")
             try check(!loop.steps.isEmpty, "请至少添加一个协作步骤。")
             for step in loop.steps {
-                try check(config.agent(step.agentID) != nil && stages.contains { $0.id == step.stageID } &&
+                try check(config.agent(step.agentID) != nil && roles[step.stageID] != nil &&
                           step.maxReworks >= 0 && (step.onRejectStepID == nil || loop.steps.contains { $0.id == step.onRejectStepID }),
                           "请核对协作步骤的 Agent、环节和返工目标。")
             }

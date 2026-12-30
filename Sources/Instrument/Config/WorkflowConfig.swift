@@ -46,7 +46,7 @@ package struct StageRule: Codable, Equatable, Sendable {
     }
 }
 
-private extension String {
+package extension String {
     var stageKey: String { filter { !$0.isWhitespace }.lowercased() }
 }
 

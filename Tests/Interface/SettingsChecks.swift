@@ -111,13 +111,17 @@ import AppKit
         try snap("settings-agent-editor-wide")
         try await click("settings-agent-" + review.id)
         try await jump(3)
+        let beforeTyping = store.revision
         try await edit("stage-name-plan", "需求梳理", commit: false)
         try require(Capture.frame(window, "preview-需求梳理") != nil, "改名未在输入时更新预览")
+        try require(store.revision == beforeTyping, "打字时写入了环节名称")
         try await edit("stage-progress-plan", "25", commit: false)
         try require(Capture.frame(window, "preview-plan-25") != nil, "进度未在输入时更新预览")
+        let typed = try store.load().workflow.stages[0]
+        try require(typed.name == "需求梳理" && typed.progress == 20, "失焦前写入了进度，或失焦后未保存名称")
         try await click("settings-add-stage")
         let workflow = try store.load().workflow
-        try require(workflow.stages.count == 5 && workflow.stages.first?.name == "需求梳理" &&
+        try require(workflow.stages.count == 5 && workflow.stages.first?.progress == 25 &&
                     workflow.stages.last?.role == .terminal && workflow.stages.count(where: { $0.role == .terminal }) == 1,
                     "编辑环节破坏终态或未保存")
         try await click("stage-approval-code")
@@ -128,6 +132,23 @@ import AppKit
         try snap("settings-stages-wide")
         try await click("stage-delete-" + workflow.stages[3].id)
         try require(config.value.workflow.stages.count == 4, "新增环节无法移除")
+        model.navigate(.agent)
+        Scenes.composed(model.agent)
+        try await Capture.settle(window)
+        try await click("agent-preset")
+        try await click("agent-preset-edit")
+        try require(try (44..<98).contains(frame("settings-step-4").minY) && model.page == .settings, "编辑预设未定位到第四步")
+        try await click("preset-add")
+        try await edit("preset-name", "验收")
+        try await edit("preset-hint", "检查交付结果")
+        try await edit("preset-suffix", "逐项核对")
+        let presets = try RouterPresetStore(root: store.root).load()
+        try require(presets.first?.name == "验收" && presets.first?.routingHint == "检查交付结果" &&
+                    presets.first?.suffix == "逐项核对" && model.agent.presets == presets,
+                    "路由预设未落盘或未同步")
+        try snap("settings-presets-wide")
+        try await click("preset-delete")
+        try require(try store.load().routing.presets.isEmpty && model.agent.presets.isEmpty, "路由预设未删除")
         try await jump(4)
         try await edit("target-name-live", "生产站")
         try await click("target-enabled-live")
@@ -135,7 +156,9 @@ import AppKit
         let target = (object(raw)?["targets"] as? [[String: Any]])?.first
         try require(target?["hosts"] as? [String] == ["fixture.invalid"] && target?.text("name") == "生产站" &&
                     target?["enabled"] as? Bool == false, "监控目标连接信息丢失或公开字段未更新")
+        config.save { $0.home = "settings" }
         try await click("settings-visible-agent")
+        try require(try store.load().home == "settings", "侧栏操作覆盖了设置首页")
         try require(!model.visiblePrimaryPages.contains(.agent) && Capture.frame(window, "page-5") == nil, "模块未隐藏")
         let order = try frame("settings-order-token")
         try await Capture.click(window, x: order.maxX - 13, y: order.midY)

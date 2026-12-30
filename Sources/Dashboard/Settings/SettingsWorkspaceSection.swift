@@ -4,6 +4,7 @@ import Instrument
 struct SettingsWorkspaceSection: View {
     let model: Workspace
     let columns: Bool
+    @State private var presetID = ""
     private var config: ConfigState { model.config }
     private var monitor: MonitorConfig { config.value.monitor }
 
@@ -12,6 +13,8 @@ struct SettingsWorkspaceSection: View {
                              : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
         layout {
             VStack(alignment: .leading, spacing: 16) {
+                presets
+                Hairline()
                 folders
                 Hairline()
                 projects
@@ -21,6 +24,52 @@ struct SettingsWorkspaceSection: View {
                 Hairline()
                 sidebar
             }.frame(maxWidth: .infinity)
+        }
+    }
+
+    private var presets: some View {
+        let list = config.value.routing.presets
+        let selected = list.first { $0.id == presetID } ?? list.first
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("路由预设").ui(15, .semibold)
+                Spacer()
+                if let selected {
+                    SelectMenu(value: selected.id, options: list.map { SelectOption($0.id, $0.name) }, maxWidth: 136) {
+                        presetID = $0
+                    }.controlID("preset-select")
+                    remove("删除预设") {
+                        config.save { draft in draft.routing.presets.removeAll { $0.id == selected.id } }
+                    }.controlID("preset-delete")
+                }
+                ActionButton("新增", icon: "plus", kind: .outline) {
+                    let id = UUID().uuidString.lowercased()
+                    if config.save({ $0.routing.presets.append(.init(id: id, name: "预设 \(list.count + 1)", suffix: "")) }) {
+                        presetID = id
+                    }
+                }.controlID("preset-add")
+            }
+            if let item = selected {
+                VStack(spacing: 6) {
+                    presetField(item, \.name, "名称", "预设名称").controlID("preset-name")
+                    presetField(item, \.routingHint, "适用场景", "何时使用这个预设").controlID("preset-hint")
+                    presetField(item, \.suffix, "追加指令", "发送时附在正文后").controlID("preset-suffix")
+                }.id(item.id)
+            }
+        }
+    }
+
+    private func presetField(_ item: RoutingConfig.Preset, _ key: WritableKeyPath<RoutingConfig.Preset, String>,
+                             _ label: String, _ hint: String) -> some View {
+        HStack {
+            Text(label).ui(13).frame(width: 54, alignment: .leading)
+            SettingField(title: hint, value: item[keyPath: key]) { text in
+                config.save { draft in
+                    guard let i = draft.routing.presets.firstIndex(where: { $0.id == item.id }) else { return }
+                    if key == \.name && text.isEmpty { throw Problem("请填写预设名称。") }
+                    draft.routing.presets[i][keyPath: key] = text
+                }
+            }
         }
     }
 
@@ -172,7 +221,9 @@ struct SettingsWorkspaceSection: View {
                         config.save { draft in
                             if enabled { draft.sidebar.append(page.configID) }
                             else { draft.sidebar.removeAll { $0 == page.configID } }
-                            if !draft.sidebar.contains(draft.home) { draft.home = draft.sidebar.first ?? "settings" }
+                            if draft.home != "settings" && !draft.sidebar.contains(draft.home) {
+                                draft.home = draft.sidebar.first ?? "settings"
+                            }
                         }
                     })).controlID("settings-visible-\(page.configID)")
                     if let index = shown.firstIndex(of: page) {

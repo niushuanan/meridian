@@ -49,6 +49,14 @@ extension Core {
         expectFailure { try store.apply(Data(#"{"workflow":{"stages":[]}}"#.utf8)) }
         equal(try store.load(), next)
         equal(try store.reset(section: "home").projects, next.projects)
+        try store.update { $0.projects[0].name = "手记" }
+        let renamed = try ConfigStore(profile: profile).load().projects
+        equal(renamed[0].aliases, ["field-notes", "笔记"])
+        equal(WorkProject("笔记", rules: renamed).displayName, "手记")
+        try store.update { $0.projects[0].name = "笔记" }
+        try store.update { $0.projects[0].name = "手记" }
+        equal(try store.load().projects[0].aliases, ["field-notes", "笔记", "手记"])
+        try store.save(next)
         try checkOpenWorkflow(store)
         try await checkDrivers(store)
         try checkMigration(profile.appending(path: "upgrade"))
@@ -72,6 +80,9 @@ extension Core {
         {"id":"closed","name":"归档","role":"terminal","progress":100}]}}
         """#.utf8))
         let agent = WorkClient(rawValue: "studio")
+        for conflict in ["02", "验 收", " CLOS ED "] {
+            expectFailure { try store.update { $0.workflow.stages[0].aliases.append(conflict) } }
+        }
         let stage = WorkStage(rawValue: "research")
         try store.update {
             $0.workspaces = [.init(id: "notes", path: store.profile.path, projectID: "notes")]

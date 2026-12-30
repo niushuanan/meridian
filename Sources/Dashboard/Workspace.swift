@@ -18,7 +18,7 @@ import WorkbenchCore
     private let preferences: UserDefaults?
     private static let sidebarKey = "sidebarCollapsed"
     private static let agentNameKey = "agentDisplayName"
-    private(set) var agentName: String
+    var agentName: String { config.value.agentDisplayName ?? Page.agent.title }
     var agentNameDraft: String?
     var sidebarCollapsed: Bool {
         didSet { if !tourActive { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) } }
@@ -34,6 +34,7 @@ import WorkbenchCore
     var displayedPage: Page { tour.targetPage ?? page }
     var visiblePrimaryPages: [Page] { config.value.sidebar.compactMap(Page.fromConfigID) }
     var homePage: Page {
+        if config.value.home == "settings" { return .settings }
         let visible = visiblePrimaryPages
         return visible.first { $0.configID == config.value.home } ?? visible.first ?? .settings
     }
@@ -43,8 +44,11 @@ import WorkbenchCore
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
         config = ConfigState(profile: profile, root: root)
+        if config.store != nil, let name = self.preferences?.string(forKey: Self.agentNameKey),
+           config.save({ if $0.agentDisplayName == nil { $0.agentDisplayName = name } }) {
+            self.preferences?.removeObject(forKey: Self.agentNameKey)
+        }
         if let root, root.path == LedgerPulse.root.path { WorkbenchConfig.present(config.value) }
-        agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
         sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
         token = TokenState(root: root, profile: profile, usage: config.value.usage, preferences: preferences)
         let codex = profile?.appending(path: ".codex")
@@ -224,8 +228,6 @@ import WorkbenchCore
         let name = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
         let title = name.isEmpty ? Page.agent.title : name
         guard title != agentName else { return }
-        agentName = title
-        if title == Page.agent.title { preferences?.removeObject(forKey: Self.agentNameKey) }
-        else { preferences?.set(title, forKey: Self.agentNameKey) }
+        config.save { $0.agentDisplayName = title == Page.agent.title ? nil : title }
     }
 }
