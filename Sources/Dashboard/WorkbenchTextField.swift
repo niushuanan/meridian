@@ -9,6 +9,7 @@ struct WorkbenchTextField: View {
     var size: CGFloat = 12.5
     var plain = false
     var focusOnAppear = false
+    var submitOnBlur = false
     var submit: () -> Void = {}
     var cancel: (() -> Void)?
     private var percentage = false
@@ -18,7 +19,8 @@ struct WorkbenchTextField: View {
 
     init(_ prompt: String, text: Binding<String>, icon: String? = "magnifyingglass",
          height: CGFloat = 30, size: CGFloat = 12.5, plain: Bool = false,
-         focusOnAppear: Bool = false, submit: @escaping () -> Void = {}, cancel: (() -> Void)? = nil) {
+         focusOnAppear: Bool = false, submitOnBlur: Bool = false,
+         submit: @escaping () -> Void = {}, cancel: (() -> Void)? = nil) {
         self.prompt = prompt
         _text = text
         self.icon = icon
@@ -26,6 +28,7 @@ struct WorkbenchTextField: View {
         self.size = size
         self.plain = plain
         self.focusOnAppear = focusOnAppear
+        self.submitOnBlur = submitOnBlur
         self.submit = submit
         self.cancel = cancel
     }
@@ -43,7 +46,7 @@ struct WorkbenchTextField: View {
             if let icon { Image(systemName: icon).ui(size - 1, .regular, Theme.control) }
             Input(prompt: prompt, value: $text, focused: $focused, size: size,
                   percentage: percentage, emphasize: emphasize,
-                  autofocus: focusOnAppear, submit: submit, cancel: cancel)
+                  autofocus: focusOnAppear, submitOnBlur: submitOnBlur, submit: submit, cancel: cancel)
                 .frame(height: ceil(size * 1.5)).focusEffectDisabled()
             if percentage { Text("%").ui(11.5, .regular, Theme.control).fixedSize() }
         }
@@ -66,7 +69,7 @@ struct WorkbenchTextField: View {
         @Binding var focused: Bool
         let size: CGFloat
         let percentage, emphasize: Bool
-        let autofocus: Bool
+        let autofocus, submitOnBlur: Bool
         let submit: () -> Void
         let cancel: (() -> Void)?
 
@@ -116,6 +119,7 @@ struct WorkbenchTextField: View {
             }
             func controlTextDidEndEditing(_ note: Notification) {
                 input.focused = false
+                if input.submitOnBlur { input.submit() }
                 guard input.percentage, let field = note.object as? NSTextField else { return }
                 input.value = field.stringValue
                 field.stringValue = input.value

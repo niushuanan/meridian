@@ -54,7 +54,7 @@ extension Workspace {
             return list
         }
         var items = Page.allCases.map { page in
-            Command(action: .page(page), title: "打开" + page.title, shortcut: "⌘\(page.shortcut)")
+            Command(action: .page(page), title: "打开" + title(for: page), shortcut: "⌘\(page.shortcut)")
         }
         items += standby.map(switchCommand)
         items += delivery.activeEntries.map { lane in

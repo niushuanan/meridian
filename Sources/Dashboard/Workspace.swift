@@ -15,6 +15,9 @@ import MenuPanel
     private(set) var page = Page.token
     private let preferences: UserDefaults?
     private static let sidebarKey = "sidebarCollapsed"
+    private static let agentNameKey = "agentDisplayName"
+    private(set) var agentName: String
+    var agentNameDraft: String?
     var sidebarCollapsed: Bool {
         didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
     }
@@ -29,6 +32,7 @@ import MenuPanel
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
+        agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
         sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
         token = TokenState(root: root, preferences: preferences)
         let codex = profile?.appending(path: ".codex")
@@ -195,6 +199,21 @@ import MenuPanel
         }
     }
 
+    func title(for page: Page) -> String {
+        page == .agent ? agentName : page.title
+    }
+
+    func saveAgentName() {
+        guard let draft = agentNameDraft else { return }
+        agentNameDraft = nil
+        let name = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
+        let title = name.isEmpty ? Page.agent.title : name
+        guard title != agentName else { return }
+        agentName = title
+        if title == Page.agent.title { preferences?.removeObject(forKey: Self.agentNameKey) }
+        else { preferences?.set(title, forKey: Self.agentNameKey) }
+    }
+
     func badge(for page: Page) -> String {
         if page == .board { return board.badgeText }
         if page == .pipeline { return String(agent.flight.previousCount ?? delivery.activeCount) }
@@ -264,7 +283,7 @@ import MenuPanel
             if event.keyCode == 53 { memory.cancelConfirmation(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
-        if page == .agent, !agent.floating, !commands.visible, agent.shortcut(event) { return true }
+        if page == .agent, agentNameDraft == nil, !agent.floating, !commands.visible, agent.shortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""
