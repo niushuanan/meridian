@@ -33,17 +33,11 @@ struct BoardBriefHero: View {
             }
             stats
             if let first = ranked.first {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(ranked) { row in
-                                BoardBriefRow(pin: row.pin) { state.openPin(row.id) }
-                                Hairline()
-                            }
-                        }
+                BoardFindingList(maxHeight: 318) {
+                    ForEach(ranked) { row in
+                        BoardBriefRow(pin: row.pin) { state.openPin(row.id) }
+                        Hairline()
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 318).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 12) {
                     ForEach(BoardSeverity.allCases, id: \.rawValue) { priority in

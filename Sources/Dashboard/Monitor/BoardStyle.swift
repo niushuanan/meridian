@@ -17,6 +17,24 @@ extension BoardSeverity {
     }
 }
 
+// Keep short lists snug and give the header and actions first claim on the available height.
+struct BoardFindingList<Rows: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let rows: Rows
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) { rows }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { min($0.contentSize.height, maxHeight) }
+            action: { _, height in contentHeight = height }
+        .frame(maxHeight: contentHeight ?? maxHeight)
+        .layoutPriority(-1)
+    }
+}
+
 // Measure the chips themselves, including any delivery action or multi-select toggle.
 struct BoardWrap: Layout {
     var spacing: CGFloat = 7
