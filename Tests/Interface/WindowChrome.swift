@@ -103,7 +103,16 @@ extension InterfaceChecks {
             try await shortcut(String(pipeline + 1), 18)
             try require(model.page == .pipeline, "A business shortcut could not leave settings")
             try await clickTop("搜索或提问")
-            try require(model.commands.visible && window.firstResponder is NSTextView, "Search did not focus the command bar")
+            try require(model.commands.visible, "Search did not open the command bar")
+            try await waitForControl(window, "搜索或提问") { window.firstResponder is NSTextView }
+            guard let editor = window.firstResponder as? NSTextView else { throw Problem("Missing command editor") }
+            editor.insertText("监控看板", replacementRange: editor.selectedRange())
+            try await Capture.settle(window)
+            try require(model.commands.query == "监控看板" && model.choices.first?.action == .page(.board),
+                        "Search did not match the monitor board")
+            try await shot("06-search-board")
+            try await shortcut("\u{1B}", 53, command: false)
+            try require(model.commands.visible && model.commands.query.isEmpty, "Escape did not clear the query")
             try await shortcut("\u{1B}", 53, command: false)
             try require(!model.commands.visible && model.sidebarCollapsed && model.delivery.tab == .factory,
                         "Search or navigation lost the collapsed overview")
