@@ -5,6 +5,7 @@ import SQLite3
 
 struct ContextFixture {
     let profile = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        .standardizedFileURL
         .appending(path: UUID().uuidString)
     let ag = UUID().uuidString.lowercased(), codex = UUID().uuidString.lowercased()
     let archived = UUID().uuidString.lowercased(), bridge = UUID().uuidString.lowercased()

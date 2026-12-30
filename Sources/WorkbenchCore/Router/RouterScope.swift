@@ -13,7 +13,7 @@ package struct RouterScope: Codable, Equatable, Sendable {
 
         package init(_ client: WorkClient, path: String, alias: String = "", enabled: Bool = true) {
             self.client = client
-            self.path = path
+            self.path = path.hasPrefix("/") ? (path as NSString).standardizingPath : path
             self.alias = alias
             self.enabled = enabled
         }
@@ -72,10 +72,12 @@ package struct RouterScope: Codable, Equatable, Sendable {
     }
 
     private static func initialState(_ path: String, profile: URL) -> Bool? {
-        guard path.hasPrefix("/"), path != "/", path != profile.path,
-              !path.hasPrefix(profile.appending(path: "Library/Application Support/BigBrother").path + "/"),
-              !path.hasPrefix("/private/var/folders/") || path.hasPrefix(profile.path + "/") else { return nil }
-        let relative = path.hasPrefix(profile.path + "/") ? String(path.dropFirst(profile.path.count)) : path
+        let homePath = (profile.path as NSString).standardizingPath
+        guard path.hasPrefix("/"), path != "/", path != homePath,
+              !path.hasPrefix(homePath + "/Library/Application Support/BigBrother/"),
+              (!path.hasPrefix("/private/var/folders/") && !path.hasPrefix("/var/folders/")) || path.hasPrefix(homePath + "/")
+        else { return nil }
+        let relative = path.hasPrefix(homePath + "/") ? String(path.dropFirst(homePath.count)) : path
         let parts = relative.lowercased().split(separator: "/")
         let hidden = ["outside-of-project", "sidecar", ".worktrees", "worktrees", ".codex", ".gemini"]
         guard !parts.contains(where: { hidden.contains(String($0)) || $0.hasSuffix("-wt") }),
