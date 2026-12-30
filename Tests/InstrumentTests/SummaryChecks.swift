@@ -135,12 +135,16 @@ extension Core {
     private func checkProfileSync() async throws {
         let start = ContinuousClock.now
         let mixed = RoomSummarizer.Budget(backfill: false, reserveRooms: true, now: start)
-        equal(mixed.deadline(forProfile: true, now: start), start + .seconds(25))
-        equal(mixed.deadline(forProfile: true, now: start + .seconds(25)), start + .seconds(40))
-        equal(mixed.deadline(forProfile: false, now: start + .seconds(40)), start + .seconds(60))
+        equal(mixed.deadline(forProfile: true, now: start), start + .seconds(55))
+        equal(mixed.deadline(forProfile: true, now: start + .seconds(48)), start + .seconds(55))
+        equal(mixed.deadline(forProfile: false, now: start), start + .seconds(25))
+        equal(mixed.deadline(forProfile: false, now: start + .seconds(55)), start + .seconds(80))
         let single = RoomSummarizer.Budget(backfill: false, reserveRooms: false, now: start)
-        equal(single.deadline(forProfile: true, now: start + .seconds(40)), start + .seconds(60))
-        equal(RoomSummarizer.Budget(backfill: true, reserveRooms: true).deadline(forProfile: true), nil)
+        equal(single.deadline(forProfile: true, now: start), start + .seconds(55))
+        equal(single.deadline(forProfile: true, now: start + .seconds(48)), start + .seconds(80))
+        let manual = RoomSummarizer.Budget(backfill: true, reserveRooms: true)
+        equal(manual.deadline(forProfile: true), nil)
+        equal(manual.deadline(forProfile: false), nil)
 
         var failure = RoomSummarizer.Progress()
         failure.record(Problem("连接失败，REDIS_PASS=demo，请重试"))
@@ -187,7 +191,7 @@ extension Core {
         equal(try await writer.sync(), 0)
         equal(bridge.workspace.appending(path: "summaries").exists, false)
         await bridge.shutdown()
-        print("PASS Profile sync · 25s per request, 20s for rooms, no history, redacted failures and retry")
+        print("PASS Profile sync · 80s total, 55s per profile, 25s per room, no history, redacted failures and retry")
     }
 
     private func checkSyncCommand(_ profile: URL, profilesOnly: Bool = false) throws {
