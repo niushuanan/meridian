@@ -50,7 +50,7 @@ extension Meridian {
             let rows = try boardLedger.pins(day: args["day"], status: status).filter {
                 (kind == nil || $0.kind == kind) && (env.isEmpty || $0.environment == env)
             }
-            let text = rows.isEmpty ? "监控画板还没有匹配的节点。" : rows.map {
+            let text = rows.isEmpty ? "监控看板还没有匹配的节点。" : rows.map {
                 "\($0.id)  \($0.day)  \($0.severity.label) · \($0.kind.label) · \($0.environment)  [\($0.status.label)]  \($0.title)"
             }.joined(separator: "\n")
             return ["pins": rows.map(\.record), "count": rows.count, "text": text]
@@ -89,7 +89,7 @@ extension Meridian {
 
         case "act":
             guard let id = args["id"], let pin = try boardLedger.pin(id: id) else {
-                throw Problem("找不到指定的监控画板节点。")
+                throw Problem("找不到指定的监控看板节点。")
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
             let production = args.has("confirm-prod") ? pin.prodAction : ""

@@ -62,7 +62,7 @@ struct RuntimeBranchDiagram: View {
             HStack(spacing: 0) {
                 Text("⌘K 问答").frame(maxWidth: .infinity)
                 Text(agentName).lineLimit(1).frame(maxWidth: .infinity)
-                Text("监控画板").frame(maxWidth: .infinity)
+                Text("监控看板").frame(maxWidth: .infinity)
             }.ui(13, .medium)
         }
         .frame(maxWidth: 520)

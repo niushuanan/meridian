@@ -113,7 +113,7 @@ struct BoardSchedulePanel: View {
                 }
                 VStack(spacing: 3) {
                     Text(plan.time + "–" + plan.end).ui(12, .semibold, tone).fixedSize()
-                    Text("画板深研").ui(11.5, .regular, tone).fixedSize()
+                    Text("看板深研").ui(11.5, .regular, tone).fixedSize()
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .insetWell(radius: Theme.rowRadius, color: tone.opacity(0.09))

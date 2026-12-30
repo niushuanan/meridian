@@ -28,7 +28,7 @@ import SwiftUI
         let matrix = CloudGeometry.placement(p)
         try require(abs(matrix.a * matrix.d - matrix.b * matrix.c - p.scale * p.scale) < 1e-6,
                     "Body deformation changed the area in \(phase)")
-        for size in [16.0, 56, 168] {
+        for size in [16.0, 56, 240] {
             let eyes = SpriteFace.eyes(p, size: size)
             for eye in [eyes.left, eyes.right] {
                 var margin = Double.infinity
@@ -38,6 +38,20 @@ import SwiftUI
         }
     }
 
+    try require(AgentPageView.heroSize == 240, "Commander must stay at 240pt")
+    let motion = SpriteMotion()
+    var page = SpriteView(size: 240, pressed: true)
+    for (index, phase) in phases.dropLast().enumerated() {
+        page.phase = phase
+        let frame = motion.frame(page, at: Double(index))
+        let still = SpriteMotion.frozen(page, at: 0.1)
+        try require(frame.scale == 1 && frame.y == 0 && still.scale == 1 && still.y == 0,
+                    "Page sprite changed size or baseline")
+    }
+    let waking = SpriteClips.pose(.waking, at: 0)
+    let ready = SpriteClips.pose(.readyToConfirm, at: 0)
+    try require(waking.alpha == 1 && waking.y == 0 && ready.yaw == 15 && ready.pitch == 4 &&
+                SpriteClips.pose(.waking, at: 0, floating: true).alpha == 0, "Page and desktop entrance mixed")
     let upper = SpriteClips.pose(.bubblePop(.route), at: 0.14)
     let lower = SpriteClips.pose(.bubblePop(.prompt), at: 0.14)
     try require(upper.pitch > 0 && lower.pitch < 0, "First result must attract the gaze immediately")

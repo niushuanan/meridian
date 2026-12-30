@@ -33,7 +33,7 @@ extension InterfaceChecks {
             try await Capture.settle(window)
             try require(model.agentNameDraft == name && model.agent.stage == .idle, "Name reached the prompt")
         }
-        try require(model.agentName == "Super Agent", "Unexpected sample name")
+        try require(model.agentName == "Commander", "Unexpected sample name")
         // Mount the board before renaming to exercise live updates on a retained page.
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try await edit("小助手")

@@ -49,7 +49,16 @@ private struct SpriteSpring {
             p.yaw = 24
             p.pitch = 15 - Double(row) * 7.5
         }
-        return p
+        return placed(p, floating: input.floating)
+    }
+
+    // The page moves the whole stage horizontally. Only the HUD needs entrance and bounce offsets.
+    private static func placed(_ pose: SpritePose, floating: Bool) -> SpritePose {
+        guard !floating else { return pose }
+        var anchored = pose
+        anchored.scale = 1
+        anchored.y = 0
+        return anchored
     }
 
     private func enter(_ newPhase: SpritePhase, at now: Double) {
@@ -107,8 +116,8 @@ private struct SpriteSpring {
         default: 0.20
         }
         if blending, time < duration { p = origin.toward(p, by: SpriteClips.ease(time, 0, duration)) }
-        last = p
-        return p
+        last = Self.placed(p, floating: input.floating)
+        return last
     }
 
     private func idle(_ p: inout SpritePose, _ input: SpriteView, _ now: Double, _ dt: Double) {

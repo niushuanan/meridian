@@ -102,14 +102,14 @@ package struct BoardSchedule: Sendable {
         let daily: Daily
 
         init(_ file: URL) throws {
-            guard file.exists else { throw Problem("找不到画板定时配置，请先启用 daily-monitor-board。") }
+            guard file.exists else { throw Problem("找不到看板定时配置，请先启用 daily-monitor-board。") }
             let data: Data
             do { data = try Data(contentsOf: file) }
-            catch { throw Problem("无法读取画板定时配置，请检查文件权限。") }
+            catch { throw Problem("无法读取看板定时配置，请检查文件权限。") }
             guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   row["builtin"] as? String == "schedule", let args = row["args"] as? [Any],
                   let cron = args.first as? String, let daily = Daily(cron) else {
-                throw Problem("画板定时配置无效，请检查每天的执行时刻和时区。")
+                throw Problem("看板定时配置无效，请检查每天的执行时刻和时区。")
             }
             self.object = row
             self.args = args
@@ -121,15 +121,15 @@ package struct BoardSchedule: Sendable {
             let prefix = timeZone.map { "CRON_TZ=" + $0 + " " } ?? daily.prefix
             args[0] = prefix + "\(minute) \(hour) * * *"
             if let name = object["display_name"] as? String {
-                object["display_name"] = name.replacing(/^每日 \d{2}:\d{2} 监控画板深度巡检$/, with: "每日监控画板深度巡检")
+                object["display_name"] = name.replacing(/^每日 \d{2}:\d{2} 监控[画看]板深度巡检$/, with: "每日监控看板深度巡检")
             }
             if let description = object["description"] as? String {
                 object["description"] = description.replacing(/^每天 \d{2}:\d{2}（[^）]+）启动 2–3 小时的只读巡检。/,
                     with: "按当前排班启动，预留 2–3 小时进行只读巡检。")
             }
-            if let prompt = args.last as? String, prompt.starts(with: /^执行 \d{2}:\d{2} 监控画板深度巡检。/) {
+            if let prompt = args.last as? String, prompt.starts(with: /^执行 \d{2}:\d{2} 监控[画看]板深度巡检。/) {
                 args[args.count - 1] = prompt
-                    .replacing(/^执行 \d{2}:\d{2} 监控画板深度巡检。/, with: "按当前排班启动监控画板深度巡检。")
+                    .replacing(/^执行 \d{2}:\d{2} 监控[画看]板深度巡检。/, with: "按当前排班启动监控看板深度巡检。")
                     .replacing(/允许用 2–3 小时查透高价值问题，\d{2}:\d{2} 前收尾，避开 \d{2}:\d{2} 磁盘清理。/,
                         with: "留足 2–3 小时深度研判。先用 meridian board schedule --json 核对排班，在下一项定时任务开始前收尾。")
                     .replacing(/核对 \d{2}:\d{2} 主干同步结果/, with: "核对最近一次主干同步结果")

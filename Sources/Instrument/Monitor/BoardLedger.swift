@@ -138,7 +138,7 @@ package struct BoardLedger: Sendable {
     @discardableResult
     package func add(_ input: BoardPinInput, now: Date = Date()) throws -> BoardPin {
         let title = input.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw Problem("请填写画板节点的标题。") }
+        guard !title.isEmpty else { throw Problem("请填写看板节点的标题。") }
         let key = input.issueKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let environment = input.environment.flatMap { $0.isEmpty ? nil : $0 } ?? monitor.environments.first ?? "未指定环境"
         var archive = MediaArchive(directory: directory)
@@ -199,7 +199,7 @@ package struct BoardLedger: Sendable {
         guard (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
             throw Problem("找不到研究包「\(source.lastPathComponent)」，请核对文件路径。")
         }
-        guard !id.contains("/"), !id.contains("\0") else { throw Problem("画板编号不能用作研究包文件名。") }
+        guard !id.contains("/"), !id.contains("\0") else { throw Problem("看板编号不能用作研究包文件名。") }
         let folder = directory.appending(path: "dossiers")
         let target = folder.appending(path: id + ".md")
         let temp = folder.appending(path: "." + UUID().uuidString)
@@ -238,7 +238,7 @@ package struct BoardLedger: Sendable {
     @discardableResult
     package func update(_ id: String, now: Date = Date(), mutate: (inout BoardPin) throws -> Void) throws -> BoardPin {
         try write { db in
-            guard var current = try db.pin(id) else { throw Problem("找不到编号为 \(id) 的画板节点。") }
+            guard var current = try db.pin(id) else { throw Problem("找不到编号为 \(id) 的看板节点。") }
             try mutate(&current)
             current.updatedAt = now
             return try db.save(current)

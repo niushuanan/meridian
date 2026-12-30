@@ -194,7 +194,7 @@ extension InterfaceChecks {
                     "Name length, persistence or sample isolation")
         live.agentNameDraft = "   "
         live.saveAgentName()
-        try require(reopen().agentName == "Super Agent", "Blank name did not restore the default")
+        try require(reopen().agentName == "Commander", "Blank name did not restore the default")
     }
 
     private func checkHeader(_ window: NSWindow, collapsed: Bool) throws {

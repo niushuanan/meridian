@@ -231,7 +231,8 @@ extension Core {
         let migrated = object(try Data(contentsOf: file))!
         let args = migrated["args"] as! [String]
         equal(Array(args.prefix(3)), ["10 9 * * *", "agentapi", "--"])
-        try require(!migrated.text("display_name").contains("02:00") && !migrated.text("description").contains("02:00") &&
+        try require(migrated.text("display_name") == "每日监控看板深度巡检" &&
+                    args[3].hasPrefix("按当前排班启动监控看板深度巡检。") && !migrated.text("description").contains("02:00") &&
                     args[3].contains("meridian board schedule --json") && args[3].hasSuffix("只读取证。") &&
                     !args[3].contains("05:00") && !args[3].contains("02:00"), "Schedule copy kept a fixed window")
         equal(try run("routes").number("count"), 2)

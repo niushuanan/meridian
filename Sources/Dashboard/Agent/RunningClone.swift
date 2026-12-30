@@ -62,7 +62,7 @@ struct RunningClone: View {
         let run = CloneMotion(seconds: t, rise: rise, floating: floating)
         guard run.opacity > 0 else { return }
         let color = Color(cgColor: glaze.ink)
-        let radius = (floating ? 18.0 : 29.0) * run.scale
+        let radius = (floating ? 18.0 : 34.0) * run.scale
         let dust = SpriteClips.pulse(t, 0.045, 0.15, 0.22, 0.45)
         if dust > 0 {
             var puff = context

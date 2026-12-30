@@ -107,7 +107,7 @@ package struct BoardDispatcher: Sendable {
         let board = BoardLedger(root: root)
         if !dryRun {
             guard let current = try board.pin(id: pin.id), current.status == .unread else {
-                throw Problem("这条发现已处理或已移除，请刷新画板。")
+                throw Problem("这条发现已处理或已移除，请刷新看板。")
             }
             if let waiting = BoardPendingDispatch.queued(current, config: ConfigFile(profile: profile).value, profile: profile) {
                 return try await checkReceipt(for: waiting)
@@ -165,7 +165,7 @@ package struct BoardDispatcher: Sendable {
         update.conversationTitle = receipt.route.conversationTitle
         update.workspace = receipt.route.workspace
         update.state = .working
-        update.step = "监控画板立项"
+        update.step = "监控看板立项"
         update.media = pending.media
         func link() throws {
             try board.update(pending.pinID) { receipt.link(&$0, note: note) }
@@ -187,7 +187,7 @@ package struct BoardDispatcher: Sendable {
                     receipt.queued = false
                 }
                 update.stage = try ConfigFile(root: root).read()?.workflow.entry
-                update.note = note.isEmpty ? receipt.summary : "画板补充意见：\(note)"
+                update.note = note.isEmpty ? receipt.summary : "看板补充意见：\(note)"
                 try factory.append(update) { _ in try link() }
             }
         } catch is BoardPendingDispatch { throw pending }
@@ -210,7 +210,7 @@ package struct BoardDispatcher: Sendable {
                                          dryRun: Bool = false) async throws -> BoardDispatchReceipt {
         let envs = environments.isEmpty ? Self.configuredEnvironments(profile: profile) : environments
         guard !envs.isEmpty else { throw Problem("请先在监控配置中启用采集环境。") }
-        let title = "监控画板采集 · " + envs.joined(separator: "、")
+        let title = "监控看板采集 · " + envs.joined(separator: "、")
         let target = try destination(BoardRoutePlan(workspace: workspacePath), dryRun: dryRun, collect: true)
         if dryRun {
             return BoardDispatchReceipt(mode: "dry-run", title: title, taskID: "", runID: "dryrun",
@@ -293,7 +293,7 @@ package struct BoardDispatcher: Sendable {
         var lines = [
             "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。",
             "生产边界：\(boundary)",
-            "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按画板方案执行" : userNote)"
+            "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按看板方案执行" : userNote)"
         ]
         if !pin.dossierPath.isEmpty { lines.append("先用 read_file 读取研究包 \(pin.dossierPath)，再对照源码核实。") }
         lines.append("\(pin.title) · \(pin.severity.label) · \(pin.environment) · \(pin.day) · \(plan.workspace)")

@@ -19,7 +19,7 @@ enum TourTarget: String, CaseIterable {
         case .agent: "按 \(key == .standard ? "右 Shift" : key.label) 说出任务，选好接收任务的对话，按回车发送。"
         case .board: "查看巡检发现，逐条核对原因和建议，决定哪些交给 Agent 处理。"
         case .pipeline: "多个 Agent 共用一个任务 ID。在这里看进度、处理待确认的事项、查看验收截图。"
-        case .toolbar: "在这里配置 AI、协作方式和交付环节。点右侧的 i 可以重看导览。"
+        case .toolbar: "在这里配置 AI、协作方式和交付环节。点右侧信息按钮，选择「重播新手指引」。"
         }
     }
 }

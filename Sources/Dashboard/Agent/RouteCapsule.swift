@@ -5,6 +5,8 @@ import WorkbenchCore
 struct AgentCapsules: View {
     let state: AgentState
     let room: CGFloat
+    var width: CGFloat? = nil
+    var ceiling: CGFloat = 248
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -26,13 +28,13 @@ struct AgentCapsules: View {
                 .allowsHitTesting(!state.expanded)
                 .accessibilityHidden(state.expanded)
         }
-        .frame(width: state.floating ? 448 : 480)
+        .frame(width: width ?? 448)
         .overlay(alignment: .topLeading) {
             if state.presetMenuOpen {
                 GeometryReader { area in
                     let below = room - area.size.height - 12
                     // The page has free canvas above the capsule. The desktop panel ends just above it.
-                    let above = state.floating ? area.size.height - routeHeight : 248
+                    let above = state.floating ? area.size.height - routeHeight : ceiling + area.size.height - 48
                     let upwards = below < min(208, above)
                     PresetDropdown(state: state, limit: upwards ? above : below)
                         .fixedSize()

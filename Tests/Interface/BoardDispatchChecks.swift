@@ -276,7 +276,7 @@ extension InterfaceChecks {
         try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
         let config = #"{"workspace":"\#(project.path)","targets":[{"name":"Limix 主站"}]}"#
         try Data(config.utf8).write(to: bridge.appending(path: "targets.json"))
-        for (id, name, cron) in [("daily-monitor-board", "画板深研", "0 2"), ("sync", "主干同步", "30 1"),
+        for (id, name, cron) in [("daily-monitor-board", "看板深研", "0 2"), ("sync", "主干同步", "30 1"),
                                  ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {
             let folder = profile.appending(path: ".gemini/config/sidecars/" + id)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
