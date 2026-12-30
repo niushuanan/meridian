@@ -7,19 +7,21 @@ struct AgentCapsules: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
+        let gap: CGFloat = 4
+        let routeHeight: CGFloat = state.floating ? 40 : 42
         VStack(spacing: state.floating ? 8 : 10) {
-            RouteCapsule(state: state)
+            RouteCapsule(state: state, height: routeHeight)
                 .overlay(alignment: .top) {
                     if state.expanded {
                         CandidateDropdown(state: state)
                             .fixedSize(horizontal: false, vertical: true)
-                            .offset(y: state.floating ? 46 : 48)
-                            .transition(reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                            .modifier(HudSurface(floating: state.floating, radius: 16, fill: HudPalette.elevated, bridgeAbove: gap))
+                            .offset(y: routeHeight + gap)
                     }
                 }
-                .zIndex(state.expanded ? 2 : 0)
+                .zIndex(2)
             PromptCapsule(state: state)
-                .opacity(state.expanded ? 0.42 : 1)
+                .opacity(state.expanded ? 0.76 : 1)
                 .allowsHitTesting(!state.expanded)
                 .accessibilityHidden(state.expanded)
         }
@@ -29,18 +31,18 @@ struct AgentCapsules: View {
                 GeometryReader { area in
                     let below = room - area.size.height - 12
                     // The page has free canvas above the capsule. The desktop panel ends just above it.
-                    let above = state.floating ? area.size.height - 40 : 248
+                    let above = state.floating ? area.size.height - routeHeight : 248
                     let upwards = below < min(208, above)
                     PresetDropdown(state: state, limit: upwards ? above : below)
                         .fixedSize()
+                        .modifier(HudSurface(floating: state.floating, radius: 15, fill: HudPalette.elevated,
+                                             bridgeAbove: upwards ? 0 : gap))
                         .frame(width: area.size.width, height: area.size.height, alignment: upwards ? .bottomLeading : .topLeading)
-                        .offset(x: 73, y: upwards ? -38 : area.size.height + 4)
+                        .offset(x: 73, y: upwards ? -38 : area.size.height + gap)
                 }
-                .transition(.opacity)
             }
         }
-        .animation(reduced ? nil : .spring(duration: 0.24, bounce: 0.14), value: state.expanded)
-        .animation(reduced ? nil : .spring(duration: 0.22, bounce: 0.12), value: state.presetMenuOpen)
+        .onChange(of: [state.expanded, state.presetMenuOpen]) { state.panel?.menuChanged() }
         .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: state.attachments.count)
         .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.18), value: state.awaitingText)
     }
@@ -48,11 +50,11 @@ struct AgentCapsules: View {
 
 private struct RouteCapsule: View {
     let state: AgentState
+    let height: CGFloat
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let height: CGFloat = state.floating ? 40 : 42
         let needsScope = state.target == nil && state.routing.count == 0 && !state.routing.overview.scope.folders.isEmpty
         Button {
             if needsScope && !state.floating && !state.routeBusy { state.routing.presented = true }
@@ -116,13 +118,12 @@ private struct CandidateDropdown: View {
     let state: AgentState
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 0) {
             ForEach(state.candidates.indices, id: \.self) { index in
                 CandidateRow(state: state, item: state.candidates[index], index: index)
             }
         }
         .padding(6)
-        .modifier(HudSurface(floating: state.floating, radius: 16, fill: HudPalette.elevated, edge: Color.white.opacity(0.16)))
         .controlID("agent-list")
     }
 }
@@ -131,6 +132,7 @@ private struct CandidateRow: View {
     let state: AgentState
     let item: RouterCandidate
     let index: Int
+    @State private var hovered = false
 
     private var ago: String {
         let minutes = Int(-item.updatedAt.timeIntervalSinceNow / 60)
@@ -142,7 +144,8 @@ private struct CandidateRow: View {
 
     var body: some View {
         let current = state.selected == index
-        let hot = state.highlighted == index
+        let focused = state.highlighted == index
+        let hot = hovered || focused
         Button { state.select(index) } label: {
             HStack(alignment: .center, spacing: 10) {
                 ClientMark(client: item.client)
@@ -161,18 +164,15 @@ private struct CandidateRow: View {
                     }
                 }
                 if current { Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft) }
-                Text("\(index + 1)").ui(10.5, .medium, HudPalette.muted)
+                Text("\(index + 1)").ui(10.5, focused ? .semibold : .medium, focused ? HudPalette.soft : HudPalette.muted)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .frame(minHeight: 38)
             .insetWell(radius: 11, color: current ? HudPalette.selected : hot ? HudPalette.hover : .clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).focusEffectDisabled().controlID("agent-candidate-\(index)")
+        .buttonStyle(HudPress()).focusEffectDisabled().controlID("agent-candidate-\(index)")
         .help(item.preview).accessibilityLabel(item.displayLabel)
-        .onHover { enter in
-            if enter { state.highlighted = index }
-            else if hot { state.highlighted = nil }
-        }
+        .onHover { hovered = $0 }
     }
 }

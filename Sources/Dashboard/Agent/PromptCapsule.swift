@@ -26,8 +26,7 @@ struct PromptCapsule: View {
         }
         .padding(.horizontal, 15).padding(.vertical, 11)
         .frame(minHeight: 73)
-        .modifier(HudSurface(floating: state.floating, radius: 18, busy: state.awaitingText,
-                             active: state.dragging || state.editing, poster: state.poster))
+        .modifier(HudSurface(floating: state.floating, radius: 18, busy: state.awaitingText, poster: state.poster))
         .overlay {
             if state.dragging {
                 Text("松开以添加图片或文件").ui(12, .medium, HudPalette.primary)
@@ -111,25 +110,21 @@ private struct SendAction: View {
         if case .unknown(.codex, _, let thread, _) = state.pending, let link = CodexLink(thread) {
             Button("查看对话") { NSWorkspace.shared.open(link.url) }
                 .ui(11.5, .semibold, HudPalette.soft).buttonStyle(.plain).focusEffectDisabled()
-        } else if state.canSend && !state.presetMenuOpen {
-            Button(action: state.send) { pill.contentShape(Capsule()) }
-                .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-                .controlID("agent-send")
         } else {
-            pill
+            let ready = state.canSend
+            Button(action: state.send) {
+                HStack(spacing: 5) {
+                    if state.streaming { MatchingArc(state: state, compact: true) }
+                    Text(label).ui(11.5, .semibold, ready ? .white : HudPalette.muted)
+                }
+                .padding(.horizontal, 10).frame(height: 24)
+                .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
+                .animation(.easeOut(duration: 0.16), value: ready)
+                .fixedSize().contentShape(Capsule())
+            }
+            .buttonStyle(HudPress()).focusEffectDisabled().onHover { hovered = $0 }
+            .disabled(!ready).allowsHitTesting(!state.presetMenuOpen)
+            .controlID("agent-send")
         }
-    }
-
-    private var pill: some View {
-        let ready = state.canSend
-        let color = ready ? Color.white : HudPalette.muted
-        return HStack(spacing: 5) {
-            if state.streaming { MatchingArc(state: state, compact: true) }
-            Text(label).ui(11.5, .semibold, color)
-        }
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
-            .animation(.easeOut(duration: 0.16), value: ready)
-            .fixedSize()
     }
 }

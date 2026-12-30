@@ -18,7 +18,7 @@ extension Capture {
 
     // AppKit may consume the first drag for activation and move the window back on screen.
     static func focusForGesture(_ window: NSWindow) async throws {
-        if window.isKeyWindow { return }
+        if window.isKeyWindow || window.styleMask.contains(.nonactivatingPanel) { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         let deadline = ContinuousClock.now + .seconds(1)
@@ -29,7 +29,7 @@ extension Capture {
         isolatePointer(in: window)
     }
 
-    private static func target(_ window: NSWindow, _ key: String) -> NSView? {
+    static func target(_ window: NSWindow, _ key: String) -> NSView? {
         @MainActor func visible(_ root: NSView) -> NSView? {
             guard root.alphaValue > 0, !root.isHidden else { return nil }
             if root is TargetView, root.identifier?.rawValue == key, !root.visibleRect.isEmpty { return root }

@@ -4,7 +4,7 @@ import MenuPanel
 
 enum HudPalette {
     static let surface = ink(0x0D0E12).opacity(0.94)
-    static let elevated = ink(0x13141A).opacity(0.98)
+    static let elevated = ink(0x15171F)
     static let hover = ink(0x1D1F28)
     static let selected = ink(0x252836)
     static let rim = Color.white.opacity(0.13)
@@ -33,11 +33,20 @@ struct ClientMark: View {
 // The panel uses the actual rounded surfaces to pass clicks in empty space to the desktop.
 final class HudRegion: NSView {
     var radius: CGFloat = 0
+    var bridgeAbove: CGFloat = 0
+    private(set) var hitArea = CGMutablePath()
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func layout() {
         super.layout()
-        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let path = CGMutablePath()
+        path.addRoundedRect(in: bounds, cornerWidth: radius, cornerHeight: radius)
+        layer?.shadowPath = path.copy()
+        // AppKit coordinates grow upwards. Only the hit area spans the gap, never the shadow.
+        if bridgeAbove > 0 {
+            path.addRect(CGRect(x: bounds.minX, y: bounds.maxY, width: bounds.width, height: bridgeAbove))
+        }
+        hitArea = path
     }
 
     override func viewDidMoveToWindow() {
@@ -49,6 +58,7 @@ final class HudRegion: NSView {
 struct HudFootprint: NSViewRepresentable {
     let radius: CGFloat
     var elevated = true
+    var bridgeAbove: CGFloat = 0
 
     func makeNSView(context: Context) -> HudRegion {
         let view = HudRegion()
@@ -65,6 +75,7 @@ struct HudFootprint: NSViewRepresentable {
 
     func updateNSView(_ view: HudRegion, context: Context) {
         view.radius = radius
+        view.bridgeAbove = bridgeAbove
         view.needsLayout = true
     }
 }
@@ -73,21 +84,23 @@ struct HudSurface: ViewModifier {
     let floating: Bool
     let radius: CGFloat
     var fill = HudPalette.surface
-    var edge = HudPalette.rim
+    var bridgeAbove: CGFloat = 0
     var busy = false
-    var active = false
     var poster: Double?
 
     func body(content: Content) -> some View {
-        let outline = RoundedRectangle(cornerRadius: radius, style: .circular)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
         content
-            .background(fill, in: outline)
-            .overlay {
-                outline.strokeBorder(active ? HudPalette.accent.opacity(0.7) : edge, lineWidth: active ? 1 : Theme.pixel)
-                    .allowsHitTesting(false)
-                if busy { CapsuleSheen(poster: poster).clipShape(outline) }
-            }
-            .background { if floating { HudFootprint(radius: radius) } }
+            .background(fill, in: shape)
+            .overlay { if busy { CapsuleSheen(poster: poster).clipShape(shape) } }
+            .background { if floating { HudFootprint(radius: radius, bridgeAbove: bridgeAbove) } }
+    }
+}
+
+// Each control owns its disabled colors. Only a press changes opacity here.
+struct HudPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
