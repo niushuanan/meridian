@@ -61,13 +61,16 @@ struct BoardQuietState: View {
             if !names.isEmpty {
                 Hairline()
                 HStack(alignment: .top, spacing: 18) {
-                    Text("监控环境").ui(12, .medium, Theme.control)
+                    Text("监控环境").ui(12, .medium, Theme.control).padding(.top, 4)
                     ScrollView {
                         BoardWrap(spacing: 9) {
-                            ForEach(names, id: \.self) { Text($0).ui(13, .medium) }
+                            ForEach(names, id: \.self) { name in
+                                Text(name).ui(13, .medium).padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Theme.inset, in: Capsule())
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .scrollBounceBehavior(.basedOnSize).frame(maxHeight: 108).fixedSize(horizontal: false, vertical: true)
+                    .scrollBounceBehavior(.basedOnSize).frame(maxHeight: 132).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Text(nextInspection).ui(12.5, .regular, Theme.control)
@@ -83,7 +86,8 @@ struct BoardQuietState: View {
                 }.controlID("board-quiet-add")
             }
         }
-        .frame(maxWidth: 520, alignment: .leading).controlID(detail.id)
+        .padding(24).frame(maxWidth: 520, alignment: .leading)
+        .surfaceCard(radius: 16).controlID(detail.id)
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -49,6 +49,15 @@ extension InterfaceChecks {
                 try checkHeader(window, collapsed: false)
                 if page == .token {
                     try await shot("01-token-expanded")
+                    if size == DashboardWindow.standard, let output {
+                        try await Capture.click(window, ["token-filters", "CNY"])
+                        try await Capture.enterSampleRate(window)
+                        try await shot("01h-cny-input")
+                        let data = try Data(contentsOf: output.appending(path: "01h-cny-input.png"))
+                        guard let image = NSBitmapImageRep(data: data) else { throw Problem("无法读取汇率输入框截图") }
+                        try UsageSurfaceChecks(image, "01h-cny-input").check()
+                        try await Capture.click(window, ["USD", "token-filters"])
+                    }
                     try await clickTop("30 天")
                     try await clickTop("token-filters")
                     try require(model.token.range == 2 && model.token.filtersOpen, "Title bar intercepted token controls")

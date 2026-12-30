@@ -27,17 +27,33 @@ struct RuntimeBranchDiagram: View {
     let agentName: String
 
     var body: some View {
-        HStack(spacing: 15) {
-            if let logo { BrandSymbol(brand: logo).frame(width: 24, height: 24) }
+        VStack(spacing: 6) {
+            if let logo { BrandSymbol(brand: logo).frame(width: 32, height: 32) }
+            else { Image(systemName: "cpu").ui(26, .regular, Theme.control).frame(height: 32) }
             Text(engine).ui(13, .semibold).lineLimit(1)
-            FlowArrow().layoutPriority(-1)
-            Text("⌘K 问答")
-            Hairline(axis: .vertical).frame(height: 14)
-            Text(agentName).lineLimit(1)
-            Hairline(axis: .vertical).frame(height: 14)
-            Text("监控看板")
+            Canvas { context, size in
+                let middle = size.width / 2, end = size.height - 1
+                var path = Path()
+                for x in [size.width / 6, middle, size.width * 5 / 6] {
+                    path.move(to: CGPoint(x: middle, y: 0))
+                    path.addCurve(to: CGPoint(x: x, y: end - 7),
+                                  control1: CGPoint(x: middle, y: end * 0.72),
+                                  control2: CGPoint(x: x, y: end * 0.10))
+                    path.addLine(to: CGPoint(x: x, y: end))
+                    path.move(to: CGPoint(x: x - 3.5, y: end - 3.5))
+                    path.addLine(to: CGPoint(x: x, y: end))
+                    path.addLine(to: CGPoint(x: x + 3.5, y: end - 3.5))
+                }
+                context.stroke(path, with: .color(Theme.faint), style: connectorStroke)
+            }
+            .frame(height: 26).accessibilityHidden(true)
+            HStack(spacing: 0) {
+                Text("⌘K 问答").frame(maxWidth: .infinity)
+                Text(agentName).lineLimit(1).frame(maxWidth: .infinity)
+                Text("监控看板").frame(maxWidth: .infinity)
+            }.ui(13, .medium, Theme.ink2)
         }
-        .ui(13, .medium, Theme.control).frame(height: 36)
+        .frame(maxWidth: 520)
         .accessibilityElement(children: .combine)
     }
 }
@@ -82,6 +98,7 @@ struct AgentLoopDiagram: View {
 
     private func editorButton(_ node: Node) -> some View {
         let selected = selectedID == node.id
+        let fill = selected ? Theme.selection : hoveredID == node.id ? Theme.pillHover : .clear
         return Button { onSelect(node.id) } label: {
             VStack(spacing: 5) {
                 if let logo = node.logo { BrandSymbol(brand: logo).frame(width: 32, height: 32).accessibilityHidden(true) }
@@ -91,9 +108,7 @@ struct AgentLoopDiagram: View {
             }
             .lineLimit(1).padding(.horizontal, 6)
             .frame(width: nodeWidth, height: 94)
-            .overlay(alignment: .bottom) {
-                if selected || hoveredID == node.id { Hairline(color: selected ? Theme.ink : Theme.faint) }
-            }
+            .insetWell(radius: 10, color: fill)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled()
@@ -149,6 +164,7 @@ struct StageMiniPreview: View {
 
     private func column(_ stage: Stage) -> some View {
         let tone = stage.isTerminal ? Theme.done : stage.isApproval ? Theme.waiting : Theme.ink2
+        let fill = stage.isTerminal || stage.isApproval ? tone.opacity(0.08) : Theme.inset
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(stage.number)
@@ -160,7 +176,7 @@ struct StageMiniPreview: View {
                 .scrollTargetFrame("preview-\(stage.name)")
             ShareBar(fraction: Double(stage.progress) / 100, color: tone)
         }
-        .padding(.vertical, 6).padding(.trailing, 8)
+        .padding(9).insetWell(radius: Theme.rowRadius, color: fill)
         .accessibilityElement(children: .combine)
         .controlID("settings-stage-\(stage.id)")
     }

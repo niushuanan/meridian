@@ -8,7 +8,8 @@ struct TourOverlay: View {
 
     var body: some View {
         ZStack {
-            Theme.canvas.contentShape(Rectangle()).onTapGesture {}
+            (tour.showcase == nil ? Theme.ink.opacity(0.16) : Theme.canvas)
+                .contentShape(Rectangle()).onTapGesture {}
             if let demo = tour.showcase {
                 TourStage(tour: tour, demo: demo)
                     .environment(\.tourShowcase, demo)
@@ -62,8 +63,9 @@ private struct TourStage: View {
                     // Keep the app's own controls live visually. Only the director accepts input.
                     Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
                     TourDirectorDock(tour: tour, demo: demo)
+                        .controlID("tour-callout")
                         .frame(width: min(580, geometry.size.width - 40), height: 82)
-                        .controlID("tour-callout").padding(.bottom, 10)
+                        .padding(.bottom, 10)
                 }
                 .coordinateSpace(name: "tour-canvas")
             }

@@ -9,18 +9,16 @@ struct SettingsWorkspaceSection: View {
     private var config: ConfigState { model.config }
 
     var body: some View {
-        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
-                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         layout {
             VStack(alignment: .leading, spacing: 16) {
                 SettingsPresetCard(config: config)
-                Hairline()
-                projects
+                projects.padding(16).surfaceCard(radius: 12)
             }.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
-                folders
-                Hairline()
-                sidebar
+                folders.padding(16).surfaceCard(radius: 12)
+                sidebar.padding(16).surfaceCard(radius: 12)
             }.frame(maxWidth: .infinity)
         }
         HStack {

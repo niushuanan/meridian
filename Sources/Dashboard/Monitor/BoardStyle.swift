@@ -3,6 +3,7 @@ import Instrument
 import WorkbenchCore
 
 enum BoardPalette {
+    static let canvas = Color(nsColor: NSColor(rgb: 0xFAFAFC))
     static let sage = Color(nsColor: NSColor(rgb: 0x34694F))
 }
 
@@ -13,6 +14,24 @@ extension BoardSeverity {
         case .p1: Theme.waiting
         case .p2: Theme.merged
         }
+    }
+}
+
+// Keep short lists snug and give the header and actions first claim on the available height.
+struct BoardFindingList<Rows: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let rows: Rows
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) { rows }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: CGFloat.self) { min($0.contentSize.height, maxHeight) }
+            action: { _, height in contentHeight = height }
+        .frame(maxHeight: contentHeight ?? maxHeight)
+        .layoutPriority(-1)
     }
 }
 

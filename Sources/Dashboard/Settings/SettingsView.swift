@@ -32,6 +32,7 @@ struct SettingsView: View {
             }
             GeometryReader { area in
                 let wide = area.size.width + (model.sidebarCollapsed ? 0 : Theme.sidebarWidth) >= 1040
+                let anchor = tourAnchor(height: area.size.height)
                 ScrollViewReader { reader in
                     HStack(alignment: .top, spacing: 22) {
                         ScrollView {
@@ -56,14 +57,14 @@ struct SettingsView: View {
                         } action: { _, bottom in atEnd = bottom }
                         .onChange(of: model.settingsSection, initial: true) {
                             guard let section = model.settingsSection else { return }
-                            reader.scrollTo(section, anchor: .top)
+                            // Changing motion preferences restarts the scene at section 1.
+                            if section != 1 || anchor == nil { reader.scrollTo(section, anchor: .top) }
                             model.settingsSection = nil
                         }
-                        .onChange(of: demo?.expanded, initial: true) { _, expanded in
-                            if expanded == true && area.size.height < 610 {
-                                withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
-                                    reader.scrollTo("runtime-overview", anchor: .top)
-                                }
+                        .onChange(of: anchor, initial: true) { _, anchor in
+                            guard let anchor else { return }
+                            withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
+                                reader.scrollTo(anchor, anchor: .top)
                             }
                         }
                         if wide || demo != nil { anchors(reader) }
@@ -82,6 +83,14 @@ struct SettingsView: View {
         }
     }
 
+    private func tourAnchor(height: CGFloat) -> String? {
+        switch demo?.beat.event {
+        case .advanced: height >= 640 ? "runtime-overview" : "runtime-choices"
+        case .harness where height < 640: "runtime-choices"
+        default: nil
+        }
+    }
+
     private func exportConfig() {
         if let data = config.exportJSON() { config.copy(String(decoding: data, as: UTF8.self)) }
     }
@@ -93,7 +102,11 @@ struct SettingsView: View {
             Spacer(minLength: 6)
             SettingsCopyButton(config: config, action: config.copySetupPrompt).controlID("settings-copy")
         }
-        .frame(height: 54).ruled().controlID("settings-setup")
+        .padding(18)
+        .background(LinearGradient(colors: [Theme.inset, Theme.merged.opacity(0.06)],
+                                   startPoint: .leading, endPoint: .trailing),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .hairline(radius: 14).controlID("settings-setup")
     }
 
     private func section(_ number: Int, columns: Bool) -> some View {

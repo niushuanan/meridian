@@ -45,17 +45,14 @@ struct BoardView: View {
                         .allowsHitTesting(state.tool == nil)
                         .accessibilityHidden(state.tool != nil)
                     if let tool = state.tool {
-                        Theme.canvas.opacity(demo ? 0 : 0.74).contentShape(Rectangle()).onTapGesture { state.tool = nil }
+                        Theme.ink.opacity(demo ? 0 : 0.04).contentShape(Rectangle()).onTapGesture { state.tool = nil }
                             .accessibilityHidden(true)
-                        HStack(alignment: .top, spacing: 0) {
-                            Hairline(axis: .vertical)
-                            panel(tool)
-                        }
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .background(Theme.canvas)
+                        panel(tool)
+                            .floatingPanel(radius: 14)
+                            .padding(.top, 10).padding(.trailing, 18)
                     }
                 }
-                .background(Theme.canvas)
+                .background(BoardPalette.canvas)
                 .clipped()
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 4) {
@@ -106,18 +103,20 @@ struct BoardView: View {
     }
 
     @ViewBuilder private func review(_ entries: [BoardPinEntry], width: CGFloat) -> some View {
-        BoardReviewBar(state: state, entries: entries)
+        let reviewing = state.layout == .carousel && (state.selection != nil || entries.first?.status == .unread)
+        let index = reviewing ? (entries.firstIndex { $0.id == state.selection } ?? 0) : nil
+        BoardReviewBar(state: state, entries: entries, index: index)
         if state.layout == .grid {
             BoardGridView(state: state, entries: entries, width: width)
-        } else if state.selection == nil && entries.first?.status != .unread {
-            BoardResults(state: state, entries: entries)
-        } else {
+        } else if let index {
             HStack(spacing: 0) {
-                BoardCarousel(state: state, items: entries)
-                if state.dossierOpen, state.visible, let entry = state.current {
-                    BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
+                BoardCarousel(state: state, items: entries, index: index)
+                if state.dossierOpen, state.visible {
+                    BoardDossierDrawer(pin: entries[index].pin, ledger: state.ledger) { state.dossierOpen = false }
                 }
             }.animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
+        } else {
+            BoardResults(state: state, entries: entries)
         }
     }
 
@@ -147,7 +146,7 @@ struct BoardView: View {
         } else if !state.notice.isEmpty {
             Text(state.notice).ui(12, .medium, state.noticeError ? Theme.failed : Theme.ink)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Theme.canvas).allowsHitTesting(false).controlID("board-notice")
+                .floatingPanel(radius: 12).allowsHitTesting(false).controlID("board-notice")
         }
     }
 }

@@ -39,28 +39,34 @@ struct SettingsAgentsSection: View {
             Text(looping ? "按步骤依次派发任务，可以指定在哪一步复查或退回修改。" : "每个工具独立接收任务，进度会同步到交付流水线。")
                 .ui(12.5, .regular, Theme.control)
             if agents.isEmpty {
-                Text("添加一个 Agent 开始协作").ui(14, .medium).frame(maxWidth: .infinity).padding(22)
+                Text("添加一个 Agent 开始协作").ui(14, .medium).frame(maxWidth: .infinity)
+                    .padding(22).insetWell(radius: 12)
             } else {
                 diagram
                 if let step = selectedStep { stepEditor(step).id(step.id) }
                 if let id = selectedStep?.agentID ?? selected, let agent = config.value.agent(id) {
                     agentEditor(agent).id(agent.id)
                 }
-                Hairline()
-                ForEach(agents) { agent in
-                    Button { selected = selected == agent.id ? nil : agent.id } label: {
-                        HStack(spacing: 8) {
-                            if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 18, height: 18) }
-                            Text(agent.name).ui(13, .medium).lineLimit(1)
-                            Spacer()
-                            Text(capabilities(agent)).ui(12.5, .regular, Theme.control)
-                            Text(skillStatus(agent)).ui(12.5, .medium, config.health?.skills[agent.id] == true ? Theme.done : Theme.ink2)
-                                .frame(minWidth: 108, alignment: .trailing)
-                        }.frame(height: 26).contentShape(Rectangle())
-                    }.buttonStyle(.plain).controlID("agent-status-\(agent.id)").help("编辑工具")
-                }
+                agentStatuses
             }
         }.onChange(of: selected) { advanced = false }
+    }
+
+    private var agentStatuses: some View {
+        VStack(spacing: 10) {
+            ForEach(agents) { agent in
+                Button { selected = selected == agent.id ? nil : agent.id } label: {
+                    HStack(spacing: 8) {
+                        if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 18, height: 18) }
+                        Text(agent.name).ui(13, .medium).lineLimit(1)
+                        Spacer()
+                        Text(capabilities(agent)).ui(12.5, .regular, Theme.control)
+                        Text(skillStatus(agent)).ui(12.5, .medium, config.health?.skills[agent.id] == true ? Theme.done : Theme.ink2)
+                            .frame(minWidth: 108, alignment: .trailing)
+                    }.frame(height: 26).contentShape(Rectangle())
+                }.buttonStyle(.plain).controlID("agent-status-\(agent.id)").help("编辑工具")
+            }
+        }.padding(14).surfaceCard(radius: 12)
     }
 
     private var agentOptions: [SelectOption<String>] {
@@ -86,7 +92,7 @@ struct SettingsAgentsSection: View {
         let target = steps.firstIndex { $0.id == source?.onRejectStepID }
         return AgentLoopDiagram(nodes: nodes, isLoop: looping, returnTo: target, returnFrom: steps.firstIndex { $0.id == source?.id },
                                 selectedID: selected) { id in selected = selected == id ? nil : id }
-            .padding(.vertical, 4)
+            .padding(10).insetWell(radius: 12)
     }
 
     private func capabilities(_ agent: AgentProfile) -> String {
@@ -196,7 +202,7 @@ struct SettingsAgentsSection: View {
                 command("派发命令", agent, \.dispatchCommand)
                 command("启动命令", agent, \.launchCommand)
             }
-        }.padding(.vertical, 6).controlID("settings-agent-editor")
+        }.padding(14).surfaceCard(radius: 12).controlID("settings-agent-editor")
     }
 
     private func command(_ title: String, _ agent: AgentProfile, _ key: WritableKeyPath<AgentProfile, [String]>) -> some View {
@@ -261,6 +267,6 @@ struct SettingsAgentsSection: View {
                 }.frame(width: 52).disabled(step.onRejectStepID == nil).controlID("step-reworks")
                 Text("次")
             }
-        }.padding(.vertical, 6)
+        }.padding(14).surfaceCard(radius: 12)
     }
 }

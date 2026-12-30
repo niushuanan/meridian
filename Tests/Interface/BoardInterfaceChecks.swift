@@ -208,8 +208,17 @@ extension InterfaceChecks {
                     abs(title.minX - metric.minX) <= 1 && abs(start.minX - title.minX) <= 1 &&
                     details.maxY < title.minY && start.maxY < window.frame.height,
                     "卡内布局失衡 \(card) \(steps) \(image) \(start) \(route) \(end)")
-        let side = try headerFrame(window, "board-carousel-next")
-        try require(side.minX > card.maxX && side.height > 200, "相邻卡片点击区域失效 \(side)")
+        let indicator = try headerFrame(window, "board-carousel-indicator")
+        try require(indicator.minY > card.maxY && abs(indicator.midX - center) <= 1, "轮播进度条偏离卡片 \(indicator)")
+        for (id, direction) in [("covers", "previous"), ("tunnel", "next")] {
+            let neighbor = try headerFrame(window, "board-side-" + id)
+            let target = try headerFrame(window, "board-carousel-" + direction)
+            let gap = direction == "previous" ? card.minX - neighbor.maxX : neighbor.minX - card.maxX
+            try require(abs(neighbor.width - card.width * 0.94) <= 1 && abs(gap - 20) <= 1 &&
+                        !target.intersects(card) && target.height > 200 &&
+                        neighbor.contains(CGPoint(x: target.midX, y: target.midY)),
+                        "相邻卡片的尺寸、间距或点击区域错误 \(neighbor) \(card) \(target)")
+        }
     }
 
     private func checkManyCards(_ model: Workspace, _ window: NSWindow, date: Date) async throws {

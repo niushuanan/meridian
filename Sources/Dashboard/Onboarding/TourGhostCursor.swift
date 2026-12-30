@@ -60,7 +60,8 @@ struct TourGhostCursor: View {
 
     private func point(for beat: TourBeat) -> CGPoint? {
         guard let cue = beat.cue else { return nil }
-        let saved = beat.time <= demo.elapsed ? demo.lastClick : nil
+        // Settings controls stay mounted as the tour scrolls to the expanded bindings.
+        let saved = beat.time <= demo.elapsed && demo.target != .settings ? demo.lastClick : nil
         guard let frame = saved ?? demo.cues[cue] else { return nil }
         if cue == .chart {
             let fraction = demo.elapsed < beat.time ? 0.44 : demo.beat.event == .hover ? demo.chartFraction : 0.71

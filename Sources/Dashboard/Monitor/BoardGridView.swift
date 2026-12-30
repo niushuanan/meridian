@@ -33,6 +33,7 @@ extension BoardState {
 struct BoardReviewBar: View {
     let state: BoardState
     let entries: [BoardPinEntry]
+    let index: Int?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -57,15 +58,15 @@ struct BoardReviewBar: View {
                     ActionButton("返回画布", action: state.showGrid).controlID("board-grid-back")
                     Hairline(axis: .vertical).frame(height: 12)
                 }
-                let index = entries.firstIndex { $0.id == state.selection } ?? 0
-                Text("\(index + 1) / \(entries.count)　\(entries[index].status.label)")
+                let position = index.map { "\($0 + 1) / \(entries.count)　\(entries[$0].status.label)" }
+                Text(position ?? "\(entries.count) / \(entries.count)　已审阅")
                     .ui(12, .medium, Theme.control).monospacedDigit().controlID("board-carousel-position")
             }
             Spacer()
             layoutButton(.carousel, icon: "rectangle.stack", title: "聚焦轮盘", id: "carousel")
             layoutButton(.grid, icon: "square.grid.2x2", title: "画布总览", id: "grid")
         }
-        .padding(.horizontal, 24).frame(height: 44).ruled()
+        .padding(.horizontal, 24).frame(height: 44).background(Theme.canvas).ruled()
         .disabled(state.sending).controlID("board-review-bar")
     }
 
@@ -73,7 +74,9 @@ struct BoardReviewBar: View {
         let active = state.layout == layout
         return ActionButton("", icon: icon, tint: active ? Theme.ink : Theme.faint) {
             if !active { state.changeLayout() }
-        }.accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
+        }
+        .insetWell(radius: Theme.rowRadius, color: active ? Theme.pill : .clear)
+        .accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
             .help(title + "  G").controlID("board-layout-" + id).tourCue(layout == .grid ? .grid : nil)
     }
 }
@@ -146,10 +149,11 @@ private struct GridDiscovery: View {
                     Text(name.isEmpty ? "选择工作区" : name).ui(11.5, .medium, Theme.control).lineLimit(1)
                     Spacer(minLength: hovered ? 84 : 0)
                 }.frame(height: 28)
-                    .overlay(alignment: .top) { Hairline(color: hovered ? Theme.ink2 : Theme.lineSoft) }
+                    .overlay(alignment: .top) { Hairline() }
             }
-            .padding(.horizontal, 12).padding(.vertical, dense ? 6 : 14).frame(height: dense ? 134 : 168)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 16).padding(.vertical, dense ? 6 : 16).frame(height: dense ? 134 : 168)
+            .surfaceCard(radius: 14, edge: hovered ? Theme.muted.opacity(0.6) : Theme.line)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).controlID("board-grid-card-" + pin.id)
         .tourCue(pin.id == "polling" ? .finding : nil)
@@ -160,7 +164,7 @@ private struct GridDiscovery: View {
                         ActionButton("忽略") { state.ignore(pin) }.controlID("board-grid-ignore-" + pin.id)
                     }
                     ActionButton("聚焦", tint: Theme.ink) { state.openPin(pin.id, fromGrid: true) }
-                }.padding(.trailing, 6).padding(.bottom, 14)
+                }.padding(.trailing, 9).padding(.bottom, dense ? 6 : 16)
             }
         }
         .onHover { hovered = $0 }

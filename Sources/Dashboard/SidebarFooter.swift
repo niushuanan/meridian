@@ -36,10 +36,10 @@ struct SidebarFooter: View {
         Button { model.navigate(.settings) } label: {
             HStack(spacing: 9) {
                 Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 16)
+                    .foregroundStyle(isSettingsSelected ? Theme.ink : Theme.ink2)
                     .accessibilityHidden(true)
-                Text("系统设置")
+                SidebarTitle(title: "系统设置", selected: isSettingsSelected)
             }
-            .ui(13, isSettingsSelected ? .medium : .regular, isSettingsSelected ? Theme.ink : Theme.ink2)
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, alignment: .leading).frame(height: Theme.rowHeight)
             .insetWell(radius: Theme.rowRadius,

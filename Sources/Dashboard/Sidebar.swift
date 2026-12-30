@@ -75,8 +75,7 @@ private struct SidebarItem: View {
         } label: {
             HStack(spacing: 9) {
                 icon
-                Text(model.title(for: page)).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
-                    .lineLimit(1)
+                SidebarTitle(title: model.title(for: page), selected: selected)
                 Spacer(minLength: 0)
                 SidebarBadge(model: model, page: page)
             }
@@ -93,6 +92,21 @@ private struct SidebarItem: View {
         .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover($hovered)
+    }
+}
+
+// Lay out both font weights once so changing selection only swaps the visible title.
+struct SidebarTitle: View {
+    let title: String
+    let selected: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(title).ui(13, .regular, Theme.ink2).opacity(selected ? 0 : 1)
+            Text(title).ui(13, .medium, Theme.ink).opacity(selected ? 1 : 0)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore).accessibilityLabel(title)
     }
 }
 

@@ -4,13 +4,16 @@ import Instrument
 struct BoardThumbnail: View {
     let state: BoardState
     let file: WorkMedia
+    let active: Bool
     @State private var player = MediaPlayer()
     @State private var inView = false
 
     var body: some View {
         Button { state.preview = file } label: {
             Group {
-                if let image = player.image {
+                if !active {
+                    Image(systemName: "photo").ui(16, .regular, Theme.muted)
+                } else if let image = player.image {
                     Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
                         .controlID("board-image")
                 } else {
@@ -25,7 +28,7 @@ struct BoardThumbnail: View {
         .help(player.failed ? "请检查原图是否还在归档目录中" : file.caption)
         .accessibilityLabel("查看大图")
         .onScrollVisibilityChange(threshold: 0.01) { inView = $0 }
-        .onChange(of: inView && state.visible ? file.path : nil, initial: true) { _, path in
+        .onChange(of: active && inView && state.visible ? file.path : nil, initial: true) { _, path in
             if path != nil { player.load(file, pixels: 304, animate: false, autoplay: false) }
             else { player.clear() }
         }

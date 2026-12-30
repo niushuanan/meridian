@@ -64,8 +64,7 @@ struct BoardUndoNotice: View {
             }
         }
         .frame(maxWidth: 560).padding(.horizontal, 16).padding(.vertical, 7)
-        .background(Theme.canvas)
-        .overlay(alignment: .top) { Hairline() }
+        .floatingPanel(radius: 12)
         .controlID("board-ignore-notice")
     }
 }

@@ -82,6 +82,14 @@ extension Capture {
         for key in keys { try await click(window, key) }
     }
 
+    // Move the blinking insertion point out of the leading inset sampled by the 2× check.
+    static func enterSampleRate(_ window: NSWindow) async throws {
+        guard let field = window.firstResponder as? NSTextView else { throw Problem("汇率输入框未取得焦点") }
+        field.insertText("7.2", replacementRange: field.selectedRange())
+        try await settle(window)
+        try require(field.string == "7.2" && window.firstResponder === field, "汇率录入或焦点异常")
+    }
+
     static func click(_ window: NSWindow, _ key: String) async throws {
         let point = try center(window, key)
         try await click(window, x: point.x, y: point.y)

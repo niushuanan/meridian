@@ -26,8 +26,8 @@ struct SettingsStagesSection: View {
     }
 
     var body: some View {
-        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 32))
-                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         layout {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -61,7 +61,7 @@ struct SettingsStagesSection: View {
                     }
                 }
             }
-            .frame(width: columns ? 438 : nil)
+            .padding(14).frame(width: columns ? 438 : nil).surfaceCard(radius: 12)
             VStack(alignment: .leading, spacing: 16) {
                 Text("流水线预览").ui(14, .semibold)
                 StageMiniPreview(preview)
@@ -69,7 +69,7 @@ struct SettingsStagesSection: View {
                     Hairline()
                     Text(outside.name).ui(13, .medium)
                 }
-            }.controlID("settings-preview")
+            }.padding(14).surfaceCard(radius: 12).controlID("settings-preview")
         }
     }
 

@@ -27,20 +27,23 @@ struct SettingsRuntimeSection: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: demo == nil ? 16 : 8) {
             RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) },
                                  engine: editing?.name ?? "选择引擎", agentName: config.value.agentDisplayName ?? Page.agent.title)
-                .frame(maxWidth: .infinity, alignment: .leading).id("runtime-overview")
+                .padding(.vertical, 14).frame(maxWidth: .infinity).insetWell(radius: 12).id("runtime-overview")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 8) {
                 ForEach(providers) { provider in
                     choice(provider)
                 }
-            }
+            }.id("runtime-choices")
             if let provider = editing {
                 // AppKit reads the outgoing field once more when a reset removes its provider.
                 editor(Binding(get: { editing ?? provider }, set: { editing = $0 }))
+                    .padding(16).surfaceCard(radius: 12)
             }
-            if !runtime.providers.isEmpty { overrides }
+            if !runtime.providers.isEmpty {
+                overrides.padding(.horizontal, 16).padding(.vertical, 10).surfaceCard(radius: 12)
+            }
         }
         .onChange(of: runtime.defaultProvider, initial: true) { selectDefault() }
         .onChange(of: runtime.providers) { selectDefault() }
@@ -70,13 +73,18 @@ struct SettingsRuntimeSection: View {
             HStack(spacing: 8) {
                 if let logo = BrandLogos.resolve(provider.id) {
                     BrandSymbol(brand: logo).frame(width: 27, height: 27).accessibilityHidden(true)
-                } else { Color.clear.frame(width: 27, height: 27) }
-                Text(provider.name).ui(13.5, selected ? .semibold : .medium, selected ? Theme.ink : Theme.ink2).lineLimit(1)
+                } else { Image(systemName: "plus").ui(18, .regular, Theme.control).frame(width: 27) }
+                Text(provider.name).ui(13.5, selected ? .semibold : .medium, selected ? Theme.ink : Theme.ink2)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").ui(13, .semibold) }
             }
-            .padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .leading).frame(height: 49)
-            .overlay(alignment: .bottom) { Hairline(color: selected ? Theme.ink : Theme.lineSoft) }
+            .padding(.horizontal, 12).frame(height: 60)
+            .insetWell(radius: 10, color: selected ? Theme.selection : Theme.inset)
+            .overlay { if selected { Color.clear.hairline(radius: 10, color: Theme.line) } }
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).focusEffectDisabled()
         .tourCue(provider.id == "dsh" ? .harness : nil)
         .controlID("runtime-\(provider.id)").accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -207,7 +215,7 @@ struct SettingsRuntimeSection: View {
                             }
                         }.padding(.horizontal, 8)
                     }
-                }
+                }.controlID("runtime-bindings")
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

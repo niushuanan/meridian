@@ -12,6 +12,7 @@ extension BoardRoutePlan {
 struct BoardDispatchBar: View {
     let state: BoardState
     let pin: BoardPin
+    let active: Bool
     @State private var open = false
     @State private var hovered = false
 
@@ -36,15 +37,15 @@ struct BoardDispatchBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-            .controlID(locked ? "" : "board-route").help([agent?.name, target].compactMap { $0 }.joined(separator: " · "))
+            .controlID(active && !locked ? "board-route" : "").help([agent?.name, target].compactMap { $0 }.joined(separator: " · "))
             .background {
-                if open && state.visible {
+                if open && active && state.visible {
                     SelectAnchor(width: 392, close: { open = false }) {
                         BoardRouteList(state: state, pin: pin) { open = false }
                     }
                 }
             }
-            .onChange(of: state.visible) { if !state.visible { open = false } }
+            .onChange(of: active && state.visible) { _, visible in if !visible { open = false } }
             Spacer(minLength: 0)
             if choices.count > 1 || !choices.contains(plan.collab) {
                 Text("模式").ui(12, .regular, Theme.control).fixedSize()
@@ -53,10 +54,10 @@ struct BoardDispatchBar: View {
                     var next = plan
                     next.collab = mode
                     state.routes[pin.id] = next
-                }.controlID("board-route-mode")
+                }.controlID(active ? "board-route-mode" : "")
             }
         }
-        .frame(height: 34).disabled(locked).controlID("board-dispatch-bar")
+        .frame(height: 34).disabled(locked).controlID(active ? "board-dispatch-bar" : "")
     }
 }
 

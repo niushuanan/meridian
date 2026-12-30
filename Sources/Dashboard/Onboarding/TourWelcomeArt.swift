@@ -22,7 +22,13 @@ struct TourWelcomeArt: View {
     }
 
     private func mark(_ brand: BrandLogos) -> some View {
-        BrandSymbol(brand: brand).frame(width: 33, height: 33)
+        VStack(spacing: 0) {
+            Hairline().padding(.top, 10)
+            BrandSymbol(brand: brand).frame(width: 29, height: 29).frame(maxHeight: .infinity)
+        }
+        .frame(width: 70, height: 56)
+        .insetWell(radius: 10, color: Theme.canvas.opacity(0.84))
+        .hairline(radius: 10, color: Theme.line.opacity(0.85))
     }
 
     private var ribbons: some View {

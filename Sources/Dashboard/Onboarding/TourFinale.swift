@@ -24,7 +24,7 @@ struct TourFinale: View {
                     SettingsCopyButton(config: model.config, action: model.config.copySetupPrompt)
                         .controlID("tour-copy")
                 }
-            }
+            }.padding(18).insetWell(radius: 12)
             Text("路由范围在 \(model.agentName) 里改，监控环境在看板里改。系统设置管理全局引擎和交付阶段。")
                 .ui(13, .regular, Theme.control).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -35,7 +35,7 @@ struct TourFinale: View {
                     .controlID("tour-enter")
             }
         }
-        .padding(30).frame(width: 624)
+        .padding(30).frame(width: 624).floatingPanel(radius: 20)
         .overlay(alignment: .topTrailing) { TourClose(tour: model.tour).padding(14) }
         .controlID("tour-finale")
     }

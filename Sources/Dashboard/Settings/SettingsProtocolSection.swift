@@ -43,8 +43,7 @@ struct SettingsProtocolSection: View {
                 } else if !config.checking {
                     Text("配置已更新，请重新检测").ui(13)
                 }
-            }
-            Hairline()
+            }.padding(16).surfaceCard(radius: 12)
             HStack {
                 Text("配置备份").ui(15, .semibold)
                 if imported && config.error.isEmpty { Text("已导入").ui(13, .medium, Theme.done) }
@@ -55,20 +54,20 @@ struct SettingsProtocolSection: View {
                     let text = config.clipboard.string(forType: .string) ?? ""
                     imported = config.importJSON(Data(text.utf8))
                 }.controlID("settings-import")
-            }
-            Hairline()
-            FoldHeader(title: "命令行与自动化（高级）", expanded: showingCommands, fullWidth: true) {
-                showingCommands.toggle()
-            }.controlID("settings-commands")
-            if showingCommands {
-                VStack(spacing: 6) {
-                    command("meridian config show --json")
-                    command("meridian config detect --json")
-                    command("meridian config export --json")
-                    command("meridian config apply --file config.json --dry-run --json")
-                }.controlID("settings-command-list")
-            }
-            Hairline()
+            }.padding(16).surfaceCard(radius: 12)
+            VStack(spacing: 10) {
+                FoldHeader(title: "命令行与自动化（高级）", expanded: showingCommands, fullWidth: true) {
+                    showingCommands.toggle()
+                }.controlID("settings-commands")
+                if showingCommands {
+                    VStack(spacing: 6) {
+                        command("meridian config show --json")
+                        command("meridian config detect --json")
+                        command("meridian config export --json")
+                        command("meridian config apply --file config.json --dry-run --json")
+                    }.controlID("settings-command-list")
+                }
+            }.padding(16).surfaceCard(radius: 12)
             HStack {
                 ActionButton("重播新手指引") { model.startOnboarding(replay: true) }
                     .controlID("settings-replay")

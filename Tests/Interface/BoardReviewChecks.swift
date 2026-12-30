@@ -14,6 +14,7 @@ extension InterfaceChecks {
         try require(!state.cards.isEmpty && Capture.frame(window, note) != nil && Capture.frame(window, "board-retry") != nil,
                     "简报已有发现时隐藏了其他环境的失败")
         try snap("board-failed-brief")
+        try await checkCompactBrief(state, window, snap: snap)
         try await Capture.click(window, "board-brief-enter")
         try require(Capture.frame(window, note) != nil && Capture.frame(window, "board-card") != nil,
                     "审阅时未同时展示发现和采集失败的原因")
@@ -26,6 +27,34 @@ extension InterfaceChecks {
         state.snapshot.runs[0].status = "done"
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-retry") == nil, "采集成功后仍显示失败")
+    }
+
+    private func checkCompactBrief(_ state: BoardState, _ window: NSWindow, snap: (String) throws -> Void) async throws {
+        let original = state.snapshot.entries
+        window.setContentSize(DashboardWindow.compact)
+        for status in [BoardPinStatus.unread, .done] {
+            for index in original.indices { state.snapshot.entries[index].pin.status = status }
+            try await Capture.settle(window)
+            let pending = status == .unread
+            let prefix = pending ? "board-brief-" : "board-result-"
+            let retry = try headerFrame(window, "board-retry")
+            let card = try headerFrame(window, "board-brief-hero")
+            let bottomID = pending ? "board-brief-enter" : "board-results"
+            let footer = try headerFrame(window, bottomID)
+            try require(state.cards.count == 6 && retry.minY >= Theme.headerHeight && retry.maxY < card.minY &&
+                        card.maxY <= window.frame.height && card.contains(footer),
+                        "窄窗下巡检提示或简报操作越界 \(retry) \(card) \(footer)")
+            try await Capture.scroll(window, at: prefix + "covers", dy: 900)
+            let last = try headerFrame(window, prefix + "waiting")
+            try require(try last.maxY <= (pending ? footer.minY : footer.maxY) &&
+                        headerFrame(window, "board-retry") == retry &&
+                        headerFrame(window, bottomID) == footer,
+                        "窄窗列表未能独立滚到最后一项 \(last)")
+            try snap(pending ? "board-failed-brief-compact" : "board-failed-results-compact")
+        }
+        state.snapshot.entries = original
+        window.setContentSize(DashboardWindow.standard)
+        try await Capture.settle(window)
     }
 
     func checkBoardGrid(_ state: BoardState, _ window: NSWindow, snap: (String) throws -> Void) async throws {

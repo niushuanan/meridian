@@ -33,17 +33,11 @@ struct BoardBriefHero: View {
             }
             stats
             if let first = ranked.first {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(ranked) { row in
-                                BoardBriefRow(pin: row.pin) { state.openPin(row.id) }
-                                Hairline()
-                            }
-                        }
+                BoardFindingList(maxHeight: 318) {
+                    ForEach(ranked) { row in
+                        BoardBriefRow(pin: row.pin) { state.openPin(row.id) }
+                        Hairline()
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 318).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 12) {
                     ForEach(BoardSeverity.allCases, id: \.rawValue) { priority in
@@ -62,7 +56,8 @@ struct BoardBriefHero: View {
                 BoardResults(state: state, entries: state.cards)
             }
         }
-        .frame(maxWidth: 820, alignment: .leading)
+        .padding(24).frame(maxWidth: 820, alignment: .leading)
+        .surfaceCard(radius: 16)
         .controlID("board-brief-hero")
         .onChange(of: state.visible && !workspace.tourActive && state.snapshot.shouldShowWelcome &&
                   state.selectedDay == state.snapshot.today, initial: true) { state.markBriefSeen(duringTour: workspace.tourActive) }
