@@ -27,7 +27,11 @@ extension Core {
         try put("Sources/Billing/QuotaTray.swift", "let banner = \"抄表失败\" // password=never-show")
         try put("Sources/Engine.swift", "func renderQuotaLedger() {}")
         for path in [".ssh/notes.md", ".env.local", "dist/Page.js", ".codex/User.swift", ".gemini/data.json",
-                     "credentials.yml", "apiTOKEN.swift", "secret.txt", "auth.json", "id_ed25519", "Closed/Hidden.py",
+                     "credentials.yml", "secrets.json", "secret.txt", "auth.json", "oauth_creds.json", "Closed/Hidden.py",
+                     "api_token.json", "chat_TOKEN.txt", "cloud-token.yaml", "db_token.yml", "client_secret.toml",
+                     "credentials/keys.md", "secrets/entry.md", "id_ed25519", "id_ecdsa/keys.md", "id_rsa.txt",
+                     "id_dsa/key.md", "live.pem/index.md", "client.key/id.md", "cert.p12/id.md", "vault.pfx/meta.md",
+                     "app.keystore/data.json", "host_token.env/login.md",
                      "node_modules/notes.ts", "target/Hidden.rs", "vendor/foo.swift", ".build/output.md", "docs-wt/Page.ts"] {
             try put(path, "隔离样本")
         }
@@ -65,6 +69,7 @@ extension Core {
         equal(output.count, 1)
         equal(output.first?["match"]?.contains("never-show"), false)
         equal(output.first?["match"]?.contains("〔已隐藏〕"), true)
+        try testTokenSources(in: profile)
         let policy = HarnessPolicy(workspace: profile, access: .routerOnly)
         equal(policy.decide(HarnessCall("read", "meridian_probe_workspace")), .allow)
         equal(policy.decide(HarnessCall("file", "read_file")), .reject)
@@ -97,5 +102,24 @@ extension Core {
         equal(results.count, 8)
         equal(results.prefix(2).compactMap { $0["folderName"] }, ["Atlas", "Notes"])
         print("PASS Workspace · cold \(elapsed) · 10k + small probe \(duration) · scope, aliases, redaction, binary and linked checkout")
+    }
+
+    private func testTokenSources(in profile: URL) throws {
+        let root = profile.appending(path: "token-studio")
+        let sources = ["Sources/Token/TokenMonitor.swift", "tokenizer.py", "design-tokens.css", "apiTOKEN.swift"]
+        for path in sources {
+            let file = root.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("用量明细 DB_PASSWORD=hidden-example，继续统计".utf8).write(to: file)
+        }
+        try ConfigStore(profile: profile).update { $0.workspaces.append(.init(id: "usage", path: root.path)) }
+        let probe = ContextProbe(profile: profile)
+        let hits = try probe.probeWorkspace(query: "用量明细", folder: root.path)
+        equal(hits.compactMap { $0["relativePath"] }.sorted(), sources.sorted())
+        equal(hits.allSatisfy { $0["match"] == "用量明细 〔已隐藏〕，继续统计" }, true)
+        let input = #"开始 DB_PASSWORD="fake example" REDIS_PASS=hide-me；连接 postgres://worker:hide-me@host:5432/db，redis://:hide-me@host 完成"#
+        equal(Evidence.redact(input), "开始 〔已隐藏〕 〔已隐藏〕；连接 〔已隐藏〕，〔已隐藏〕 完成")
+        equal(Evidence.redact("检查DB_PASSWORD=demo，重连redis://:demo@cache！"), "检查〔已隐藏〕，重连〔已隐藏〕！")
+        try ConfigStore(profile: profile).update { $0.workspaces.removeAll { $0.id == "usage" } }
     }
 }

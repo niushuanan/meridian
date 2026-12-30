@@ -20,6 +20,20 @@ extension Core {
         try scope.save(profile: profile)
         let probe = ContextProbe(profile: profile)
         equal(try probe.scope(), scope)
+        let nested = sample.folder.appending(path: "Subproject", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("子项目独有线索".utf8).write(to: nested.appending(path: "Hidden.swift"))
+        try Data("父项目独有线索".utf8).write(to: sample.folder.appending(path: "Root.swift"))
+        try sample.database(".codex/state_5.sqlite", """
+            INSERT INTO projects(id,name) VALUES('nested','嵌套目录');
+            INSERT INTO project_roots VALUES('nested',0,'\(nested.path)');
+            """)
+        let discovered = try RouterCatalog(profile: profile).scope
+        equal(discovered.folders.first { $0.path == nested.path }?.enabled, false)
+        equal(try probe.probeWorkspace(query: "父项目独有线索").count, 1)
+        equal(try probe.probeWorkspace(query: "子项目独有线索").isEmpty, true)
+        equal(try probe.probeWorkspace(query: "子项目独有线索", folder: folder).isEmpty, true)
+        equal(try probe.probeWorkspace(query: "子项目独有线索", folder: nested.path).isEmpty, true)
         equal(try probe.search(query: "Scanner").isEmpty, true)
         do {
             _ = try probe.messages(client: "antigravity", conversationId: sample.ag)

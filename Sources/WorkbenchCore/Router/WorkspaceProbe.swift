@@ -22,8 +22,7 @@ struct WorkspaceProbe: Sendable {
             guard let folders = groups[path], let folder = folders.first else { return nil }
             let clients = folders.map(\.client.rawValue).sorted()
             let assigned = zip(entries, configured).compactMap { entry, location -> WorkspaceEntry? in
-                guard location == path, entry.enabled,
-                      entry.agentAliases.isEmpty || clients.contains(where: { entry.agentAliases[$0] != nil }) else { return nil }
+                guard location == path, entry.enabled, clients.contains(where: entry.applies(to:)) else { return nil }
                 return entry
             }
             var names = [String]()
@@ -59,8 +58,10 @@ struct WorkspaceProbe: Sendable {
     }
 
     private static let ignored = ["node_modules", "dist", "target", "deriveddata", "vendor", "build", "coverage",
-                                  "worktrees", "out", "venv", "__pycache__", "pods", "auth.json"]
-    private static let sensitive = ["secret", "credential", "token", "id_rsa", "id_ecdsa", "id_ed25519", "id_dsa"]
+                                  "worktrees", "out", "venv", "__pycache__", "pods", "auth.json", "oauth_creds.json"]
+    // Match credential basenames and containers. Business modules can use the same words in code.
+    private static let credentials = try! NSRegularExpression(pattern:
+        #"^(?:(?:id_(?:rsa|ed25519|ecdsa|dsa)|(?:.*[._-])?(?:secrets?|credentials?))(?:\..*)?|(?:.*[._-])?tokens?\.(?:json|txt|yaml|yml|env)|.*\.(?:pem|key|p12|pfx|keystore))$"#)
     private static let types = [
         "swift", "m", "mm", "h", "c", "cpp", "hpp", "go", "rs", "kt", "java", "py", "rb", "cs", "php", "dart",
         "ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "svelte", "html", "css", "scss", "less", "sql", "sh", "zsh",
@@ -70,7 +71,7 @@ struct WorkspaceProbe: Sendable {
     private static func permitted(_ name: String) -> Bool {
         let lower = name.lowercased()
         return !lower.hasPrefix(".") && !lower.hasSuffix("-wt") && !ignored.contains(lower)
-            && !sensitive.contains(where: lower.contains)
+            && credentials.firstMatch(in: lower, range: NSRange(location: 0, length: lower.utf16.count)) == nil
     }
 
     func readable(in profile: URL) -> Bool {
@@ -182,7 +183,8 @@ extension ContextProbe {
         guard (2...100).contains(term.count), !term.utf8.contains(0), Evidence.redact(term) == term else {
             throw Problem("请提供简短的界面文字、报错码或模块名。")
         }
-        let roots = WorkspaceProbe.enabled(in: try scope(), profile: profile, config: config).filter {
+        let scope = try RouterCatalog.discover(self).scope
+        let roots = WorkspaceProbe.enabled(in: scope, profile: profile, config: config).filter {
             folder.isEmpty || $0.path == folder || $0.displayPath == folder || $0.labels.contains(folder)
         }
         guard !roots.isEmpty else { return [] }

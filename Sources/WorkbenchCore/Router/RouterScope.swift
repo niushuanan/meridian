@@ -47,7 +47,7 @@ package struct RouterScope: Codable, Equatable, Sendable {
             return Self(folders: config.workspaces.flatMap { entry in
                 let path = ConfigDetect.expand(entry.path, profile: profile)
                 return config.routeAgents.compactMap { agent -> Folder? in
-                    if !entry.agentAliases.isEmpty && entry.agentAliases[agent.id] == nil { return nil }
+                    guard entry.applies(to: agent.id) else { return nil }
                     return Folder(agent.client, path: path, alias: entry.agentAliases[agent.id] ?? "", enabled: entry.enabled)
                 }
             })
@@ -66,7 +66,7 @@ package struct RouterScope: Codable, Equatable, Sendable {
                 continue
             }
             let prior = previous.first { item in
-                item.path == folder.path && (item.agentAliases.isEmpty || item.agentAliases[id] != nil)
+                item.path == folder.path && item.applies(to: id)
             }
             let project = WorkProject(folder.name, rules: projects)
             let projectID = projects.first { $0.id == project.key }?.id ?? ""
@@ -138,12 +138,18 @@ struct RouterCatalog: Sendable {
     let scope: RouterScope
     let hits: [ContextProbe.Hit]
 
+    // Workspace reads need every nested boundary, but never need to open transcripts for missing titles.
+    static func discover(_ source: ContextProbe) throws -> (scope: RouterScope, rows: [ContextProbe.Hit]) {
+        let all = source.agents.flatMap { source.rows($0.client, .index) }
+        let saved = try RouterScope.read(source.profile)
+        return (RouterScope.discover(all.map(\.candidate), profile: source.profile, saved: saved), all)
+    }
+
     init(profile: URL) throws {
         let source = ContextProbe(profile: profile)
-        let all = source.agents.flatMap { source.rows($0.client, .index) }
-        let scope = RouterScope.discover(all.map(\.candidate), profile: profile, saved: try RouterScope.read(profile))
-        self.scope = scope
-        hits = source.labeled(all.filter { scope.allows($0.candidate.client, $0.candidate.folderPath) })
+        let discovery = try Self.discover(source)
+        scope = discovery.scope
+        hits = source.labeled(discovery.rows.filter { discovery.scope.allows($0.candidate.client, $0.candidate.folderPath) })
     }
 
     func contains(_ source: WorkSource) -> Bool {

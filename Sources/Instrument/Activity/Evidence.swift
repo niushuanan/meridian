@@ -2,6 +2,8 @@ import Foundation
 
 package enum Evidence {
     private static let sensitive = [
+        #"(?i)(?<![a-z0-9_])[a-z][a-z0-9+.-]*://[^\s/:@?#"'<>]*:[^\s/?#"'<>]*@[^\s"'<>),;，。；！？）\]}]+"#,
+        #"(?i)(?<![a-z0-9_])[a-z0-9_]+_pass(?:word|wd)?\b["']*[ \t]*[:=：][ \t]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;，。；！？}]+)"#,
         #"(?i)(密码|口令|密钥|令牌|账号密码|[a-z_]*api_key|authorization|passwd|secret|[a-z_]+_token)[ "'：:=]+(?:bearer +)?[^\s"',}]+"#,
         #"(?i)\b(bearer|password|api[_-]?key|refresh_token|access_token)\b["' ]*[:= ]+\s*["']?[^\s"',}]+"#,
         #"(?i)\btoken\b["' ]*[:=：]\s*["']?[^\s"',}，。；]+"#,

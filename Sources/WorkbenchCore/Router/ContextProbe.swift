@@ -81,7 +81,7 @@ package struct ContextProbe: Sendable {
 
     func scope() throws -> RouterScope {
         if let stored = try RouterScope.read(profile) { return stored }
-        return try RouterCatalog(profile: profile).scope
+        return try RouterCatalog.discover(self).scope
     }
 
     package func search(query: String, client: String = "", limit: Int = 6) throws -> [[String: String]] {
@@ -167,7 +167,7 @@ private extension ContextProbe {
         // Native IDs address the desktop client. A manual name can find that same folder.
         var native = [String: String](), seen = [String: Bool]()
         let workspaces = (config?.workspaces ?? []).compactMap { entry -> Project? in
-            guard entry.agentAliases.isEmpty || entry.agentAliases[client.rawValue] != nil else { return nil }
+            guard entry.applies(to: client.rawValue) else { return nil }
             return Project(id: entry.projectID, path: Self.path(ConfigDetect.expand(entry.path, profile: profile)), name: entry.name)
         }
         return (projects + workspaces).enumerated().compactMap { index, item in
