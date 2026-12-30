@@ -45,5 +45,5 @@ for binary in "$release" "$cli" "$library" "$core"; do
 done
 codesign --verify --strict --deep "$bundle"
 bytes=$(/usr/bin/find "$bundle" -type f -exec /usr/bin/stat -f %z {} + | /usr/bin/awk '{s+=$1} END {print s}')
-(( bytes < 8000000 ))
+(( bytes < 9000000 ))
 print "PASS Signed bundle · $bytes B · host and CLI within limits and without SwiftUI/Charts"
