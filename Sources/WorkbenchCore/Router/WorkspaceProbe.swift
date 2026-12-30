@@ -12,6 +12,7 @@ struct WorkspaceProbe: Sendable {
     var name: String { (path as NSString).lastPathComponent }
 
     static func enabled(in scope: RouterScope, profile: URL, config: WorkbenchConfig?) -> [Self] {
+        let homePath = (profile.path as NSString).standardizingPath
         let rules = config?.projects ?? []
         let active = scope.folders.filter(\.enabled)
         let groups = Dictionary(grouping: active, by: \.path)
@@ -51,7 +52,7 @@ struct WorkspaceProbe: Sendable {
                 let relative = String(child.dropFirst(path.count + 1))
                 if !subfolders.contains(relative) { subfolders.append(relative) }
             }
-            let relative = path.hasPrefix(profile.path + "/") ? "~" + path.dropFirst(profile.path.count) : path
+            let relative = path.hasPrefix(homePath + "/") ? "~" + path.dropFirst(homePath.count) : path
             return Self(path: path, displayPath: Evidence.redact(relative), labels: names,
                         clients: clients, excluded: subfolders.sorted())
         }
@@ -75,8 +76,9 @@ struct WorkspaceProbe: Sendable {
     }
 
     func readable(in profile: URL) -> Bool {
-        guard path.hasPrefix("/"), path != "/", path != profile.path else { return false }
-        let relative = path.hasPrefix(profile.path + "/") ? String(path.dropFirst(profile.path.count + 1)) : path
+        let homePath = (profile.path as NSString).standardizingPath
+        guard path.hasPrefix("/"), path != "/", path != homePath else { return false }
+        let relative = path.hasPrefix(homePath + "/") ? String(path.dropFirst(homePath.count + 1)) : path
         guard relative.split(separator: "/").allSatisfy({ Self.permitted(String($0)) }) else { return false }
         let fd = Self.descriptor(path, directory: true)
         guard fd >= 0 else { return false }
@@ -184,8 +186,10 @@ extension ContextProbe {
             throw Problem("请提供简短的界面文字、报错码或模块名。")
         }
         let scope = try RouterCatalog.discover(self).scope
+        let target = folder.hasPrefix("/") || folder.hasPrefix("~/")
+            ? (ConfigDetect.expand(folder, profile: profile) as NSString).standardizingPath : folder
         let roots = WorkspaceProbe.enabled(in: scope, profile: profile, config: config).filter {
-            folder.isEmpty || $0.path == folder || $0.displayPath == folder || $0.labels.contains(folder)
+            folder.isEmpty || $0.path == target || $0.displayPath == folder || $0.labels.contains(folder)
         }
         guard !roots.isEmpty else { return [] }
         let budget = ContinuousClock.now.duration(to: end) / roots.count
