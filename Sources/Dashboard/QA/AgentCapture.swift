@@ -91,6 +91,9 @@ extension Capture {
         try await click(window, "agent-scope")
         try require(agent.routing.presented, "未打开路由范围")
         try await shot("scope")
+        try checkStage()
+        try require(frame(window, "scope-add") != nil && frame(window, "scope-available") != nil,
+                    "路由浮层缺少添加目录入口或可用目录")
         try await click(window, "scope-edit-0")
         try require(agent.routing.editing != nil, "项目备注不能编辑")
         try await shot("scope-edit")
@@ -105,8 +108,6 @@ extension Capture {
         try await settle(window)
         try await click(window, "scope-toggle-0")
         try require(agent.routing.overview.scope.folders.first?.enabled == false, "路由目录没有停用")
-        try await click(window, "scope-disabled")
-        try require(agent.routing.expanded, "未能展开停用目录")
         try await click(window, "scope-toggle-0")
         try require(agent.routing.overview.scope.folders.first?.enabled == true, "路由目录不能重新启用")
         try await click(window, "Codex")
@@ -115,10 +116,11 @@ extension Capture {
                     "另一端的同名目录被改写")
         window.setContentSize(DashboardWindow.compact)
         try await shot("scope-compact")
+        try checkStage()
         guard let bounds = frame(window, "scope-panel") else { throw Problem("找不到路由范围弹窗") }
-        try require(bounds.minY >= Theme.headerHeight && bounds.minY < Theme.headerHeight + 20 &&
-                    bounds.maxY < window.frame.height && window.frame.width - bounds.maxX < 32,
-                    "路由范围没有停在顶栏按钮下方")
+        try require(bounds.minY >= Theme.headerHeight && bounds.maxY < window.frame.height &&
+                    abs(bounds.midX - (window.frame.width + Theme.sidebarWidth) / 2) < 1,
+                    "路由范围没有居中覆盖精灵")
         try await click(window, x: Theme.sidebarWidth + 28, y: 120)
         try require(!agent.routing.presented, "点击弹窗外部未关闭路由范围")
         window.setContentSize(DashboardWindow.standard)

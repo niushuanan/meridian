@@ -4,8 +4,6 @@ import Instrument
 import WorkbenchCore
 
 struct RouterScopePanel: View {
-    static let width: CGFloat = 510
-    static let inset: CGFloat = 18
     @Bindable var state: RouterScopeState
     let height: CGFloat
 
@@ -15,15 +13,16 @@ struct RouterScopePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("路由范围").ui(14, .semibold)
-                    Spacer()
-                    Text("已启用 \(enabled.count) / \(folders.count)").ui(11, .medium, Theme.control)
-                        .padding(.horizontal, 9).frame(height: 21).insetWell(radius: 10.5, color: Theme.pill)
+            HStack(spacing: 10) {
+                Text("路由范围").ui(15, .semibold)
+                Text("已启用 \(enabled.count) 个目录").ui(11.5, .regular, Theme.control)
+                Spacer()
+                ActionButton("添加本机目录", tint: Theme.ink) {
+                    state.finishAlias()
+                    state.add(LocalDirectories.choose("添加目录", multiple: true))
                 }
-                Text("每个 Agent 只查找和汇总自己已启用的目录。")
-                    .ui(11.5, .regular, Theme.muted)
+                .disabled(state.client == nil || (state.profile != nil && !state.loaded))
+                .controlID("scope-add")
             }
             let agents = state.agents
             if !agents.isEmpty {
@@ -35,11 +34,8 @@ struct RouterScopePanel: View {
                 }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true)
             }
             if folders.isEmpty {
-                let name = agents.first { $0.client == state.client }?.name
-                Text(name.map { "请先在 \($0) 打开项目目录。" } ?? "请先在系统设置中启用支持派发任务的 Agent。")
-                    .ui(12, .regular, Theme.muted)
-                    .frame(maxWidth: .infinity, minHeight: 78)
-                    .insetWell()
+                Text(agents.isEmpty ? "请先在系统设置里启用能接收任务的 Agent。" : "添加本机目录后，这个 Agent 就能查找其中的对话。")
+                    .ui(12, .regular, Theme.muted).frame(maxWidth: .infinity, minHeight: 78)
             } else {
                 directoryList
             }
@@ -54,50 +50,32 @@ struct RouterScopePanel: View {
                         .lineLimit(2).help(state.error)
                 }
                 Spacer(minLength: 0)
-                ActionButton(state.updating ? "正在更新" : "立即补齐摘要", icon: "arrow.clockwise", kind: .outline,
-                             height: 29, spinning: state.updating) {
+                ActionButton(state.updating ? "正在更新" : "立即补齐摘要", height: 29) {
                     state.finishAlias()
                     state.update(backfill: true)
                 }.disabled(state.updating || state.count == 0 || state.summaryProvider == nil).controlID("scope-sync")
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
-        .frame(width: Self.width).floatingPanel(radius: Theme.cardRadius)
+        .frame(maxWidth: 610).background(Theme.canvas)
         .controlID("scope-panel")
         .task { await state.refresh() }
     }
 
     private var directoryList: some View {
-        let visible = enabled + (state.expanded ? disabled : [])
-        let footer: CGFloat = disabled.isEmpty ? 0 : 40
-        let content = CGFloat(visible.count) * 62 + footer
+        let content = CGFloat(folders.count) * 56 + (disabled.isEmpty ? 0 : 35)
         return ScrollView {
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(enabled) { folder in row(folder) }
                 if !disabled.isEmpty {
-                    Button {
-                        state.finishAlias()
-                        state.expanded.toggle()
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: state.expanded ? "chevron.down" : "chevron.right")
-                                .ui(10, .semibold, Theme.faint).frame(width: 14)
-                            Text("未启用 \(disabled.count) 个目录").ui(11.5, .medium, Theme.muted)
-                            Spacer()
-                            Text(state.expanded ? "收起" : "展开").ui(11.5, .medium, Theme.control)
-                        }
-                        .padding(.horizontal, 14).frame(height: 40).background(Theme.inset).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).focusEffectDisabled().controlID("scope-disabled")
-                    if state.expanded {
-                        ForEach(disabled) { folder in row(folder) }
-                    }
+                    Text("可以添加目录").ui(11.5, .semibold, Theme.control)
+                        .frame(height: 35, alignment: .bottom).controlID("scope-available")
+                    ForEach(disabled) { folder in row(folder) }
                 }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(content, max(100, height - 222)))
-        .surfaceCard(radius: 10)
+        .frame(height: min(content, max(100, height - 212)))
     }
 
     private func row(_ folder: RouterScope.Folder) -> some View {
@@ -127,8 +105,6 @@ private struct ScopeDirectory: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: "folder").ui(12, .medium, Theme.muted).frame(width: 14)
-                .padding(.bottom, 20)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(folder.name).ui(12.5, .semibold).lineLimit(1).layoutPriority(1).help(path)
@@ -139,15 +115,11 @@ private struct ScopeDirectory: View {
                             .controlID("scope-alias-\(index)")
                     } else {
                         Button { state.editAlias(folder) } label: {
-                            HStack(spacing: 5) {
-                                Text(folder.alias.isEmpty ? "项目备注" : folder.alias)
-                                    .ui(11.5, .medium, folder.alias.isEmpty ? Theme.faint : Theme.control).lineLimit(1)
-                                Image(systemName: "pencil").ui(10, .medium, Theme.muted)
-                            }
-                            .padding(.horizontal, 8).frame(height: 21)
-                            .insetWell(radius: Theme.segRadius, color: Theme.pill).contentShape(Rectangle())
+                            Text(folder.alias.isEmpty ? "添加备注" : folder.alias)
+                                .ui(11.5, .medium, folder.alias.isEmpty ? Theme.faint : Theme.control)
+                                .lineLimit(1).frame(height: 23).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).focusEffectDisabled().help("编辑项目备注")
+                        .buttonStyle(.plain).focusEffectDisabled().help("编辑项目备注或别名")
                         .controlID("scope-edit-\(index)")
                     }
                 }.frame(height: 24)
@@ -164,7 +136,6 @@ private struct ScopeDirectory: View {
             ToggleSwitch(title: "", value: Binding(get: { folder.enabled }, set: { state.enable(folder, $0) }))
                 .frame(width: 46).accessibilityLabel(folder.name).controlID("scope-toggle-\(index)")
         }
-        .padding(.horizontal, 14).frame(height: 62)
-        .background(state.editing == folder.id ? Theme.inset : Theme.canvas).ruled()
+        .frame(height: 56)
     }
 }

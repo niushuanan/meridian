@@ -301,6 +301,20 @@ extension InterfaceChecks {
         await bridge.shutdown()
         try require(state.overview.counts == [codex.id: 1] && state.status == "已更新 1 条对话摘要" &&
                     state.error.isEmpty, "手动补齐摘要没有遵循已保存的路由范围")
+        let newFolder = sample.profile.appending(path: "Shop", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
+        state.add([newFolder, URL(fileURLWithPath: codex.path)])
+        guard let shop = state.overview.scope.folders.first(where: { $0.name == "Shop" }) else {
+            throw Problem("新目录没有加入路由范围")
+        }
+        state.editAlias(shop)
+        state.draft = "商品服务"
+        state.enable(shop, false)
+        state.add([newFolder])
+        let updated = try await RouterOverview.load(profile: sample.profile).scope
+        try require(updated.folders.count == 3 && updated.allows(.codex, shop.path) &&
+                    !updated.allows(.antigravity, shop.path) && updated.folders.first { $0.id == shop.id }?.alias == "商品服务" &&
+                    updated.folders.first { $0.id == codex.id }?.alias == "客户端", "重新添加目录丢失备注、重复或跨端启用")
         print("PASS Agent · project aliases, scope persistence, pinned removal, scoped backfill and counters")
     }
 

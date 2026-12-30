@@ -61,11 +61,11 @@ struct SidebarFooter: View {
             if infoOpen {
                 SelectAnchor(width: 190, close: { infoOpen = false }) {
                     VStack(spacing: 0) {
-                        SidebarInfoAction(title: "重播新手指引", icon: "play.circle") {
+                        SidebarInfoAction(title: "重播新手指引") {
                             infoOpen = false
                             onReplayTour()
                         }.controlID("sidebar-tour-start")
-                        SidebarInfoAction(title: "关于 Meridian", icon: "info.circle", version: "v8.0") {
+                        SidebarInfoAction(title: "关于 Meridian", version: "v8.0") {
                             infoOpen = false
                             NSApp.orderFrontStandardAboutPanel(nil)
                         }.controlID("sidebar-about")
@@ -78,7 +78,6 @@ struct SidebarFooter: View {
 
 private struct SidebarInfoAction: View {
     let title: String
-    let icon: String
     var version: String?
     let action: () -> Void
     @State private var hovered = false
@@ -86,7 +85,6 @@ private struct SidebarInfoAction: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: icon).ui(13, .regular, Theme.control)
                 Text(title).ui(12.5)
                 Spacer(minLength: 0)
                 if let version { Text(version).ui(11.5, .regular, Theme.muted) }

@@ -15,12 +15,11 @@ struct AgentPageView: View {
             PageHeader(page: .agent) { _ in
                 Spacer(minLength: 0)
                 let routing = state.routing
-                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", icon: "folder", height: 26) {
+                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
                     state.recorder.cancel()
                     if routing.presented { routing.close() }
                     else { routing.presented = true }
                 }
-                .insetWell(radius: Theme.segRadius, color: routing.presented ? Theme.pill : .clear)
                 .controlID("agent-scope")
                 HotkeyKeycap(recorder: state.recorder)
             }
@@ -28,13 +27,11 @@ struct AgentPageView: View {
                 let stage: AgentState.Stage = state.floating ? .idle : state.stage
                 let active = stage != .idle
                 let showingScope = state.routing.presented && !active
-                let freeWidth = area.size.width - RouterScopePanel.width - RouterScopePanel.inset
                 let mid = area.size.width * 0.5
                 let compact = area.size.width < 820
                 let gap: CGFloat = compact ? 20 : 28
                 let width: CGFloat = compact ? 448 : 480
-                let idleX = showingScope ? min(mid, max(Self.heroSize / 2 + 12, freeWidth / 2)) : mid
-                let x = active ? mid - (gap + (stage == .listening ? 162 : width)) / 2 : idleX
+                let x = active ? mid - (gap + (stage == .listening ? 162 : width)) / 2 : mid
                 let center = CGPoint(x: x, y: area.size.height * 0.46)
                 let leading = x + Self.heroSize / 2 + gap
                 let top = max(24, center.y - 96)
@@ -49,8 +46,6 @@ struct AgentPageView: View {
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.agentPageVisible)
                         .position(center)
-                        .opacity(showingScope ? 0.38 : 1)
-                        .animation(reduced ? nil : .easeOut(duration: 0.16), value: showingScope)
                     if stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
                         RunningClone(flight: flight, origin: center, rise: max(70, center.y - 26), poster: state.poster)
                             .transition(.identity)
@@ -89,10 +84,9 @@ struct AgentPageView: View {
                 .animation(reduced ? nil : .easeOut(duration: 0.2), value: flight.arrived)
                 .overlay {
                     if state.routing.presented {
-                        ZStack(alignment: .topTrailing) {
-                            Color.clear.contentShape(Rectangle()).onTapGesture { state.routing.close() }
+                        ZStack {
+                            Theme.canvas.contentShape(Rectangle()).onTapGesture { state.routing.close() }
                             RouterScopePanel(state: state.routing, height: area.size.height)
-                                .padding(.top, 10).padding(.trailing, RouterScopePanel.inset)
                         }
                     }
                 }

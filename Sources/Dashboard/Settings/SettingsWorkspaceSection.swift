@@ -108,11 +108,7 @@ struct SettingsWorkspaceSection: View {
     }
 
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.prompt = "添加工作区"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let url = LocalDirectories.choose("添加工作区").first else { return }
         config.save { draft in
             guard !draft.workspaces.contains(where: { $0.path == url.path }) else { throw Problem("这个目录已在工作区中。") }
             draft.workspaces.append(.init(id: UUID().uuidString.lowercased(), path: url.path, name: url.lastPathComponent))
