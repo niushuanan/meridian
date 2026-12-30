@@ -8,9 +8,9 @@ extension InterfaceChecks {
         let model = Scenes.make()
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { window.close(); if NSApp.isActive { previous?.activate() } }
-        controller.show(activate: true)
+        defer { window.close() }
+        controller.show(activate: false)
+        window.makeKey()
         Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         guard let view = window.contentView else { throw Problem("No dashboard") }
@@ -90,9 +90,9 @@ extension InterfaceChecks {
         model.navigate(.pipeline)
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { window.close(); if NSApp.isActive { previous?.activate() } }
-        controller.show(activate: true)
+        defer { window.close() }
+        controller.show(activate: false)
+        window.makeKey()
         Capture.isolatePointer(in: window)
 
         let titles = DeliveryTab.allCases.map(\.title)

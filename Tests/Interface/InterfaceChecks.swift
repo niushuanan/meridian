@@ -101,10 +101,9 @@ import SwiftUI
         let model = Scenes.make()
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { if NSApp.isActive { previous?.activate() } }
         controller.show(activate: false)
-        try await Capture.focusForGesture(window)
+        window.makeKey()
+        Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         try require(window.frame.size == DashboardWindow.standard && window.minSize == DashboardWindow.compact,
                     "Default \(window.frame) · host \(controller.host.frame) · minimum \(window.minSize)")

@@ -79,8 +79,7 @@ extension InterfaceChecks {
         try require(model.page == .pipeline && model.delivery.inspected?.id == "work-1" && state.reviews.isEmpty,
                     "Progress must go directly to its delivery task")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
-        try await Capture.focusForGesture(window)
-        try await Capture.click(window, "board-pin-polling")
+        try await openCanvasPin("polling", in: window, state: state)
         try require(!state.briefOpen && state.reviews.map(\.id) == ["polling"] &&
                     Capture.frame(window, "board-log-polling") == nil,
                     "Direct review on \(model.page), brief \(state.briefOpen), reviews \(state.reviews), key \(window.isKeyWindow)")
@@ -186,9 +185,18 @@ extension InterfaceChecks {
         try require(live.canvasEntries.count == 3, "Visible board did not resume updates")
     }
 
+    // Each canvas card uses a zero-distance drag even for a single click.
+    private func openCanvasPin(_ id: String, in window: NSWindow, state: BoardState) async throws {
+        try await Capture.focusForGesture(window)
+        let frame = try headerFrame(window, "board-pin-" + id)
+        try await Capture.click(window, x: frame.midX, y: frame.midY)
+        try require(state.reviews.last?.id == id, "Missed \(id) at \(frame), key \(window.isKeyWindow)")
+    }
+
     private func checkBoardDecisions(_ model: Workspace, _ window: NSWindow) async throws {
         let state = model.board
-        try await Capture.click(window, ["board-pin-waiting", "board-decline-waiting"])
+        try await openCanvasPin("waiting", in: window, state: state)
+        try await Capture.click(window, "board-decline-waiting")
         guard let editor = window.firstResponder as? NSTextView else { throw Problem("No decline field") }
         editor.insertText("保留现有提示", replacementRange: editor.selectedRange())
         try await Capture.click(window, "board-confirm-waiting")
@@ -197,13 +205,15 @@ extension InterfaceChecks {
         try await Capture.click(window, ["board-memories", "board-restore-waiting"])
         try require(state.canvasEntries.contains { $0.id == "waiting" && $0.status == .unread },
                     "Restore did not return the item to today's canvas")
-        try await Capture.click(window, ["board-pin-waiting", "board-note-waiting"])
+        try await openCanvasPin("waiting", in: window, state: state)
+        try await Capture.click(window, "board-note-waiting")
         guard let note = window.firstResponder as? NSTextView else { throw Problem("No note field") }
         note.insertText("只改进度提示", replacementRange: note.selectedRange())
         try await Capture.click(window, "board-confirm-waiting")
         try require(state.canvasEntries.contains { $0.pin.userNote == "只改进度提示" && $0.status == .active },
                     "Decision lost the note")
-        try await Capture.click(window, ["board-pin-storage", "board-execute-storage"])
+        try await openCanvasPin("storage", in: window, state: state)
+        try await Capture.click(window, "board-execute-storage")
         try require(state.canvasEntries.contains { $0.id == "storage" && $0.status == .active }, "Direct execution failed")
     }
 
@@ -214,12 +224,10 @@ extension InterfaceChecks {
         defer { try? FileManager.default.removeItem(at: folder) }
         guard let index = state.snapshot.entries.firstIndex(where: { $0.id == "tunnel" }) else { throw Problem("No media pin") }
         state.snapshot.entries[index].pin.media = [WorkMedia(path: files.png.path)]
-        try await Capture.focusForGesture(window)
         model.setWindowVisible(true)
         try await Capture.settle(window)
-        try await Capture.click(window, "board-pin-tunnel")
+        try await openCanvasPin("tunnel", in: window, state: state)
         let key = "board-image-tunnel"
-        try require(state.reviews.last?.id == "tunnel", "The proposal did not open, key \(window.isKeyWindow)")
         try require(Capture.frame(window, key) != nil, "Proposal image not loaded, visible \(model.delivery.windowVisible)")
         model.setWindowVisible(false)
         try await Capture.settle(window)

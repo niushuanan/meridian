@@ -6,12 +6,14 @@ import AppKit
 extension InterfaceChecks {
     func testWindowChrome(output: URL? = nil) async throws {
         try checkSidebarPreference()
+        try await checkAgentName(output)
         let model = Scenes.make()
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { window.close(); if NSApp.isActive { previous?.activate() } }
-        controller.show(activate: output != nil)
+        defer { window.close() }
+        // All events target this window directly. Re-activating the app between
+        // clicks can dismiss an open menu when another app takes focus back.
+        controller.show(activate: false)
         window.makeKey()
         Capture.isolatePointer(in: window)
         guard let root = window.contentView?.superview else { throw Problem("Missing native window") }
@@ -32,7 +34,6 @@ extension InterfaceChecks {
         }
         func shot(_ name: String) async throws {
             guard let output else { return }
-            try await Capture.focusForGesture(window)
             let suffix = window.frame.size == DashboardWindow.compact ? "-compact" : ""
             try Capture.save(root, output, name + suffix)
         }
@@ -72,7 +73,9 @@ extension InterfaceChecks {
             for next in [Page.memory, .accounts, .token, .pipeline] {
                 let title = try headerFrame(window, "page-switcher")
                 try await clickTop("page-switcher")
-                guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("No page list") }
+                guard let list = SelectSurface.current(in: window)?.optionsRect else {
+                    throw Problem("No page list on \(model.page) at \(size), key=\(window.isKeyWindow)")
+                }
                 try require(list.minX == title.minX && list.minY >= Theme.headerHeight && list.maxX <= size.width &&
                             list.height == CGFloat(Page.allCases.count) * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
                 if next == .memory { try await shot("05-page-switcher") }
@@ -150,6 +153,16 @@ extension InterfaceChecks {
         try require(!sample.sidebarCollapsed && reopen().sidebarCollapsed, "Preferences missing or leaking into sample")
         reopen().sidebarCollapsed = false
         try require(!reopen().sidebarCollapsed, "Expanded state did not persist")
+        let live = reopen()
+        live.agentNameDraft = "  小助手  "
+        live.saveAgentName()
+        sample.agentNameDraft = String(repeating: "云", count: 24)
+        sample.saveAgentName()
+        try require(sample.agentName.count == 20 && reopen().agentName == "小助手",
+                    "Name length, persistence or sample isolation")
+        live.agentNameDraft = "   "
+        live.saveAgentName()
+        try require(reopen().agentName == "Super Agent", "Blank name did not restore the default")
     }
 
     private func checkHeader(_ window: NSWindow, collapsed: Bool) throws {
