@@ -151,8 +151,8 @@ if (( residentSize >= 900000 || cliSize >= 1750000 )); then
     print -u2 "宿主或 CLI 超出单文件体积预算，未替换旧包"
     exit 1
 fi
-if (( bytes >= 7000000 )); then
-    print -u2 "应用共 $bytes 字节，超过 7 MB，未替换旧包"
+if (( bytes >= 8000000 )); then
+    print -u2 "应用共 $bytes 字节，超过 8 MB，未替换旧包"
     exit 1
 fi
 

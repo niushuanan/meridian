@@ -208,7 +208,7 @@ zsh -f Tests/run.zsh
 - 安装器会拦截任务分支和关联 worktree。它先核对签名包的应用信息与 `Packaging/App.plist` 一致，在同一卷暂存并验签，原子替换后对正式包再次验签。
 - 命令和两端 Skill 检查通过后，只清理 Bundle ID 一致的旧版 `~/Applications/Meridian <数字版本号>/Meridian.app` 和散落的 `~/Applications/Meridian.app`。版本号由一段或多段数字组成，段间用点分隔。`Meridian Backup` 等手工备份和无关文件会保留。验签、命令或 Skill 检查失败会恢复原应用和软链。启动失败时保留已验证的新版，按提示手动打开。
 - 本机串行构建。单个手写模块最多 350 行，部分原语和 CLI 文件有更严格的行数门禁。代码只做直接字段或内容比较。
-- 产物为 [Meridian.app](dist/Meridian.app)。打包使用完整链接时优化和 `-Osize`。宿主、CLI 和助手共用一份 `Contents/Frameworks/libInstrument.dylib`，CLI 和助手还共用一份 `Contents/Frameworks/libWorkbenchCore.dylib`，依次签署共享库、CLI、助手与应用。宿主小于 900,000 B，CLI 小于 1,750,000 B，整包按所有文件字节之和小于 7,000,000 B。宿主、CLI 和共享库均禁止链接 SwiftUI、Charts、MetalKit、WidgetKit 和音频识别框架。
+- 产物为 [Meridian.app](dist/Meridian.app)。打包使用完整链接时优化和 `-Osize`。宿主、CLI 和助手共用一份 `Contents/Frameworks/libInstrument.dylib`，CLI 和助手还共用一份 `Contents/Frameworks/libWorkbenchCore.dylib`，依次签署共享库、CLI、助手与应用。宿主小于 900,000 B，CLI 小于 1,750,000 B，整包按所有文件字节之和小于 8,000,000 B。宿主、CLI 和共享库均禁止链接 SwiftUI、Charts、MetalKit、WidgetKit 和音频识别框架。
 - `build.zsh` 优先使用非空的 `MERIDIAN_SIGN_IDENTITY`，其次用钥匙串里的 `Meridian Local Signing`，都没有时回退到 ad-hoc。沿用同一证书有助于跨版本保留 macOS 授权。首次切换证书或用 ad-hoc 覆盖安装后，可能需要重新授权辅助功能。构建不做 Developer ID 公证。
 - 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。单独构建 CLI 和宿主时应使用不同的 SwiftPM 输出目录，参考 `Tests/run.zsh`。
 - `Packaging/build.zsh` 用 `sips` 和 `iconutil` 生成五组 1×、2× 图层。128、256、512 px 的 JPEG 2000 候选图使用质量参数 99。仅 1024 px 层用 45，保留原图与其余九个图层。`Packaging/Icon.swift` 逐槽比较字节数，只有 JP2 加上 8 字节头仍小于原槽时才替换，否则保留原 PNG。AppKit 再读回 ICNS，核验十个槽位、透明边缘和中心，输出 1024 px 预览。
