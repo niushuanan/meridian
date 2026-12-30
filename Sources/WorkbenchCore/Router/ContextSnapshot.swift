@@ -3,12 +3,17 @@ import Instrument
 
 package struct ContextSnapshot: Sendable {
     package let candidates: [RouterCandidate]
-    private let profile: URL
+    let profile: URL
+    let mapVersion: Int64
+    let scope: RouterScope
     private let tasks: [[String: String]]
     private let board: [[String: String]]
 
     package init(candidates: [RouterCandidate], profile: URL = home,
-                 tasks: [[String: String]] = [], board: [[String: String]] = []) {
+                 tasks: [[String: String]] = [], board: [[String: String]] = [],
+                 scope: RouterScope = .init(), mapVersion: Int64 = 0) {
+        self.scope = scope
+        self.mapVersion = mapVersion
         self.candidates = candidates
         self.profile = profile.standardizedFileURL
         self.tasks = tasks
@@ -16,18 +21,31 @@ package struct ContextSnapshot: Sendable {
     }
 
     package static func capture(profile: URL = home) async -> Self {
-        let source = ContextProbe(profile: profile)
-        async let ag = source.rows(.antigravity, .recent)
-        async let codex = source.rows(.codex, .recent)
-        async let work = activeTasks(profile)
-        async let board = coordination(profile)
-        let tasks = await work
-        var rows = await (ag + codex).map(\.candidate)
-        for i in rows.indices where !rows[i].isNew {
-            rows[i].meridianTaskId = tasks.first { $0["conversationId"] == rows[i].conversationId }?["id"] ?? ""
+        guard let catalog = try? RouterCatalog(profile: profile) else { return Self(candidates: [], profile: profile) }
+        let map = (try? RouterMap(profile: profile).read(catalog.scope)) ?? .init()
+        var rows = catalog.hits.map(\.candidate)
+        var available = [String: Bool]()
+        for item in rows where !item.isNew { available[item.key] = true }
+        let tasks = activeTasks(profile).filter {
+            available[($0["client"] ?? "") + ":" + ($0["conversationId"] ?? "")] == true
+        }
+        let board = coordination(profile).filter { item in
+            ["thread_id", "owner", "holder"].contains { field in
+                guard let id = item[field] else { return false }
+                return RouterScope.clients.contains { available[$0.rawValue + ":" + id] == true }
+            }
+        }
+        for i in rows.indices {
+            rows[i].alias = catalog.scope.alias(rows[i])
+            guard !rows[i].isNew else { continue }
+            let id = rows[i].conversationId, client = rows[i].client.rawValue
+            rows[i].meridianTaskId = tasks.first { $0["conversationId"] == id && $0["client"] == client }?["id"] ?? ""
+            if let record = map.records[rows[i].key], record.path == rows[i].folderPath {
+                rows[i].summary = record.summary
+            }
         }
         rows.sort { $0.updatedAt > $1.updatedAt }
-        return await Self(candidates: rows, profile: profile, tasks: tasks, board: board)
+        return Self(candidates: rows, profile: profile, tasks: tasks, board: board, scope: catalog.scope, mapVersion: map.version)
     }
 
     package var modelInput: String {
@@ -65,8 +83,10 @@ package struct ContextSnapshot: Sendable {
             }
         }
         if let known = candidates.first(where: { $0.client == client && $0.conversationId == conversationId }) { return known }
-        guard var item = ContextProbe(profile: profile).rows(client, .one(conversationId)).first?.candidate else { return nil }
-        item.meridianTaskId = tasks.first { $0["conversationId"] == conversationId }?["id"] ?? ""
+        let probe = ContextProbe(profile: profile)
+        guard let allowed = try? probe.scope(),
+              var item = probe.rows(client, .one(conversationId), scope: allowed).first?.candidate else { return nil }
+        item.meridianTaskId = tasks.first { $0["conversationId"] == conversationId && $0["client"] == client.rawValue }?["id"] ?? ""
         return item
     }
 
@@ -99,17 +119,18 @@ private extension ContextSnapshot {
     static func activeTasks(_ profile: URL) -> [[String: String]] {
         let file = FactoryLedger(root: profile.appending(path: "Library/Application Support/BigBrother")).file
         guard file.exists else { return [] }
-        // Keep every participant in a live handoff, using only the current state of the card.
+        // Keep each participant's latest note without copying another client's conversation into the scope.
         return (try? Database.readSQLite(.file(file)) { db in
             var tasks = [[String: String]]()
             try db.query("""
                 WITH ends AS (SELECT max(seq) AS last FROM events GROUP BY task)
-                SELECT e.task, e.project, h.conversation, e.state, e.body
+                SELECT e.task, h.project, h.conversation, e.state, h.body,
+                       json_extract(h.body, '$.source.client') AS client, max(h.seq)
                 FROM ends JOIN events e ON e.seq = ends.last JOIN events h ON h.task = e.task
-                WHERE e.state != 'done' GROUP BY e.task, h.conversation ORDER BY e.seq DESC
+                WHERE e.state != 'done' GROUP BY e.task, h.conversation, 6 ORDER BY e.seq DESC
                 """) { row in
                 let body = object(Data(row.text(4).utf8)) ?? [:]
-                tasks.append(["id": row.text(0), "project": Evidence.redact(row.text(1)), "conversationId": row.text(2),
+                tasks.append(["id": row.text(0), "project": Evidence.redact(row.text(1)), "conversationId": row.text(2), "client": row.text(5),
                               "state": row.text(3), "title": Evidence.redact(body.text("title")), "stage": body.text("stage"),
                               "note": String(Evidence.redact(body.text("note")).prefix(96))])
             }

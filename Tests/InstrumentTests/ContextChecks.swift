@@ -10,6 +10,15 @@ struct ContextFixture {
     let cli = UUID().uuidString.lowercased()
     var folder: URL { profile.appending(path: "Workspace/春 季") }
 
+    func database(_ path: String, _ sql: String) throws {
+        let file = profile.appending(path: path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var db: OpaquePointer?
+        guard sqlite3_open(file.path, &db) == SQLITE_OK else { throw Problem("无法创建路由样本。") }
+        defer { sqlite3_close(db) }
+        if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { throw Problem(String(cString: sqlite3_errmsg(db))) }
+    }
+
     func prepare() throws {
         let fm = FileManager.default
         func make(_ path: String) throws -> URL {
@@ -19,13 +28,6 @@ struct ContextFixture {
         }
         func write(_ path: String, _ text: String) throws {
             try Data(text.utf8).write(to: make(path))
-        }
-        func database(_ path: String, _ sql: String) throws {
-            let file = try make(path)
-            var db: OpaquePointer?
-            guard sqlite3_open(file.path, &db) == SQLITE_OK else { throw Problem("无法创建路由样本。") }
-            defer { sqlite3_close(db) }
-            if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { throw Problem(String(cString: sqlite3_errmsg(db))) }
         }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let path = folder.absoluteString
@@ -116,8 +118,8 @@ extension Core {
         equal(rows.count, 4)
         equal(rows.filter(\.isNew).count, 2)
         equal(rows.filter { !$0.isNew }.map(\.meridianTaskId), ["ongoing", "ongoing"])
-        equal(rows.first { $0.conversationId == sample.ag }?.displayLabel, "Antigravity / 春 季 - 扫码 失败")
-        equal(rows.first { $0.conversationId == sample.codex }?.displayLabel, "Codex / 春 季 - 调低 延时")
+        equal(rows.first { $0.conversationId == sample.ag }?.displayLabel, "Antigravity / 春 季 - 扫码方式")
+        equal(rows.first { $0.conversationId == sample.codex }?.displayLabel, "Codex / 春 季 - 修复重连")
         equal(snapshot.contextualStrings.contains("春 季"), true)
         equal(snapshot.modelInput.contains("盘点") && snapshot.modelInput.contains("出库"), true)
         equal(snapshot.modelInput.contains(sample.profile.path), false)

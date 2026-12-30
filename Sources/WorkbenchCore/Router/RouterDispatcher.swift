@@ -39,6 +39,9 @@ package struct RouterDispatcher: Sendable {
         guard !text.isEmpty else { throw Problem("请先写下要发送的内容。") }
         let subject = String(Evidence.redact(title.isEmpty ? text : title).prefix(22))
         if let pending, !pending.canCheck || target.client != .antigravity { throw pending }
+        if pending == nil, let scope = try RouterScope.read(profile), !scope.allows(target.client, target.folderPath) {
+            throw Problem("该项目已移出路由范围，请重新选择对话。")
+        }
         let delivery: Delivery
         switch target.client {
         case .antigravity:
