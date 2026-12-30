@@ -159,6 +159,15 @@ extension InterfaceChecks {
         live.setVisible(true)
         try await Capture.settle(window)
         try require(live.briefOpen && live.canvasEntries.first?.id == saved.id, "Live board missed the first brief")
+        live.toggle(.collector)
+        live.triggerCollect()
+        try require(live.noticeError && live.tool == .collector && live.snapshot.runs.isEmpty,
+                    "An unavailable channel should leave the collection form open")
+        live.openPin(saved.id)
+        live.execute(saved, note: "保留意见")
+        try require(live.noticeError && live.reviews.last?.id == saved.id && live.canvasEntries.first?.status == .unread,
+                    "A failed handoff closed the review or changed the decision")
+        live.close(saved.id)
         live.dismissBrief()
         live.movePin(saved.id, to: CGPoint(x: 0.63, y: 1.4))
         try await Capture.settle(window)

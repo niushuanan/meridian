@@ -28,6 +28,7 @@ extension Core {
         let savedFE = try ledger.add(fe, now: now)
         try require(savedFE.origin == fe.origin, "Origin explanation should persist")
         try require(savedFE.posX == 0 && savedFE.posY == 0, "New pins must wait for the canvas size")
+        try checkUnavailableDispatch(in: dir, pin: savedFE)
         try checkLegacyPins(ledger)
 
         var be = BoardPinInput()
@@ -73,10 +74,39 @@ extension Core {
         try require(dry.mode == "dry-run", "Dry-run dispatch works without launching external processes")
         let col = try dispatcher.dispatchCollect(environments: ["线上主站"], windows: ["近 6 小时"], dryRun: true)
         try require(col.mode == "dry-run" && col.runID == "dryrun", "Dry-run collect works")
+        let bridge = dir.appending(path: ".gemini/config/meridian-monitor")
+        try FileManager.default.createDirectory(at: bridge, withIntermediateDirectories: true)
+        try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
+        let queued = try dispatcher.dispatchCollect(environments: ["示例"], windows: [])
+        let files = try FileManager.default.contentsOfDirectory(at: bridge.appending(path: "queue"),
+                                                               includingPropertiesForKeys: nil)
+        let runID = try ledger.runs().first { $0.status == "running" }?.id
+        try require(queued.mode == "desktop-bridge" && runID == queued.runID && files.count == 1,
+                    "An available bridge must queue one inspection")
+        let payload = try object(Data(contentsOf: files[0]))
+        try require(payload?.text("runId") == runID && payload?.text("prompt").contains(BoardRun.yesterday) == true,
+                    "Queued prompt and ledger run disagree")
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
         try require(Message.destination(URL(string: "meridian://board?id=abc")!)?.id == "pin:abc", "URL routes pin")
-        print("PASS Board · legacy SQLite, positions, chips, brief, progress, dry-run dispatch")
+        print("PASS Board · legacy SQLite, positions, chips, brief, progress, offline dispatch and isolated queue")
+    }
+
+    private func checkUnavailableDispatch(in root: URL, pin: BoardPin) throws {
+        // The private profile has neither a bridge heartbeat nor an agy binary.
+        let dispatcher = BoardDispatcher(profile: root, root: root, workspace: root.path)
+        let board = BoardLedger(root: root)
+        var failures = [String]()
+        do { _ = try dispatcher.dispatchCollect(environments: [pin.environment], windows: []) }
+        catch { failures.append(error.localizedDescription) }
+        do { _ = try dispatcher.dispatchExecute(pin: pin, userNote: "保留原稿") }
+        catch { failures.append(error.localizedDescription) }
+        try require(failures.count == 2 && failures.allSatisfy { $0.contains("派发桥") && $0.contains("agy") },
+                    "Missing dispatch channel must give an actionable error on both paths")
+        try require(try board.runs().isEmpty, "Unavailable collection left a running inspection")
+        try require(try board.pin(id: pin.id) == pin, "Unavailable execution changed the pin or note")
+        try require(!FileManager.default.fileExists(atPath: FactoryLedger(root: root).file.path),
+                    "Unavailable execution created a delivery ledger")
     }
 
     private func checkBoardPlacement() throws {

@@ -4,7 +4,8 @@ import Instrument
 package struct BoardDispatchReceipt: Sendable, Equatable {
     package let mode, title, conversationID, taskID, runID: String
     package var summary: String {
-        mode == "desktop-bridge" ? "已发往 Antigravity 桌面端新对话" : "已拉起 Antigravity 原生对话执行"
+        if mode == "dry-run" { return "仅预览，任务未发出" }
+        return mode == "desktop-bridge" ? "已加入 Antigravity 桌面端派发队列" : "已启动 agy 执行任务"
     }
 }
 
@@ -42,15 +43,15 @@ package struct BoardDispatcher: Sendable {
     }
 
     package func dispatchCollect(environments: [String], windows: [String], dryRun: Bool = false) throws -> BoardDispatchReceipt {
-        let ledger = BoardLedger(root: root)
         let envs = environments.isEmpty ? Self.configuredEnvironments(profile: profile) : environments
-        let wins = windows.isEmpty ? ["昨晚全天（00:00–24:00）"] : windows
-        let run = dryRun ? BoardRun(id: "dryrun", day: BoardClock.dayKey(), environments: envs, windows: wins)
-            : try ledger.startRun(environments: envs, windows: wins, note: "等待 Antigravity 收集日志并绘制概念图")
         let title = "监控画板采集 · " + envs.joined(separator: "、")
-        let prompt = collectPrompt(runID: run.id, environments: envs, windows: wins)
-        if dryRun { return BoardDispatchReceipt(mode: "dry-run", title: title, conversationID: "", taskID: "", runID: run.id) }
-        let mode = try sendToAntigravity(title: title, prompt: prompt, kind: "collect", pinID: "", runID: run.id, taskID: "")
+        if dryRun { return BoardDispatchReceipt(mode: "dry-run", title: title, conversationID: "", taskID: "", runID: "dryrun") }
+        let channel = try dispatchChannel()
+        let run = try BoardLedger(root: root).startRun(environments: envs, windows: windows,
+                                                       note: "等待 Antigravity 收集日志并绘制概念图")
+        let prompt = collectPrompt(runID: run.id, environments: envs, windows: run.windows)
+        let mode = try sendToAntigravity(channel, title: title, prompt: prompt, kind: "collect",
+                                         pinID: "", runID: run.id, taskID: "")
         return BoardDispatchReceipt(mode: mode, title: title, conversationID: "", taskID: "", runID: run.id)
     }
 
@@ -60,6 +61,7 @@ package struct BoardDispatcher: Sendable {
         if dryRun {
             return BoardDispatchReceipt(mode: "dry-run", title: title, conversationID: "", taskID: pin.linkedTaskID, runID: "")
         }
+        let channel = try dispatchChannel()
         let factory = FactoryLedger(root: root)
         var update = WorkUpdate()
         if !pin.linkedTaskID.isEmpty { update.id = pin.linkedTaskID }
@@ -83,21 +85,39 @@ package struct BoardDispatcher: Sendable {
             item.linkedTaskID = event.taskID
         }
         let prompt = executePrompt(pin: pin, userNote: trimmed, taskID: event.taskID)
-        let mode = try sendToAntigravity(title: title, prompt: prompt, kind: "execute",
+        let mode = try sendToAntigravity(channel, title: title, prompt: prompt, kind: "execute",
                                          pinID: pin.id, runID: "", taskID: event.taskID)
         return BoardDispatchReceipt(mode: mode, title: title, conversationID: "", taskID: event.taskID, runID: "")
     }
 
-    private func sendToAntigravity(title: String, prompt: String, kind: String,
-                                   pinID: String, runID: String, taskID: String) throws -> String {
+    private enum Channel { case bridge(URL), cli(URL) }
+
+    // Resolve the destination once, before creating a run or a delivery task.
+    private func dispatchChannel() throws -> Channel {
+        let files = FileManager.default
         let configDir = profile.appending(path: ".gemini/config/meridian-monitor")
         let bridgeAlive = configDir.appending(path: "dispatch-bridge.alive")
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: bridgeAlive.path),
+        if let attrs = try? files.attributesOfItem(atPath: bridgeAlive.path),
            let mod = attrs[.modificationDate] as? Date,
            Date().timeIntervalSince(mod) < 90 {
             let queueDir = configDir.appending(path: "queue")
-            try FileManager.default.createDirectory(at: queueDir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try files.createDirectory(at: queueDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            guard files.isWritableFile(atPath: queueDir.path) else {
+                throw Problem("派发队列不可写，请检查监控画板派发桥的目录权限。")
+            }
+            return .bridge(queueDir)
+        }
+        let agy = profile.appending(path: ".local/bin/agy")
+        guard files.isExecutableFile(atPath: agy.path) else {
+            throw Problem("任务未发出。请在 Antigravity 启用「监控画板派发桥」，或安装 agy 后重试。")
+        }
+        return .cli(agy)
+    }
+
+    private func sendToAntigravity(_ channel: Channel, title: String, prompt: String, kind: String,
+                                   pinID: String, runID: String, taskID: String) throws -> String {
+        switch channel {
+        case .bridge(let queueDir):
             let payload: [String: String] = [
                 "id": UUID().uuidString.lowercased(), "kind": kind, "title": title, "prompt": prompt,
                 "workspace": workspacePath, "pinId": pinID, "runId": runID, "taskId": taskID,
@@ -107,19 +127,16 @@ package struct BoardDispatcher: Sendable {
             let file = queueDir.appending(path: payload["id"]! + ".json")
             try PrivateFile.replace(file, with: data)
             return "desktop-bridge"
+        case .cli(let agy):
+            let proc = Process()
+            proc.executableURL = agy
+            proc.arguments = ["--add-dir", workspacePath, "--mode", "auto", "-p", prompt, "--output-format", "json"]
+            proc.standardInput = FileHandle.nullDevice
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+            try proc.run()
+            return "agy-cli"
         }
-        let agy = profile.appending(path: ".local/bin/agy")
-        guard FileManager.default.isExecutableFile(atPath: agy.path) else {
-            throw Problem("未找到 ~/.local/bin/agy，且桌面端派发桥未启用。请先在 Antigravity 启用「监控画板派发桥」或安装 agy。")
-        }
-        let proc = Process()
-        proc.executableURL = agy
-        proc.arguments = ["--add-dir", workspacePath, "--mode", "auto", "-p", prompt, "--output-format", "json"]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        try proc.run()
-        return "agy-cli"
     }
 
     private func collectPrompt(runID: String, environments: [String], windows: [String]) -> String {
