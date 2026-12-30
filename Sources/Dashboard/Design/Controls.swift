@@ -1,6 +1,13 @@
 import SwiftUI
 import MenuPanel
 
+extension View {
+    // AppKit can cache the last hover handler after removal. Keep only its binding, never a page or its actions.
+    func onHover(_ hovered: Binding<Bool>) -> some View {
+        onHover { hovered.wrappedValue = $0 }
+    }
+}
+
 struct ActionButton: View {
     enum Kind { case primary, outline, ghost, icon, remove }
     let title: String
@@ -60,7 +67,7 @@ struct ActionButton: View {
                 .insetWell(radius: corner, color: background)
                 .overlay { if kind == .outline || kind == .remove { Color.clear.hairline(radius: corner, color: edge) } }
                 .contentShape(Rectangle())
-        }.buttonStyle(ActionPress()).focusEffectDisabled().onHover { hover = $0 }
+        }.buttonStyle(ActionPress()).focusEffectDisabled().onHover($hover)
             .controlLabel(title)
     }
 

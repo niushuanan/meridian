@@ -5,6 +5,7 @@ import WorkbenchCore
 struct AgentPageView: View {
     static let heroSize: CGFloat = 240
     let model: Workspace
+    @Environment(\.tourShowcasing) private var demo
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var pointer: CGPoint?
 
@@ -20,7 +21,7 @@ struct AgentPageView: View {
                     if routing.presented { routing.close() }
                     else { routing.presented = true }
                 }
-                .controlID("agent-scope")
+                .controlID("agent-scope").tourCue(.scope)
                 HotkeyKeycap(recorder: state.recorder)
             }
             GeometryReader { area in
@@ -46,7 +47,7 @@ struct AgentPageView: View {
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.agentPageVisible)
                         .position(center)
-                    if stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
+                    if !demo && stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
                         RunningClone(flight: flight, origin: center, rise: max(70, center.y - 26), poster: state.poster)
                             .transition(.identity)
                     }
@@ -132,6 +133,6 @@ private struct AgentHero: View {
         }
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
         .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .accessibilityLabel(state.stage == .listening ? "结束聆听" : "开始聆听").controlID("agent-hero")
+        .accessibilityLabel(state.stage == .listening ? "结束聆听" : "开始聆听").controlID("agent-hero").tourCue(.hero)
     }
 }

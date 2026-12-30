@@ -68,7 +68,7 @@ import AppKit
 
         try require(model.page == .pipeline && !model.tourActive, "默认打开或导览开关异常")
         try await click("sidebar-settings")
-        try require(model.displayedPage == .settings, "左下角设置未打开")
+        try require(model.page == .settings, "左下角设置未打开")
         try checkScrollers(root)
         try snap("settings-wide")
         let before = try frame("settings-step-1")

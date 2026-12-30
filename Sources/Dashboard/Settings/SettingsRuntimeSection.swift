@@ -5,6 +5,7 @@ import WorkbenchCore
 
 struct SettingsRuntimeSection: View {
     let config: ConfigState
+    @Environment(\.tourShowcase) private var demo
     @State private var editing: RuntimeProvider?
     @State private var command = ""
     @State private var testing = false
@@ -29,7 +30,7 @@ struct SettingsRuntimeSection: View {
         VStack(spacing: 16) {
             RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) },
                                  engine: editing?.name ?? "选择引擎", agentName: config.value.agentDisplayName ?? Page.agent.title)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading).id("runtime-overview")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 8) {
                 ForEach(providers) { provider in
                     choice(provider)
@@ -43,6 +44,12 @@ struct SettingsRuntimeSection: View {
         }
         .onChange(of: runtime.defaultProvider, initial: true) { selectDefault() }
         .onChange(of: runtime.providers) { selectDefault() }
+        .onChange(of: demo?.engine, initial: true) { _, id in
+            if let id, let provider = providers.first(where: { $0.id == id }) { select(provider) }
+        }
+        .onChange(of: demo?.expanded, initial: true) { _, expanded in
+            if let expanded { overridesOpen = expanded }
+        }
         .onChange(of: editing) { result = ""; testing = false }
         .onChange(of: command) { result = ""; testing = false }
     }
@@ -52,23 +59,25 @@ struct SettingsRuntimeSection: View {
         command = SettingsCommand.format(editing?.command ?? [])
     }
 
+    private func select(_ provider: RuntimeProvider) {
+        editing = provider
+        command = SettingsCommand.format(provider.command)
+    }
+
     private func choice(_ provider: RuntimeProvider) -> some View {
         let selected = editing?.id == provider.id
-        return Button {
-            editing = provider
-            command = SettingsCommand.format(provider.command)
-        } label: {
-            HStack(spacing: 10) {
+        return Button { select(provider) } label: {
+            HStack(spacing: 8) {
                 if let logo = BrandLogos.resolve(provider.id) {
                     BrandSymbol(brand: logo).frame(width: 27, height: 27).accessibilityHidden(true)
                 } else { Color.clear.frame(width: 27, height: 27) }
                 Text(provider.name).ui(13.5, selected ? .semibold : .medium, selected ? Theme.ink : Theme.ink2).lineLimit(1)
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 6).frame(height: 49)
+            .padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .leading).frame(height: 49)
             .overlay(alignment: .bottom) { Hairline(color: selected ? Theme.ink : Theme.lineSoft) }
             .contentShape(Rectangle())
         }
+        .tourCue(provider.id == "dsh" ? .harness : nil)
         .controlID("runtime-\(provider.id)").accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
@@ -185,7 +194,7 @@ struct SettingsRuntimeSection: View {
         return VStack(alignment: .leading, spacing: 8) {
             FoldHeader(title: "分场景指定引擎（高级）", expanded: overridesOpen, fullWidth: true) {
                 overridesOpen.toggle()
-            }.controlID("runtime-overrides")
+            }.controlID("runtime-overrides").tourCue(.overrides)
             SectionFold(expanded: overridesOpen) {
                 VStack(spacing: 4) {
                     ForEach(keys.indices, id: \.self) { index in

@@ -41,30 +41,13 @@ struct BoardImageViewer: View {
 
     var body: some View {
         GeometryReader { area in
-            ZStack {
-                Color.black.opacity(0.72).contentShape(Rectangle())
-                    .onTapGesture { state.preview = nil }
+            EvidenceViewer(caption: file.caption, close: { state.preview = nil }) {
                 if let image = player.image {
                     Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .controlID("board-image-full").padding(.horizontal, 66).padding(.vertical, 52)
                 } else if player.failed {
                     Text("附图暂时无法打开，请检查归档目录中的原图。").ui(14, .medium, .white)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                Button { state.preview = nil } label: {
-                    Image(systemName: "xmark").ui(15, .medium, .white)
-                        .frame(width: 34, height: 34).contentShape(Rectangle())
-                }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭大图")
-                    .controlID("board-image-close").padding(14)
-            }
-            .overlay(alignment: .bottom) {
-                if !file.caption.isEmpty {
-                    Text(file.caption).ui(12.5, .medium, .white).lineLimit(1)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(Color.black.opacity(0.36), in: Capsule())
-                        .padding(.horizontal, 48).padding(.bottom, 12).allowsHitTesting(false)
                 }
             }
             .onChange(of: state.visible, initial: true) { _, visible in
@@ -75,6 +58,35 @@ struct BoardImageViewer: View {
             }
             .onChange(of: reduced) { if reduced { player.pause() } }
             .onDisappear { player.clear() }
+        }
+    }
+}
+
+struct EvidenceViewer<Content: View>: View {
+    let caption: String
+    let close: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.72).contentShape(Rectangle())
+                .onTapGesture { close() }
+            content
+        }
+        .overlay(alignment: .topTrailing) {
+            Button { close() } label: {
+                Image(systemName: "xmark").ui(15, .medium, .white)
+                    .frame(width: 34, height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭大图")
+                .controlID("board-image-close").tourCue(.closeProof).padding(14)
+        }
+        .overlay(alignment: .bottom) {
+            if !caption.isEmpty {
+                Text(caption).ui(12.5, .medium, .white).lineLimit(1)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Color.black.opacity(0.36), in: Capsule())
+                    .padding(.horizontal, 48).padding(.bottom, 12).allowsHitTesting(false)
+            }
         }
     }
 }

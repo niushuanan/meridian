@@ -72,6 +72,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             if !model.tourActive && model.agent.recorder.consume(event) { return nil }
             if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {
+                if model.tourActive { return event }
                 // Commit the active field before a preset or reset button changes the same value.
                 if model.page == .settings, let editor = window.firstResponder as? PromptText,
                    !editor.visibleRect.contains(editor.convert(event.locationInWindow, from: nil)) {

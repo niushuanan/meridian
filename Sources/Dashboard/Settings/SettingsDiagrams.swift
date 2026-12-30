@@ -138,7 +138,7 @@ struct StageMiniPreview: View {
         if let onExpand {
             HStack(spacing: 8) {
                 ForEach(stages) { column($0) }
-                ActionButton("无限扩展", icon: "plus", action: onExpand).controlID("settings-expand")
+                ActionButton("调整阶段", action: onExpand).controlID("settings-expand")
             }
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {

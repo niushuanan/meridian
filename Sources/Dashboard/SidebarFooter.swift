@@ -22,7 +22,6 @@ struct SidebarFooter: View {
                 settings
                 replay
             }
-            .tourAnchor(.toolbar, active: model.tourActive)
             .scrollTargetFrame("sidebar-tools")
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
@@ -45,7 +44,7 @@ struct SidebarFooter: View {
         }
         .focusEffectDisabled().controlID("sidebar-settings")
         .accessibilityAddTraits(isSettingsSelected ? [.isSelected] : [])
-        .onHover { settingsHovered = $0 }
+        .onHover($settingsHovered)
     }
 
     private var replay: some View {
@@ -56,7 +55,7 @@ struct SidebarFooter: View {
         }
         .focusEffectDisabled().controlID("sidebar-tour-replay")
         .accessibilityLabel("指引与关于 Meridian").help("新手指引与关于 Meridian")
-        .onHover { replayHovered = $0 }
+        .onHover($replayHovered)
         .background {
             if infoOpen {
                 SelectAnchor(width: 190, close: { infoOpen = false }) {
@@ -93,7 +92,7 @@ private struct SidebarInfoAction: View {
             .insetWell(radius: 6, color: hovered ? Theme.pill : .clear)
             .contentShape(Rectangle())
         }
-        .onHover { hovered = $0 }
+        .onHover($hovered)
     }
 }
 

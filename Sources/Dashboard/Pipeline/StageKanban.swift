@@ -62,6 +62,7 @@ private struct StageColumn: View {
     let items: [WorkItem]
     let average: TimeInterval?
     let focused: Bool
+    @Environment(\.tourShowcasing) private var demo
     @Environment(\.factoryAnimating) private var animate
     @State private var onScreen = true
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -99,8 +100,8 @@ private struct StageColumn: View {
         }.padding(8)
             .environment(\.factoryAnimating, animate && onScreen)
             .onScrollVisibilityChange(threshold: 0.01) { onScreen = $0 }
-            .insetWell(radius: 12, color: delivered ? WorkState.done.wash.opacity(0.65) : items.isEmpty ? Theme.inset : Theme.grouped)
-            .hairline(radius: 12, color: delivered ? ink.opacity(focused ? 0.48 : 0.2) : focused ? Theme.control.opacity(0.55) : .clear)
+            .insetWell(radius: 12, color: demo ? .clear : delivered ? WorkState.done.wash.opacity(0.65) : items.isEmpty ? Theme.inset : Theme.grouped)
+            .hairline(radius: 12, color: demo ? .clear : delivered ? ink.opacity(focused ? 0.48 : 0.2) : focused ? Theme.control.opacity(0.55) : .clear)
             .animation(reduced ? nil : FactoryStyle.motion, value: focused)
     }
 
@@ -111,6 +112,7 @@ private struct StageColumn: View {
 }
 
 struct StageCard: View {
+    @Environment(\.tourShowcasing) private var demo
     let state: DeliveryState
     let item: WorkItem
     @State private var hover = false
@@ -141,7 +143,7 @@ struct StageCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(question ? 7 : 0)
                         .insetWell(radius: 7, color: question ? item.state.wash : .clear).help(event.headline)
                 }.padding(10).contentShape(Rectangle())
-            }.buttonStyle(.plain).focusEffectDisabled().controlID(key)
+            }.buttonStyle(.plain).focusEffectDisabled().controlID(key).tourCue(question ? .review : nil)
                 .overlay(alignment: .topTrailing) { WorkStateSprite(state: state, item: item).padding(10) }
             if !item.media.isEmpty {
                 MediaStrip(state: state, item: item, compact: true).padding(.horizontal, 10).padding(.bottom, 8)
@@ -154,8 +156,9 @@ struct StageCard: View {
                 FinishButton(state: state, item: item, compact: true)
             }.frame(minHeight: 27).padding([.horizontal, .bottom], 10)
         }
-        .surfaceCard(radius: 10, edge: border)
-        .onHover { hover = $0 }
+        .surfaceCard(radius: 10, edge: demo ? .clear : border)
+        .overlay(alignment: .top) { if demo { Hairline() } }
+        .onHover($hover)
         .offset(y: hover && !reduced ? -0.5 : 0)
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: hover)
     }

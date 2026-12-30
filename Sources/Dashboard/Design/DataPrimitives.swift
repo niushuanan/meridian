@@ -8,6 +8,7 @@ struct StatsStrip: View {
     }
     let items: [Item]
     @Binding var selected: Int
+    @Environment(\.tourShowcasing) private var demo
 
     var body: some View {
         HStack(spacing: 0) {
@@ -16,17 +17,18 @@ struct StatsStrip: View {
                 Button { selected = i } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.value).ui(20, .semibold).tracking(-0.2)
+                            .contentTransition(demo ? .numericText() : .identity)
                         Text(item.label).ui(11, .semibold, Theme.control).tracking(0.44)
                         Text(item.caption).ui(11, .regular, item.tone).fixedSize()
-                    }.padding(.horizontal, 14).padding(.vertical, 11)
-                        .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+                    }.padding(.horizontal, 14).padding(.vertical, demo ? 5 : 11)
+                        .frame(maxWidth: .infinity, minHeight: demo ? 70 : 84, alignment: .leading)
                         .contentShape(Rectangle())
                         .overlay(alignment: .bottom) { if selected == i { Theme.graphite.frame(height: 1.5).padding(.bottom, Theme.pixel) } }
                 }.buttonStyle(.plain).focusEffectDisabled().help(item.detail).controlLabel(item.label)
                     .accessibilityAddTraits(i == selected ? [.isSelected] : [])
                     .overlay(alignment: .trailing) { if i + 1 < items.count { Hairline(axis: .vertical) } }
             }
-        }.surfaceCard()
+        }.surfaceCard(edge: demo ? .clear : Theme.line)
     }
 }
 
@@ -40,7 +42,9 @@ struct StackedBarChart: View {
     }
     let buckets: [Bucket]
     var format: (Double) -> String = { Display.count($0) }
-    @State private var hover: Int?
+    var externalHover: Int?
+    @State private var pointer: Int?
+    private var hover: Int? { externalHover ?? pointer }
     private var peak: Double { buckets.map(\.total).max() ?? 0 }
 
     var body: some View {
@@ -70,7 +74,7 @@ struct StackedBarChart: View {
                         }
                     }
                 }.scrub("bars", size: geo.size) {
-                    hover = ChartScrub.column($0, width: geo.size.width, count: buckets.count)
+                    pointer = ChartScrub.column($0, width: geo.size.width, count: buckets.count)
                 }
                 if let hover, buckets.indices.contains(hover) {
                     let item = buckets[hover]
@@ -83,7 +87,7 @@ struct StackedBarChart: View {
                         .position(x: ChartScrub.callout(x, width: geo.size.width, span: span), y: geo.size.height / 2)
                         .allowsHitTesting(false)
                 }
-            }.frame(height: 82).ruled()
+            }.frame(height: 82).ruled().tourCue(.chart)
             HStack(spacing: 0) {
                 let all = buckets.count <= 8
                 let ticks = all ? buckets.count : 6
@@ -115,6 +119,7 @@ struct AlignedBarRow: View {
     let quantity: String
     let amount: String
     var tone = Theme.done
+    var height: CGFloat = 56
     @State private var hover = false
 
     var body: some View {
@@ -123,14 +128,14 @@ struct AlignedBarRow: View {
                 if let brand { BrandSymbol(brand: brand) }
                 else { Image(systemName: "chart.bar").foregroundStyle(Theme.control) }
             }.frame(width: 20, height: 20)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: height < 40 ? 1 : 3) {
                 Text(title).ui(13, .medium)
                 if !caption.isEmpty { Text(caption).ui(11.5, .regular, Theme.control) }
             }.fixedSize(horizontal: false, vertical: true).frame(width: 220, alignment: .leading)
             ShareBar(fraction: fraction)
             Text(quantity).ui(12.5, .semibold).frame(width: 96, alignment: .trailing)
             Text(amount).ui(12, .medium, tone).frame(width: 92, alignment: .trailing)
-        }.padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 56)
+        }.padding(.horizontal, 14).padding(.vertical, height < 56 ? 0 : 9).frame(minHeight: height)
             .background(hover ? Theme.inset : Color.clear).contentShape(Rectangle())
             .onHover { hover = $0 }.ruled()
     }

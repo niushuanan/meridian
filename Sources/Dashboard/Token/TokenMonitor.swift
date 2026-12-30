@@ -5,6 +5,7 @@ import WorkbenchCore
 
 struct TokenMonitor: View {
     @Bindable var state: TokenState
+    @Environment(\.tourShowcasing) private var demo
     @State private var rateOpen = false
     @State private var filterHover = false
     @State private var filterOriginX: CGFloat = 0
@@ -23,19 +24,21 @@ struct TokenMonitor: View {
     var body: some View {
         GeometryReader { size in
             let compact = size.size.width < 910
+            // The demo has no scrolling. Give its six rows the room left below the strip and chart.
+            let row = demo ? min(60, floor((size.size.height - Theme.headerHeight - 284) / 6)) : nil
             let panelX = max(16, min(filterOriginX, size.size.width - TokenFilterPanel.width - 16))
             VStack(spacing: 0) {
                 header
                 ZStack(alignment: .topLeading) {
                     if let report = state.report {
                         ScrollView {
-                            VStack(spacing: 10) {
+                            VStack(spacing: demo ? 6 : 10) {
                                 stats(report, compact).id("metrics")
                                 ForecastChart(state: state, report: report, compact: compact).id("forecast")
-                                TokenBreakdown(state: state, report: report, compact: compact).id("ranking")
-                                TokenLenses(state: state, report: report, compact: compact).id("lenses")
+                                TokenBreakdown(state: state, report: report, compact: compact, rowHeight: row).id("ranking")
+                                if !demo { TokenLenses(state: state, report: report, compact: compact).id("lenses") }
                             }.scrollTargetLayout().frame(maxWidth: Theme.maxPageWidth)
-                                .padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity)
+                                .padding(.horizontal, 24).padding(.vertical, demo ? 6 : 16).frame(maxWidth: .infinity)
                         }.scrollPosition($state.position).scrollBounceBehavior(.basedOnSize)
                     } else if state.failure.isEmpty {
                         Notice(title: "正在读取本机账本")

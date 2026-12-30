@@ -6,6 +6,7 @@ import MenuPanel
 struct DecisionDrawer: View {
     let state: DeliveryState
     let item: WorkItem
+    @Environment(\.tourShowcase) private var demo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -15,7 +16,7 @@ struct DecisionDrawer: View {
                 Spacer(minLength: 2)
                 StageCaption(stage: item.latest.stage, workflow: state.workflow)
                 WorkStamp(state: state, item: item)
-                ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情")
+                ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情").tourCue(.closeDrawer)
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
                 .background { WindowHandle() }.ruled()
             ScrollView {
@@ -24,10 +25,13 @@ struct DecisionDrawer: View {
                     WorkMeter(event: item.latest)
                     if !item.latest.ask.isEmpty {
                         Text(item.latest.ask).ui(13, .medium, WorkState.needsYou.ink).lineSpacing(3)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                            .insetWell(radius: 10, color: FactoryStyle.warmTop).hairline(radius: 10, color: FactoryStyle.amberEdge)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
                     }
-                    if !item.media.isEmpty {
+                    if let demo, item.state == .needsYou {
+                        TourProof(demo: demo).frame(height: 138).tourCue(.proof)
+                            .controlID("tour-thumbnail")
+                    } else if !item.media.isEmpty {
                         VStack(alignment: .leading, spacing: 9) {
                             FactoryHeading(title: "验收实拍 · \(item.media.count)")
                             MediaGallery(state: state, item: item)

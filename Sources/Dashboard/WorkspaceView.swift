@@ -61,9 +61,7 @@ struct WorkspaceView: View {
         .frame(minWidth: DashboardWindow.compact.width, minHeight: DashboardWindow.compact.height)
         .allowsHitTesting(!model.tourActive)
         .accessibilityHidden(model.tourActive)
-        .overlayPreferenceValue(TourAnchorKey.self) { anchors in
-            if model.tourActive { TourOverlay(model: model, preferences: anchors) }
-        }
+        .overlay { if model.tourActive { TourOverlay(model: model) } }
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()
@@ -83,15 +81,18 @@ extension View {
 struct MountedPages: NSViewRepresentable {
     let model: Workspace
     let selected: Page
+    @Environment(\.tourShowcase) private var demo
 
     final class Stack: NSView {
         private var active: NSView?
+        weak var demo: TourShowcase?
         private var pages = [NSView?](repeating: nil, count: Page.allCases.count)
 
         private func host(for page: Page, in model: Workspace) -> NSView {
             if let host = pages[page.rawValue] { return host }
             func mount(_ body: some View) -> NSView {
-                let content = body.environment(model).workbenchStyle()
+                let content = body.environment(model).environment(\.tourShowcase, demo)
+                    .coordinateSpace(name: "tour-canvas").workbenchStyle()
                 let host: NSHostingView = page == .agent ? AgentHost(rootView: content) : NSHostingView(rootView: content)
                 if let agentHost = host as? AgentHost { agentHost.agent = model.agent }
                 host.sizingOptions = []
@@ -158,6 +159,7 @@ struct MountedPages: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Stack {
         let stack = Stack()
+        stack.demo = demo
         stack.wantsLayer = true
         return stack
     }
@@ -168,10 +170,10 @@ struct MountedPages: NSViewRepresentable {
     }
 }
 
-private struct WorkbenchPages: View {
+struct WorkbenchPages: View {
     let model: Workspace
     var body: some View {
-        MountedPages(model: model, selected: model.displayedPage)
+        MountedPages(model: model, selected: model.page)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.canvas)
     }

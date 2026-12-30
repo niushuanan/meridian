@@ -79,6 +79,6 @@ private struct SegmentChoice: View {
                 if let count { Text("\(count)").ui(size - 1, .medium, Theme.control) }
             }.padding(.horizontal, compact ? 6 : 11).frame(width: width, height: 24).contentShape(Rectangle())
         }.buttonStyle(.plain).focusEffectDisabled().onHover { hover = $0 }
-            .controlLabel(title).accessibilityAddTraits(active ? [.isSelected] : [])
+            .tourCue(TourCue(rawValue: title)).controlLabel(title).accessibilityAddTraits(active ? [.isSelected] : [])
     }
 }

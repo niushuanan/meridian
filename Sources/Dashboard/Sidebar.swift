@@ -3,6 +3,7 @@ import Instrument
 
 struct Sidebar: View {
     let model: Workspace
+    @Environment(\.tourShowcasing) private var demo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,15 +21,17 @@ struct Sidebar: View {
             .padding(.horizontal, 10).padding(.top, Theme.headerHeight + 8).padding(.bottom, 12)
             VStack(spacing: 2) {
                 ForEach(model.visiblePrimaryPages, id: \.rawValue) { page in
-                    SidebarItem(model: model, page: page, selected: model.displayedPage == page)
-                        .tourAnchor(TourTarget(rawValue: page.configID), active: model.tourActive)
+                    SidebarItem(model: model, page: page, selected: model.page == page)
+                        .tourCue(page == .pipeline ? .pipeline : nil)
+                        .opacity(demo && page != model.page ? 0.48 : 1)
                 }
             }
             .padding(.horizontal, 10)
             Spacer()
-            SidebarFooter(model: model, isSettingsSelected: model.displayedPage == .settings,
+            SidebarFooter(model: model, isSettingsSelected: model.page == .settings,
                           onOpenSettings: { model.navigate(.settings) },
                           onReplayTour: { model.startOnboarding(replay: true) })
+                .opacity(demo && model.page != .settings ? 0.48 : 1)
         }
     }
 }
@@ -89,7 +92,7 @@ private struct SidebarItem: View {
         .help(page == .agent ? "\(model.agentName) · 双击改名" : page.title)
         .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .onHover { hovered = $0 }
+        .onHover($hovered)
     }
 }
 

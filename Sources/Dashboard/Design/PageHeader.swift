@@ -29,7 +29,7 @@ struct SidebarHeader: View {
                     .insetWell(radius: Theme.rowRadius, color: hover ? Theme.pillHover : .clear)
                     .contentShape(Rectangle())
             }
-            .focusEffectDisabled().onHover { hover = $0 }
+            .focusEffectDisabled().onHover($hover)
             .accessibilityLabel(action).controlID("sidebar-toggle").help(action + " ⌘\\")
         }
         .padding(.leading, 78).padding(.trailing, 8)

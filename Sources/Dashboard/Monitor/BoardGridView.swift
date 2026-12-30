@@ -74,7 +74,7 @@ struct BoardReviewBar: View {
         return ActionButton("", icon: icon, tint: active ? Theme.ink : Theme.faint) {
             if !active { state.changeLayout() }
         }.accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
-            .help(title + "  G").controlID("board-layout-" + id)
+            .help(title + "  G").controlID("board-layout-" + id).tourCue(layout == .grid ? .grid : nil)
     }
 }
 
@@ -88,11 +88,7 @@ struct BoardGridView: View {
         let count = width >= 960 ? 3 : width >= 560 ? 2 : 1
         let results = entries.filter(state.gridFilter.includes)
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: count), spacing: 14) {
-                ForEach(results) { entry in
-                    GridDiscovery(state: state, entry: entry)
-                }
-            }
+            BoardGridTiles(state: state, entries: results, columns: count)
             .padding(.horizontal, 24).padding(.vertical, 18)
             .animation(reduced ? nil : .easeOut(duration: 0.2), value: results.map(\.id))
             if results.isEmpty {
@@ -105,9 +101,27 @@ struct BoardGridView: View {
     }
 }
 
+struct BoardGridTiles: View {
+    let state: BoardState
+    let entries: [BoardPinEntry]
+    let columns: Int
+    @Environment(\.tourShowcasing) private var demo
+
+    var body: some View {
+        let dense = demo && columns == 2
+        let layout = Array(repeating: GridItem(.flexible(), spacing: 14), count: columns)
+        LazyVGrid(columns: layout, spacing: dense ? 4 : 14) {
+            ForEach(entries) { entry in
+                GridDiscovery(state: state, entry: entry, dense: dense)
+            }
+        }
+    }
+}
+
 private struct GridDiscovery: View {
     let state: BoardState
     let entry: BoardPinEntry
+    let dense: Bool
     @State private var hovered = false
 
     var body: some View {
@@ -115,7 +129,7 @@ private struct GridDiscovery: View {
         let plan = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
         let name = state.destinationName(plan)
         Button { state.openPin(pin.id, fromGrid: true) } label: {
-            VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: dense ? 5 : 11) {
                 HStack(spacing: 8) {
                     Text(pin.severity.rawValue.uppercased()).ui(12, .semibold, pin.severity.tone)
                     Text(pin.environment).ui(11.5, .regular, Theme.control).lineLimit(1)
@@ -134,10 +148,11 @@ private struct GridDiscovery: View {
                 }.frame(height: 28)
                     .overlay(alignment: .top) { Hairline(color: hovered ? Theme.ink2 : Theme.lineSoft) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 14).frame(height: 168)
+            .padding(.horizontal, 12).padding(.vertical, dense ? 6 : 14).frame(height: dense ? 134 : 168)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).controlID("board-grid-card-" + pin.id)
+        .tourCue(pin.id == "polling" ? .finding : nil)
         .overlay(alignment: .bottomTrailing) {
             if hovered {
                 HStack(spacing: 2) {

@@ -164,7 +164,7 @@ private struct BoardDecisionBar: View {
         HStack(spacing: 8) {
             ActionButton("开始处理", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
                 state.submit(pin)
-            }.controlID("board-carousel-start")
+            }.controlID("board-carousel-start").tourCue(.handle)
             ActionButton("补充要求", height: 32, radius: 8) { state.editingNote = true }
                 .controlID("board-carousel-supplement")
         }

@@ -3,6 +3,7 @@ import Instrument
 
 struct SettingsView: View {
     let model: Workspace
+    @Environment(\.tourShowcase) private var demo
     @State private var current = 1
     @State private var atEnd = false
     @State private var confirmReset = false
@@ -40,6 +41,7 @@ struct SettingsView: View {
                                     action: { if $0 { current = 1 } }
                                 ForEach(1...5, id: \.self) { number in
                                     section(number, columns: wide && area.size.width >= 926)
+                                        .frame(minHeight: demo == nil ? nil : area.size.height, alignment: .topLeading)
                                         .id(number)
                                         .onGeometryChange(for: Bool.self) { proxy in
                                             let rect = proxy.frame(in: .scrollView(axis: .vertical))
@@ -57,7 +59,14 @@ struct SettingsView: View {
                             reader.scrollTo(section, anchor: .top)
                             model.settingsSection = nil
                         }
-                        if wide { anchors(reader) }
+                        .onChange(of: demo?.expanded, initial: true) { _, expanded in
+                            if expanded == true && area.size.height < 610 {
+                                withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
+                                    reader.scrollTo("runtime-overview", anchor: .top)
+                                }
+                            }
+                        }
+                        if wide || demo != nil { anchors(reader) }
                     }
                 }
                 .frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24)
@@ -116,10 +125,10 @@ struct SettingsView: View {
                 } label: {
                     Text("0\(number)  \(labels[number - 1])")
                         .ui(13, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
-                        .frame(width: 125, height: 30, alignment: .leading).contentShape(Rectangle())
+                        .frame(width: demo == nil ? 125 : 106, height: 30, alignment: .leading).contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
-                .controlID("settings-anchor-\(number)")
+                .controlID("settings-anchor-\(number)").tourCue(number == 3 ? .stages : nil)
             }
         }.padding(.top, 24)
     }

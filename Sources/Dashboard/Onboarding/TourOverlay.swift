@@ -3,76 +3,104 @@ import Instrument
 
 struct TourOverlay: View {
     let model: Workspace
-    let preferences: TourAnchorKey.Value
     private var tour: TourState { model.tour }
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        GeometryReader { area in
-            let frames = preferences.reduce(into: [TourTarget: CGRect]()) { $0[$1.target] = area[$1.bounds] }
-            ZStack {
-                if let target = tour.target {
-                    let hole = frames[target] ?? .zero
-                    SpotlightBackdrop(hole: hole)
-                    shield
-                    if !hole.isEmpty {
-                        callout(target, hole: hole, height: area.size.height)
+        ZStack {
+            Theme.canvas.contentShape(Rectangle()).onTapGesture {}
+            if let demo = tour.showcase {
+                TourStage(tour: tour, demo: demo)
+                    .environment(\.tourShowcase, demo)
+                    .onChange(of: reduced, initial: true) { demo.setReduced(reduced) }
+                    .task(id: demo.playing) {
+                        if demo.playing { await demo.play(in: tour) }
                     }
-                } else {
-                    Theme.ink.opacity(0.18)
-                    shield
-                    if tour.phase == .welcome { TourWelcome(tour: tour) }
-                    if tour.phase == .finale { TourFinale(model: model) }
-                }
-            }
-            .onChange(of: frames, initial: true) { tour.measure(frames) }
-            .onAppear {
-                if let window = NSApp.keyWindow, (window.delegate as? DashboardWindow)?.model === model {
-                    SelectSurface.current(in: window)?.dismiss()
-                    window.makeFirstResponder(nil)
-                }
-            }
-        }.controlID("tour-overlay")
-    }
-
-    // The cutout changes only what is drawn. The whole surface still consumes input.
-    private var shield: some View {
-        Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
-    }
-
-    private func callout(_ target: TourTarget, hole: CGRect, height: CGFloat) -> some View {
-        let stations = tour.stations
-        let step = (stations.firstIndex(of: target) ?? 0) + 1
-        let next = step == stations.count ? "完成导览" : "下一步 · " + model.title(for: stations[step].page)
-        let top = max(12, min(hole.midY - 30, height - 192))
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Text("\(step) / \(stations.count)").ui(13, .medium)
-                TourStepIndicator(current: step, total: stations.count)
-                Spacer()
-                TourClose(tour: tour)
-            }
-            Text(model.title(for: target.page)).ui(19, .semibold)
-            Text(target.description(for: model.agent.recorder.binding)).ui(14, .regular, Theme.ink2).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            HStack {
-                ActionButton("", icon: "chevron.left", action: tour.back)
-                    .accessibilityLabel("上一步").controlID("tour-back")
-                ActionButton("跳过") { tour.dismiss() }.controlID("tour-skip")
-                Spacer()
-                ActionButton(next, kind: .primary, height: 32, action: tour.next).controlID("tour-next")
+            } else if tour.phase == .welcome {
+                TourWelcome(tour: tour)
+            } else if tour.phase == .finale {
+                TourFinale(model: model)
             }
         }
-        .padding(16).frame(width: 346, height: 180).floatingPanel(radius: 15)
-        .background(alignment: .topLeading) {
-            let y = min(162, max(18, hole.midY - top))
-            Path { path in
-                path.move(to: .init(x: 1, y: y - 9))
-                path.addLine(to: .init(x: -9, y: y))
-                path.addLine(to: .init(x: 1, y: y + 9))
-            }.fill(Theme.canvas)
+        .onAppear {
+            if let window = NSApp.keyWindow, (window.delegate as? DashboardWindow)?.model === model {
+                SelectSurface.current(in: window)?.dismiss()
+            }
         }
-        .controlID("tour-callout")
-        .position(x: hole.maxX + 189, y: top + 90)
+        .controlID("tour-overlay")
+    }
+}
+
+private struct TourStage: View {
+    let tour: TourState
+    let demo: TourShowcase
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Sidebar(model: demo.model)
+                SidebarHeader(model: demo.model)
+            }
+            .frame(width: Theme.sidebarWidth)
+            .allowsHitTesting(false).accessibilityHidden(true)
+            .background(Theme.grouped)
+            .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
+            .coordinateSpace(name: "tour-canvas")
+            GeometryReader { geometry in
+                ZStack(alignment: .bottom) {
+                    WorkbenchPages(model: demo.model)
+                        .padding(.bottom, 96)
+                        .overlay {
+                            if demo.showingProof {
+                                EvidenceViewer(caption: "监控看板 · 画布总览", close: {}) {
+                                    TourProof(demo: demo).padding(.horizontal, 62).padding(.vertical, 44)
+                                }.controlID("tour-proof")
+                            }
+                        }
+                        .overlay { TourStageEffects(demo: demo) }
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    // Keep the app's own controls live visually. Only the director accepts input.
+                    Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+                    TourDirectorDock(tour: tour, demo: demo)
+                        .frame(width: min(580, geometry.size.width - 40), height: 82)
+                        .controlID("tour-callout").padding(.bottom, 10)
+                }
+                .coordinateSpace(name: "tour-canvas")
+            }
+        }
+        .overlay {
+            if demo.beat.event == .send, let origin = demo.cues[.hero], let end = demo.cues[.pipeline] {
+                RunningClone(flight: demo.model.agent.flight,
+                             origin: CGPoint(x: Theme.sidebarWidth + origin.midX, y: origin.midY),
+                             rise: 100, poster: demo.elapsed - demo.beat.time,
+                             destination: CGPoint(x: end.maxX - 18, y: end.midY))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Color.clear.frame(width: Theme.sidebarWidth).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+        }
+    }
+}
+
+private struct TourStageEffects: View {
+    let demo: TourShowcase
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if demo.beat.event == .environment, let rect = demo.cues[.environment] {
+                let options = [SelectOption("", "全部环境")] + demo.model.board.snapshot.environments.map { SelectOption($0, $0) }
+                OptionList(value: "", options: options, width: 248,
+                           footer: SelectFooter(title: "管理监控环境…", id: "board-env-manage", perform: {}),
+                           cancel: {}, choose: { _ in })
+                    .offset(x: rect.maxX - 220, y: rect.maxY + 5)
+            }
+            if !demo.reduced { TourGhostCursor(demo: demo) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if demo.beat.event == .handle {
+                Text("已交给 Codex 处理").ui(13, .medium, Theme.done).padding(.bottom, 108)
+            }
+        }
     }
 }
