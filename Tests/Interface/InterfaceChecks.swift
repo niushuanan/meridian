@@ -25,6 +25,7 @@ import SwiftUI
                 if CommandLine.arguments.contains("--chrome") {
                     try checkSprite()
                     try testVoice()
+                    try await testQuotaRefresh(work)
                     try await testNavigation()
                     try await Capture.agent(work)
                     try await testAgent(work)
