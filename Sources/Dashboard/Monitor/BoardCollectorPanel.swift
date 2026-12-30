@@ -88,7 +88,7 @@ struct BoardCollectorPanel: View {
                 }
             }
         }
-        .padding(20).frame(width: 438).background(Theme.canvas).controlID("board-collector-card")
+        .padding(20).frame(width: 438).controlID("board-collector-card")
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -97,7 +97,9 @@ struct BoardCollectorPanel: View {
                 Image(systemName: "checkmark").ui(10, .semibold, selected ? Theme.ink : .clear)
                 Text(title).ui(12.5, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
             }
-            .padding(.trailing, 10).frame(height: 28).contentShape(Rectangle())
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(selected ? Theme.selection : Theme.inset, in: Capsule())
+            .contentShape(Capsule())
         }.buttonStyle(.plain).focusEffectDisabled().accessibilityAddTraits(selected ? .isSelected : [])
     }
 

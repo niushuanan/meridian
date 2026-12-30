@@ -157,6 +157,7 @@ extension InterfaceChecks {
         _ = try await boardReply(bridge, conversation: UUID().uuidString.lowercased())
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-results") != nil, "Last receipt did not complete review")
+        try snap("board-review-completed")
         try await checkBoardLinks(model, window, spy: spy, delivered: delivered, approved: approved, root: root, snap: snap)
         try await checkCollection(model, window, sample: sample, bridge: bridge, ledger: ledger, snap: snap)
     }

@@ -66,7 +66,7 @@ struct BoardEnvManager: View {
                 }.controlID("board-env-file")
             }
         }
-        .padding(20).frame(width: 438).background(Theme.canvas).controlID("board-env-manager")
+        .padding(20).frame(width: 438).controlID("board-env-manager")
     }
 
     private var repository: some View {

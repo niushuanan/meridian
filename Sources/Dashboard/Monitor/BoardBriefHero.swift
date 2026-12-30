@@ -62,7 +62,8 @@ struct BoardBriefHero: View {
                 BoardResults(state: state, entries: state.cards)
             }
         }
-        .frame(maxWidth: 820, alignment: .leading)
+        .padding(24).frame(maxWidth: 820, alignment: .leading)
+        .surfaceCard(radius: 16)
         .controlID("board-brief-hero")
         .onChange(of: state.visible && !workspace.tourActive && state.snapshot.shouldShowWelcome &&
                   state.selectedDay == state.snapshot.today, initial: true) { state.markBriefSeen(duringTour: workspace.tourActive) }

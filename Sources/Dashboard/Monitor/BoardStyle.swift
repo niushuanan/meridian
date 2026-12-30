@@ -3,6 +3,7 @@ import Instrument
 import WorkbenchCore
 
 enum BoardPalette {
+    static let canvas = Color(nsColor: NSColor(rgb: 0xFAFAFC))
     static let sage = Color(nsColor: NSColor(rgb: 0x34694F))
 }
 
