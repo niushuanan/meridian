@@ -26,13 +26,7 @@ package struct SkillInstallation: Sendable {
     }
 
     private func template(_ name: String) throws -> Data {
-        let relative = "Skills/meridian/" + name
-        let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
-        let installed = contents.appending(path: "Resources/" + relative)
-        if contents.lastPathComponent == "Contents" { return try Data(contentsOf: installed) }
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        return try Data(contentsOf: root.appending(path: "Packaging/" + relative))
+        try packagedData("Skills/meridian/" + name, executable: executable)
     }
 
     package func ready(_ client: WorkClient) -> Bool {
