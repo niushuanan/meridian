@@ -62,6 +62,7 @@ import Foundation
         try await suite.testServices()
         try await suite.testContext()
         try suite.testWorkspaceProbe()
+        try await suite.testProjectRouting()
         try await suite.testRouterMap()
         try await suite.testIncrementalSummaries()
         try await suite.testRoutingDecisions()

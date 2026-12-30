@@ -27,9 +27,16 @@ extension Core {
         let bridge = HarnessBridge(home: root, cli: stub)
         let writer = RoomSummarizer(profile: root, bridge: bridge)
         let map = RouterMap(profile: root)
+        try checkSyncCommand(root, profilesOnly: true)
+        equal(bridge.workspace.appending(path: "summaries").exists, false)
+        let existing = try await writer.sync(profilesOnly: true)
+        equal(existing.profilesUpdated, 0)
+        equal(existing.profilesIndexed, 1)
         equal(try await writer.sync(backfill: true), 2)
         let scope = try ContextProbe(profile: root).scope()
         let initial = try map.read(scope)
+        equal(initial.projects.count, 1)
+        equal(initial.projects[fixture.folder.path]?.summary.product, "仓储工作台")
         let codex = initial.records["codex:" + fixture.codex]
         let ag = initial.records["antigravity:" + fixture.ag]
         equal(initial.records.count, 2)
@@ -95,6 +102,14 @@ extension Core {
         try append(#"{"step_index":15,"type":"PLANNER_RESPONSE","content":"不在范围"}"#, to: log)
         equal(try await writer.sync(backfill: true), 0)
         equal(try prompts(), late)
+        let stale = try Database.readSQLite(.file(map.file)) { db in
+            var rows = [Int64]()
+            for table in ["projects", "project_words", "project_parts"] {
+                try db.query("SELECT count(*) FROM \(table)") { rows.append($0.number(0)) }
+            }
+            return rows
+        }
+        equal(stale, [0, 0, 0])
         await bridge.shutdown()
         try RouterScope(folders: [.init(.antigravity, path: fixture.folder.path)]).save(profile: root)
         try checkSyncCommand(root)
@@ -116,11 +131,12 @@ extension Core {
         print("PASS Summaries · Helium xhigh, per-thread retry, late finals, step and byte cursors, rollout fallback, no-op and scope")
     }
 
-    private func checkSyncCommand(_ profile: URL) throws {
+    private func checkSyncCommand(_ profile: URL, profilesOnly: Bool = false) throws {
         let executable = ProcessInfo.processInfo.environment["MERIDIAN_TEST_BINARY"]!
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["router", "sync", "--json"]
+        let flags = profilesOnly ? ["--backfill", "--profiles-only", "--limit", "1"] : []
+        process.arguments = ["router", "sync"] + flags + ["--json"]
         process.environment = ["MERIDIAN_TEST_HOME": profile.path, "HOME": profile.path, "TMPDIR": profile.path + "/",
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         process.currentDirectoryURL = profile
@@ -132,5 +148,11 @@ extension Core {
         equal(process.terminationStatus, 0)
         let data = object(bytes)?["data"] as? [String: Any]
         equal(data?.number("updated"), 0) // The stub confirms an already-recorded milestone.
+        equal(data?.number("failures"), 0)
+        equal(data?.number("profilesUpdated"), 1)
+        equal(data?.number("profilesIndexed"), 1)
+        equal(data?.number("profilesTotal"), 1)
+        equal(data?.number("indexed"), profilesOnly ? 0 : 1)
+        equal(data?.number("total"), profilesOnly ? 2 : 1)
     }
 }

@@ -89,6 +89,15 @@ enum AgentFixture {
             text = p["prompt"][0]["text"]
             if role == "route" and "本地检索线索" in text:
                 with open("turns","a") as out: print(json.dumps([sid,text],ensure_ascii=False),file=out)
+            if role == "polish" and text.startswith("项目线索\n"):
+                assert cfg["thought_level"] == "xhigh" and not p.get("mcpServers")
+                with open("profiles","a") as out:
+                    print(json.dumps(text,ensure_ascii=False),file=out)
+                chunk(sid, json.dumps(dict(product="仓储工作台", summary="现场盘点和异常复核",
+                                            modules=["库位管理", "StockScanner"], boundary="仓库现场使用",
+                                            keywords=["货架校准", "BinLocator"])))
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
             if role == "polish" and text.startswith("旧摘要\n"):
                 assert cfg["model"] == "gemini-helium" and cfg["thought_level"] == "xhigh"
                 prior, recent = text.split("\n新增问答\n")

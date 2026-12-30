@@ -47,12 +47,20 @@ import WorkbenchCore
         }
         switch args.group {
         case "router":
+            let limit = try args.positive("limit", fallback: .max)
             let bridge = HarnessBridge(home: profile)
-            let changes: Int
-            do { changes = try await RoomSummarizer(profile: profile, bridge: bridge).sync() }
-            catch { await bridge.shutdown(); throw error }
+            let result: RoomSummarizer.Progress
+            do {
+                result = try await RoomSummarizer(profile: profile, bridge: bridge)
+                    .sync(backfill: args.has("backfill"), profilesOnly: args.has("profiles-only"), limit: limit)
+            } catch { await bridge.shutdown(); throw error }
             await bridge.shutdown()
-            return ["updated": changes, "text": changes == 0 ? "没有新增问答。" : "已更新 \(changes) 条对话摘要。"]
+            var text = "项目画像更新 \(result.profilesUpdated) 个，已覆盖 \(result.profilesIndexed)/\(result.profilesTotal)。"
+            text += "对话摘要更新 \(result.updated) 条，已覆盖 \(result.indexed)/\(result.total)。"
+            if result.failures > 0 { text += "有 \(result.failures) 项未能更新，已保留原进度。" }
+            return ["updated": result.updated, "profilesUpdated": result.profilesUpdated, "failures": result.failures,
+                    "profilesIndexed": result.profilesIndexed, "profilesTotal": result.profilesTotal,
+                    "indexed": result.indexed, "total": result.total, "text": text]
         case "status": return try await status()
         case "token": return try await token()
         case "accounts": return try await accounts()
