@@ -156,28 +156,29 @@ package struct BoardDispatcher: Sendable {
         let factory = FactoryLedger(root: root)
         let client = pending.target.plan.agentID.map { WorkClient(rawValue: $0) }
         let expected = delivery?.conversationID ?? pending.target.plan.conversationID
-        do {
-            // A handoff may have changed the latest client. Only a fresh check-in can replace a missing reply.
-            let checkIn = try factory.history(for: pending.taskID).first { event in
-                let conversation = event.source.conversation
-                return event.client == client && !conversation.allSatisfy(\.isWhitespace) &&
-                    (expected.isEmpty || conversation == expected) && (delivery != nil || event.date >= pending.startedAt)
-            }
-            if delivery == nil, let checkIn {
-                delivery = desktopReceipt(pending.target, title: pending.title, taskID: pending.taskID,
-                                          conversation: checkIn.source.conversation)
-            }
-            guard var receipt = delivery else { throw waiting }
-            func link() throws {
+        func matches(_ event: WorkEvent) -> Bool {
+            let conversation = event.source.conversation
+            return event.client == client && !conversation.allSatisfy(\.isWhitespace) &&
+                (expected.isEmpty || conversation == expected) && (delivery != nil || event.date >= pending.startedAt)
+        }
+        func link(_ receipt: BoardDispatchReceipt) throws {
+            let saved = try board.pin(id: pending.pinID)
+            if saved?.awaitingReceipt == true || saved?.linkedTaskID != pending.taskID ||
+                saved?.conversationID != receipt.conversationID {
                 try board.update(pending.pinID) { receipt.link(&$0, note: pending.note) }
             }
-            if checkIn != nil {
+        }
+        do {
+            // Only an unconfirmed delivery needs a read before the writer transaction.
+            if delivery == nil || delivery?.queued == true,
+               let checkIn = try factory.history(for: pending.taskID).first(where: matches) {
+                var receipt = delivery ?? desktopReceipt(pending.target, title: pending.title, taskID: pending.taskID,
+                                                         conversation: checkIn.source.conversation)
                 receipt.queued = false
-                let saved = try board.pin(id: pending.pinID)
-                if saved?.awaitingReceipt == true || saved?.linkedTaskID != pending.taskID ||
-                    saved?.conversationID != receipt.conversationID { try link() }
+                try link(receipt)
                 return receipt
             }
+            guard var receipt = delivery else { throw waiting }
             if receipt.queued {
                 let probe = ContextProbe(profile: profile)
                 let marker = "Meridian 任务 ID：\(pending.taskID)。"
@@ -199,7 +200,7 @@ package struct BoardDispatcher: Sendable {
             update.media = pending.media
             update.stage = try ConfigFile(root: root).read()?.workflow.entry
             update.note = pending.note.isEmpty ? receipt.summary : "画板补充意见：\(pending.note)"
-            try factory.append(update) { _ in try link() }
+            try factory.append(update, skipIf: matches) { _ in try link(receipt) }
             return receipt
         } catch let pending as BoardPendingDispatch { throw pending }
         catch {
@@ -306,7 +307,8 @@ package struct BoardDispatcher: Sendable {
             : "用户仅确认以下生产动作，禁止超出范围：\(pin.prodAction)"
         let plan = target.plan
         var lines = [
-            "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。",
+            "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。" +
+                "首次打卡时若尚未立项，须同时带上 --project、--title、--client 和 --conversation（当前对话 ID）。",
             "生产边界：\(boundary)",
             "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按画板方案执行" : userNote)"
         ]
