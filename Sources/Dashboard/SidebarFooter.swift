@@ -2,21 +2,26 @@ import SwiftUI
 import Instrument
 import MenuPanel
 
+struct SidebarAccountSection: View {
+    let model: Workspace
+
+    var body: some View {
+        let accounts = model.accounts
+        if model.visiblePrimaryPages.contains(.accounts), !accounts.list.cards.isEmpty || accounts.list.activeRelayID != nil {
+            SidebarAccount(model: model)
+        }
+    }
+}
+
 struct SidebarFooter: View {
     let model: Workspace
     let isSettingsSelected: Bool
-    let onOpenSettings: () -> Void
-    let onReplayTour: () -> Void
     @State private var settingsHovered = false
     @State private var replayHovered = false
     @State private var infoOpen = false
 
     var body: some View {
-        let accounts = model.accounts
         VStack(spacing: 0) {
-            if model.visiblePrimaryPages.contains(.accounts), !accounts.list.cards.isEmpty || accounts.list.activeRelayID != nil {
-                SidebarAccount(model: model)
-            }
             Hairline(color: Theme.line).padding(.horizontal, 10)
             HStack(spacing: 6) {
                 settings
@@ -28,7 +33,7 @@ struct SidebarFooter: View {
     }
 
     private var settings: some View {
-        Button(action: onOpenSettings) {
+        Button { model.navigate(.settings) } label: {
             HStack(spacing: 9) {
                 Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 16)
                     .accessibilityHidden(true)
@@ -62,7 +67,7 @@ struct SidebarFooter: View {
                     VStack(spacing: 0) {
                         SidebarInfoAction(title: "重播新手指引") {
                             infoOpen = false
-                            onReplayTour()
+                            model.startOnboarding(replay: true)
                         }.controlID("sidebar-tour-start")
                         SidebarInfoAction(title: "关于 Meridian", version: "v8.0") {
                             infoOpen = false

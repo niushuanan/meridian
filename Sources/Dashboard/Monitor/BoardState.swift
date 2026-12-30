@@ -248,11 +248,11 @@ import WorkbenchCore
     }
 
     func closePanels() {
-        tool = nil
-        editingNote = false
-        production = nil
-        preview = nil
-        dossierOpen = false
+        if tool != nil { tool = nil }
+        if editingNote { editingNote = false }
+        if production != nil { production = nil }
+        if preview != nil { preview = nil }
+        if dossierOpen { dossierOpen = false }
     }
 
     private func resetReview() {

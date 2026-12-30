@@ -21,7 +21,7 @@ struct MediaTile: View {
     private var moving: Bool { previewOnHover && hovered && animating && file.kind == .gif }
 
     var body: some View {
-        let visible = workspace.page == .pipeline && workspace.delivery.windowVisible
+        let visible = workspace.delivery.visible
         Button(action: open) {
             VStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.inset)

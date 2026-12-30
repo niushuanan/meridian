@@ -213,12 +213,12 @@ import WorkbenchCore
         guard page != target else { return }
         if page == .board {
             board.closePanels()
-            delivery.launch = nil
+            if delivery.launch != nil { delivery.launch = nil }
         }
         if page == .agent, !agent.floating {
             agent.recorder.cancel()
-            agent.expanded = false
-            agent.presetMenuOpen = false
+            if agent.expanded { agent.expanded = false }
+            if agent.presetMenuOpen { agent.presetMenuOpen = false }
             if agent.stage == .listening { agent.interrupt() }
         }
         page = target
