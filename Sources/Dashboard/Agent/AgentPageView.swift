@@ -69,7 +69,7 @@ struct AgentPageView: View {
                 .animation(reduced ? nil : .spring(duration: 0.38, bounce: 0.20), value: stage)
                 .overlay(alignment: .bottom) {
                     if flight.arrived, let receipt = flight.receipt {
-                        DispatchToast(receipt: receipt) {
+                        DispatchToast(receipt: receipt, agent: state.routing.agents.identity(receipt.client)) {
                             flight.clear()
                             model.navigate(.pipeline, id: receipt.taskID.isEmpty ? "" : "work:" + receipt.taskID)
                         }
@@ -89,6 +89,10 @@ struct AgentPageView: View {
             }
         }
         .background(Theme.canvas)
+        .onChange(of: model.config.value, initial: true) {
+            state.workspace = model
+            state.configure(model.config.value)
+        }
         .task(id: model.agentPageVisible) {
             if model.agentPageVisible { await state.routing.refresh() }
         }

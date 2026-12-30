@@ -3,6 +3,7 @@ import Instrument
 import WorkbenchCore
 
 @MainActor @Observable final class AgentFlight {
+    @ObservationIgnored weak var routing: RouterScopeState?
     var start: Date?
     var receipt: DispatchReceipt?
     var landing = false
@@ -85,11 +86,12 @@ struct ArrivalDestination: View {
 
 struct DispatchToast: View {
     let receipt: DispatchReceipt
+    let agent: AgentProfile
     var open: (() -> Void)?
 
     private var title: String {
         if receipt.taskID.isEmpty { return receipt.queued ? "已排队，任务卡未保存" : "已发送，任务卡未保存" }
-        return (receipt.queued ? "已排队 · " : "已派发至 ") + (open == nil ? receipt.client.name : receipt.destination)
+        return (receipt.queued ? "已排队 · " : "已派发至 ") + (open == nil ? agent.name : agent.name + " / " + receipt.folderName)
     }
 
     var body: some View {

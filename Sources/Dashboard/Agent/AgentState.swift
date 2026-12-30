@@ -10,7 +10,13 @@ import WorkbenchCore
     let routing: RouterScopeState
     let dispatcher: RouterDispatcher?
     let store: RouterAttachmentStore?
-    let presetStore: RouterPresetStore
+    @ObservationIgnored weak var workspace: Workspace? {
+        didSet { if workspace != nil { stopObservingHudConfig() } }
+    }
+    @ObservationIgnored private var hudObserver: NSObjectProtocol?
+    @ObservationIgnored var routingConfig = RoutingConfig()
+    @ObservationIgnored var workspaces = [WorkspaceEntry]()
+    @ObservationIgnored var routeProvider: RuntimeProvider?
     let recorder: WakeRecorder
     let voice = VoiceController()
     let flight = AgentFlight()
@@ -85,12 +91,12 @@ import WorkbenchCore
         routing = RouterScopeState(profile: profile, bridge: client)
         router = client.map { QuickRouter(bridge: $0) }
         store = root.map { RouterAttachmentStore(root: $0) }
-        presetStore = RouterPresetStore(root: root)
         if let root, let profile { dispatcher = RouterDispatcher(profile: profile, root: root) }
         else { dispatcher = nil }
         recorder = WakeRecorder(preferences)
         routing.onChange = { [weak self] in self?.scopeChanged() }
-        reloadPresets()
+        flight.routing = routing
+        if let root { configure(ConfigFile(root: root).value) }
     }
 
     func handle(_ command: Message.Action, onPage: Bool) {
@@ -121,6 +127,12 @@ import WorkbenchCore
     }
 
     private func showHud(paused: Bool = false) {
+        // A global wake can start the HUD without ever mounting the assistant page.
+        if let profile, workspace == nil, hudObserver == nil {
+            let file = ConfigFile(profile: profile)
+            configure(file.value)
+            hudObserver = file.observe { [weak self] in self?.configure(file.value) }
+        }
         panel = AgentHudPanel(self)
         if paused { panel?.pause() }
         panel?.show()
@@ -136,7 +148,6 @@ import WorkbenchCore
     func manual(focus: Bool = true) {
         guard !locked else { return }
         flight.clear()
-        if stage == .idle { reloadPresets() }
         if stage == .listening || promptBusy {
             capture?.cancel()
             voice.cancel()
@@ -184,11 +195,19 @@ import WorkbenchCore
         fileBatches.removeAll()
     }
 
+    private func stopObservingHudConfig() {
+        if let hudObserver {
+            DistributedNotificationCenter.default().removeObserver(hudObserver)
+            self.hudObserver = nil
+        }
+    }
+
     func reset() {
         closing?.cancel()
         closing = nil
         if floating || flight.start != nil { flight.clear() }
         cancelInput()
+        stopObservingHudConfig()
         panel?.hide()
         panel = nil
         stage = .idle

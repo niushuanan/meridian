@@ -182,7 +182,7 @@ struct AgentHudView: View {
                     VoicePulse(state: state).padding(.top, 8)
                 } else if state.stage == .dispatched {
                     if let receipt = state.flight.receipt {
-                        DispatchToast(receipt: receipt)
+                        DispatchToast(receipt: receipt, agent: state.routing.agents.identity(receipt.client))
                             .frame(width: 448, alignment: .leading)
                             .padding(.top, state.attachments.isEmpty ? 28 : 44)
                     }

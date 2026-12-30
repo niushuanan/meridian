@@ -107,8 +107,10 @@ private struct SendAction: View {
     }
 
     var body: some View {
-        if case .unknown(.codex, _, let thread, _) = state.pending, let link = CodexLink(thread) {
-            Button("查看对话") { NSWorkspace.shared.open(link.url) }
+        if case .unknown(let client, _, let thread, _) = state.pending,
+           let agent = state.routing.agents.first(where: { $0.client == client }),
+           agent.opens(WorkSource(client, thread)) {
+            Button("查看对话") { state.checkConversation(WorkSource(client, thread)) }
                 .ui(11.5, .semibold, HudPalette.soft).buttonStyle(.plain).focusEffectDisabled()
         } else {
             let ready = state.canSend

@@ -22,19 +22,21 @@ struct RouterScopePanel: View {
                     Text("已启用 \(enabled.count) / \(folders.count)").ui(11, .medium, Theme.control)
                         .padding(.horizontal, 9).frame(height: 21).insetWell(radius: 10.5, color: Theme.pill)
                 }
-                Text("只在已启用的目录中查找对话、生成摘要。两端的设置互相独立。")
+                Text("每个 Agent 只查找和汇总自己已启用的目录。")
                     .ui(11.5, .regular, Theme.muted)
             }
-            HStack {
-                InsetSeg(items: RouterScope.clients.map(\.name), selected: Binding(
-                    get: { state.client == .antigravity ? 0 : 1 },
-                    set: { state.select(RouterScope.clients[$0]) }),
-                    brands: RouterScope.clients.map { $0.brand }, itemWidth: 116)
-                Spacer()
-                Text("自动排除子对话和临时会话").ui(11, .regular, Theme.faint)
+            let agents = state.agents
+            if !agents.isEmpty {
+                ScrollView(.horizontal) {
+                    InsetSeg(items: agents.map(\.name), selected: Binding(
+                        get: { agents.firstIndex { $0.client == state.client } ?? 0 },
+                        set: { i in state.select(agents[i].client) }),
+                        brands: agents.map(\.brand))
+                }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true)
             }
             if folders.isEmpty {
-                Text("暂未找到可用项目，请先在 \(state.client.name) 打开项目目录。")
+                let name = agents.first { $0.client == state.client }?.name
+                Text(name.map { "请先在 \($0) 打开项目目录。" } ?? "请先在系统设置中启用支持派发任务的 Agent。")
                     .ui(12, .regular, Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 78)
                     .insetWell()
@@ -44,7 +46,8 @@ struct RouterScopePanel: View {
             Hairline()
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("每 5 分钟增量摘要 · Gemini Helium (xhigh)").ui(11.5, .medium, Theme.ink2)
+                    Text(state.summaryProvider.map { "对话摘要 · " + $0.name } ?? "尚未设置摘要基座")
+                        .ui(12, .medium, Theme.ink2).lineLimit(1)
                     let tip = state.status.isEmpty ? "只更新有新问答的对话，每条摘要不超过 200 字" : state.status
                     Text(state.error.isEmpty ? tip : state.error)
                         .ui(10.5, .regular, state.error.isEmpty ? Theme.muted : Theme.failed)
@@ -55,7 +58,7 @@ struct RouterScopePanel: View {
                              height: 29, spinning: state.updating) {
                     state.finishAlias()
                     state.update(backfill: true)
-                }.disabled(state.updating || state.count == 0).controlID("scope-sync")
+                }.disabled(state.updating || state.count == 0 || state.summaryProvider == nil).controlID("scope-sync")
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)

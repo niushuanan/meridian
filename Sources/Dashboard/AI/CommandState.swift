@@ -6,6 +6,9 @@ import MenuPanel
 
 @Observable @MainActor final class CommandState {
     let client: HarnessBridge?
+    private(set) var provider: RuntimeProvider?
+    var providerName: String { provider?.name ?? "AI 基座" }
+    private var previewIssue: String { "当前预览无法连接 \(providerName)。" }
     var options = [HarnessModel.neon]
     var option = HarnessModel.neon
     var efforts = ["low", "medium", "high", "xhigh"]
@@ -47,15 +50,20 @@ import MenuPanel
     }
 
     private func connection() async throws -> HarnessSession {
-        guard let client else { throw Problem("当前预览无法连接本机 Antigravity。") }
+        guard let client else { throw Problem(previewIssue) }
         if let opening { return try await opening.value }
         let job = Task { [sessionID] in
-            defer { opening = nil; loading = false }
+            defer { if !Task.isCancelled { opening = nil; loading = false } }
             do {
                 let session = try await client.open(resuming: sessionID)
+                if Task.isCancelled {
+                    await client.close(session.id)
+                    throw CancellationError()
+                }
                 install(session)
                 return session
             } catch {
+                guard !Task.isCancelled else { throw error }
                 ready = false
                 self.sessionID = nil
                 throw error
@@ -70,10 +78,23 @@ import MenuPanel
         query = ""
         index = 0
         visible = true
-        guard client != nil else { return }
+    }
+
+    func connect(to next: RuntimeProvider?) {
+        if provider != next {
+            resetAnswer()
+            opening?.cancel()
+            opening = nil
+            if let sessionID { Task { [client] in await client?.close(sessionID) } }
+            sessionID = nil
+            loading = false
+            ready = false
+            provider = next
+        }
+        guard visible, client != nil, next != nil, opening == nil else { return }
         Task {
             do { _ = try await connection() }
-            catch { if visible && !busy { issue = error.localizedDescription } }
+            catch { if provider == next && visible && !busy { issue = error.localizedDescription } }
         }
     }
 
@@ -81,13 +102,14 @@ import MenuPanel
         guard let client, !busy && !loading else { return }
         resetAnswer()
         loading = true
-        Task {
-            defer { loading = false }
+        Task { [provider] in
+            defer { if self.provider == provider { loading = false } }
             do {
                 let session = try await connection()
                 loading = true
-                install(try await client.configure(session.id, key, value))
-            } catch { issue = error.localizedDescription }
+                let updated = try await client.configure(session.id, key, value)
+                if self.provider == provider { install(updated) }
+            } catch { if self.provider == provider { issue = error.localizedDescription } }
         }
     }
 
@@ -135,7 +157,7 @@ import MenuPanel
 
     func ask(page: Page, task: String) {
         guard !busy else { return }
-        guard let client else { issue = "当前预览无法连接本机 Antigravity。"; return }
+        guard let client else { issue = previewIssue; return }
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         resetAnswer()

@@ -1,4 +1,5 @@
 import SwiftUI
+import Instrument
 import WorkbenchCore
 
 struct AgentCapsules: View {
@@ -65,11 +66,12 @@ private struct RouteCapsule: View {
                     CapsuleProgress(state: state)
                 } else {
                     if let row = state.target {
-                        ClientMark(client: row.client)
-                        RouteLabel(row: row, compact: false)
+                        AgentLogo(agent: state.routing.agents.identity(row.client))
+                        RouteLabel(row: row, agent: state.routing.agents.identity(row.client), compact: false)
                     } else {
                         let tip = state.floating ? "请在助手页的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
-                        Text(needsScope ? tip : "找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
+                        let missing = state.routing.agents.isEmpty ? "请在系统设置中启用可派发的 Agent" : "找不到可用的对话，点击重新查找"
+                        Text(needsScope ? tip : missing).ui(12.5, .medium, HudPalette.muted)
                         Spacer()
                     }
                     if state.routeBusy {
@@ -98,11 +100,12 @@ private struct RouteCapsule: View {
 
 private struct RouteLabel: View {
     let row: RouterCandidate
+    let agent: AgentProfile
     let compact: Bool
     var body: some View {
         let size = compact ? 12.0 : 12.5
         HStack(spacing: 6) {
-            Text(row.client.name).ui(size, .semibold, HudPalette.primary).fixedSize()
+            Text(agent.name).ui(size, .semibold, HudPalette.primary).lineLimit(1).help(agent.name)
             Text("/").ui(size, .regular, HudPalette.faint)
             Text(row.folderName).ui(size, .medium, HudPalette.secondary)
                 .lineLimit(1).frame(maxWidth: compact ? 100 : 128, alignment: .leading)
@@ -148,10 +151,10 @@ private struct CandidateRow: View {
         let hot = hovered || focused
         Button { state.select(index) } label: {
             HStack(alignment: .center, spacing: 10) {
-                ClientMark(client: item.client)
+                AgentLogo(agent: state.routing.agents.identity(item.client))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        RouteLabel(row: item, compact: true)
+                        RouteLabel(row: item, agent: state.routing.agents.identity(item.client), compact: true)
                         if !item.isNew && item.updatedAt != .distantPast {
                             Text("·").ui(10.5, .regular, HudPalette.faint)
                             Text(ago).ui(10.5, .regular, HudPalette.muted).fixedSize()

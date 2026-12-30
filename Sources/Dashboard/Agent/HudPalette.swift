@@ -1,6 +1,4 @@
 import SwiftUI
-import Instrument
-import MenuPanel
 
 enum HudPalette {
     static let surface = ink(0x0D0E12).opacity(0.94)
@@ -20,14 +18,6 @@ enum HudPalette {
     static let warning = ink(0xE8B268)
 
     private static func ink(_ value: Int) -> Color { Color(nsColor: NSColor(rgb: value)) }
-}
-
-struct ClientMark: View {
-    let client: WorkClient
-
-    var body: some View {
-        BrandSymbol(brand: client == .codex ? .codex : .antigravity).frame(width: 16, height: 16)
-    }
 }
 
 // The panel uses the actual rounded surfaces to pass clicks in empty space to the desktop.
