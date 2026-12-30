@@ -28,9 +28,9 @@ struct Sidebar: View {
             }
             .padding(.horizontal, 10)
             Spacer()
-            SidebarFooter(model: model, isSettingsSelected: model.page == .settings,
-                          onOpenSettings: { model.navigate(.settings) },
-                          onReplayTour: { model.startOnboarding(replay: true) })
+            SidebarAccountSection(model: model)
+                .opacity(demo && model.page != .accounts ? 0.48 : 1)
+            SidebarFooter(model: model, isSettingsSelected: model.page == .settings)
                 .opacity(demo && model.page != .settings ? 0.48 : 1)
         }
     }

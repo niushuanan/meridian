@@ -181,12 +181,14 @@ struct PromptEditor: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, let editor = nsView.documentView as? PromptText,
               let manager = editor.layoutManager, let container = editor.textContainer else { return nil }
-        container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        if abs(container.containerSize.width - width) > 0.5 {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        }
         manager.ensureLayout(for: container)
         let textHeight = max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
         if let limits = setting?.heights {
             let height = min(limits.upperBound, max(limits.lowerBound, ceil(textHeight + 1)))
-            editor.minSize = NSSize(width: 0, height: height)
+            if abs(editor.minSize.height - height) > 0.5 { editor.minSize = NSSize(width: 0, height: height) }
             return CGSize(width: width, height: height)
         }
         let cap: CGFloat = state?.attachments.isEmpty == true ? 160 : 133

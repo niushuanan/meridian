@@ -19,7 +19,9 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func tourCue(_ cue: TourCue?) -> some View { modifier(CueMarker(cue: cue)) }
+    @ViewBuilder func tourCue(_ cue: TourCue?) -> some View {
+        if let cue { modifier(CueMarker(cue: cue)) } else { self }
+    }
 }
 
 // The SwiftUI pages each have a native host. Measure in that host's canvas, never in screen coordinates.
