@@ -77,14 +77,15 @@ extension InterfaceChecks {
         let confirm = key("\r", code: 36, cmd: false, window)
         try require(editor.hasMarkedText() && !model.shortcut(confirm) && !state.sending, "IME confirmation triggered delivery")
         editor.unmarkText()
-        try require(state.flight.pipeline == .zero, "Idle navigation measured the flight destination")
+        try require(state.flight.runway == nil, "Idle navigation opened a desktop runway")
         try await Capture.click(window, "sidebar-toggle")
         guard let title = Capture.frame(window, "page-switcher") else { throw Problem("Missing compact page title") }
         state.delivered(Scenes.receipt)
         try await Task.sleep(for: .milliseconds(950))
         try await Capture.settle(window)
-        try require(state.flight.arrived != nil && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
-        try require(title.contains(state.flight.compact), "The flight missed the collapsed page title")
+        try require(state.flight.arrived && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
+        try require(Capture.frame(window, "page-switcher") == title && state.flight.runway == nil,
+                    "Main window dispatch moved the switcher or opened a desktop runway")
         try await Capture.click(window, "agent-pipeline")
         try require(model.page == .pipeline && state.flight.receipt == nil, "Handoff did not open the pipeline")
         model.handle(Message(.voiceToggle))

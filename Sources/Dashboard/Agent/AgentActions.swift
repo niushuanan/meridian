@@ -151,17 +151,10 @@ extension AgentState {
         pending = nil
         stage = .dispatched
         panel?.pause()
-        let showReceipt = floating && (receipt.queued || receipt.taskID.isEmpty)
-        pose = showReceipt ? .bubblePop(.prompt) : .dispatching
-        let delay = flight.launch(receipt, floating: floating)
-        closing = Task {
-            do {
-                if showReceipt {
-                    try await Task.sleep(for: .milliseconds(2900))
-                    pose = .dispatching
-                }
-                try await Task.sleep(for: delay)
-            } catch { return }
+        panel?.ignoresMouseEvents = true
+        pose = .dispatching
+        flight.launch(receipt, hud: panel) { [weak self] in
+            guard let self else { return }
             if floating { dismiss() } else { reset() }
         }
     }

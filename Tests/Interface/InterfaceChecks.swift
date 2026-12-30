@@ -27,6 +27,7 @@ import SwiftUI
                     try testVoice()
                     try await testQuotaRefresh(work)
                     try await testNavigation()
+                    try await testDispatchFilms(work)
                     try await testWorkSprites(work)
                     try await Capture.agent(work)
                     try await testPresetPicker(work)

@@ -4,6 +4,7 @@ import SwiftUI
     static let stage = CGSize(width: 560, height: 460)
     private let state: AgentState
     private var regions = [HudRegion]()
+    var spriteCenter = CGPoint(x: 50, y: 62)
     private var global: Any?
     private var local: Any?
     private(set) var acceptsKeys = true
@@ -51,7 +52,9 @@ import SwiftUI
 
     func show() {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
-        setFrameOrigin(.init(x: screen.visibleFrame.midX - Self.stage.width / 2, y: screen.visibleFrame.maxY - Self.stage.height))
+        let visible = screen.visibleFrame
+        let headroom = min(212, max(0, visible.height - Self.stage.height))
+        setFrameOrigin(.init(x: visible.midX - Self.stage.width / 2, y: visible.maxY - Self.stage.height - headroom))
         orderFrontRegardless()
         contentView?.layoutSubtreeIfNeeded()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationChanged),
@@ -68,7 +71,7 @@ import SwiftUI
     }
 
     private func mouse(_ event: NSEvent?) {
-        let hit = containsSurface(mouseLocationOutsideOfEventStream)
+        let hit = state.stage != .dispatched && containsSurface(mouseLocationOutsideOfEventStream)
         ignoresMouseEvents = !hit
         guard event?.type == .leftMouseDown || event?.type == .rightMouseDown else { return }
         if !hit { pause() }
@@ -154,6 +157,7 @@ struct AgentHudView: View {
     var body: some View {
         let listen = state.stage == .listening
         let smooth = !reduced && state.poster == nil
+        let retreat = state.fading && smooth && state.stage != .dispatched
         HStack(alignment: .top, spacing: listen ? 10 : 12) {
             Button(action: state.listen) {
                 SpriteView(size: 56, phase: state.dragging ? .dragHover : state.pose, floating: true,
@@ -163,6 +167,7 @@ struct AgentHudView: View {
                     .background { HudFootprint(radius: 26, elevated: false) }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area in
                         spriteCenter = CGPoint(x: area.midX, y: area.midY)
+                        state.panel?.spriteCenter = spriteCenter
                     }
             }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
@@ -172,13 +177,18 @@ struct AgentHudView: View {
             Group {
                 if listen {
                     VoicePulse(state: state).padding(.top, 8)
+                } else if state.stage == .dispatched {
+                    if let receipt = state.flight.receipt {
+                        DispatchToast(receipt: receipt)
+                            .frame(width: 448, alignment: .leading)
+                            .padding(.top, state.attachments.isEmpty ? 28 : 44)
+                    }
                 } else {
                     AgentCapsules(state: state, room: AgentHudPanel.stage.height - 16)
-                        .scaleEffect(smooth && state.stage == .dispatched ? 0.97 : 1)
-                        .animation(smooth ? .easeOut(duration: 0.07) : nil, value: state.stage == .dispatched)
-                        .transition(.scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
+                        .transition(reduced ? .opacity : .scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
                 }
             }
+            .animation(.easeOut(duration: 0.14), value: state.stage == .dispatched)
             .scaleEffect(x: entered || !smooth ? 1 : 0.65, y: 1, anchor: .leading)
             .opacity(entered || !smooth ? 1 : 0)
             .animation(smooth ? .spring(duration: 0.28, bounce: 0.22).delay(0.045) : nil, value: entered)
@@ -186,8 +196,8 @@ struct AgentHudView: View {
         .padding(.top, 16)
         .frame(width: AgentHudPanel.stage.width, height: AgentHudPanel.stage.height, alignment: .top)
         .opacity(state.fading ? 0 : 1)
-        .scaleEffect(state.fading && smooth ? 0.92 : 1, anchor: .top)
-        .offset(y: state.fading && smooth ? -22 : 0)
+        .scaleEffect(retreat ? 0.92 : 1, anchor: .top)
+        .offset(y: retreat ? -22 : 0)
         .animation(smooth ? .spring(duration: 0.38, bounce: 0.16) : nil, value: listen)
         .animation(.easeIn(duration: 0.18), value: state.fading)
         .onAppear { entered = true }

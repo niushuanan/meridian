@@ -67,18 +67,12 @@ struct PromptCapsule: View {
 
     private var footer: some View {
         HStack(spacing: 5) {
-            if state.stage == .dispatched {
-                if state.flight.receipt?.taskID.isEmpty == true {
-                    Text("任务卡未保存").ui(11.5, .medium, HudPalette.warning)
-                }
-            } else {
-                PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
-                PromptTool(symbol: "mic", label: "继续口述", action: state.listen)
-                PresetTrigger(state: state)
-                if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
-                else if !state.attachments.isEmpty {
-                    Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
-                }
+            PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
+            PromptTool(symbol: "mic", label: "继续口述", action: state.listen)
+            PresetTrigger(state: state)
+            if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
+            else if !state.attachments.isEmpty {
+                Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
             }
             Spacer(minLength: 2)
             if state.editing && state.issue.isEmpty { Text("⇧↩ 换行").ui(10.5, .regular, HudPalette.muted) }
@@ -108,7 +102,6 @@ private struct SendAction: View {
     @State private var hovered = false
 
     private var label: String {
-        if state.stage == .dispatched { return state.flight.receipt?.queued == true ? "已排队" : "✓ 已发出" }
         if state.sending { return "正在派发" }
         if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
@@ -131,7 +124,7 @@ private struct SendAction: View {
 
     private var pill: some View {
         let ready = state.canSend
-        let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
+        let color = ready ? Color.white : HudPalette.muted
         return Text(label).ui(11.5, .semibold, color)
             .padding(.horizontal, 10).frame(height: 24)
             .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())

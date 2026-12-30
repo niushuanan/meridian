@@ -97,7 +97,12 @@ enum SpriteClips {
             p.pitch -= 13 * pulse(t, 0.19, 0.31, 0.40, 0.52)
             return p
         case .dispatching:
-            return dispatch(t, floating)
+            var pose = smilingNod(t)
+            let follow = ease(t, 0.18, 0.65)
+            pose.yaw = 14 * follow
+            pose.pitch += 17 * follow
+            pose.glow = pulse(t, 0, 0.16, 0.28, 0.67)
+            return pose
         case .dismissing:
             let leave = ease(t, 0, 0.20)
             return SpritePose(y: -0.18 * leave, scale: 1 - 0.22 * leave, alpha: 1 - leave, drowsy: 0.40 * leave)
@@ -149,24 +154,6 @@ enum SpriteClips {
         p.smile += 0.16 * nod
         p.glow = pulse(t, 0.05, 0.12, 0.13, 0.44)
         p.nod((route ? 0.35 : 0.65) * nod)
-        return p
-    }
-
-    private static func dispatch(_ t: Double, _ floating: Bool) -> SpritePose {
-        let crouch = pulse(t, 0, 0.09, 0.09, 0.26)
-        if floating {
-            let jump = ease(t, 0.09, 0.26), leave = ease(t, 0.26, 0.44)
-            return SpritePose(x: 0.24 * jump + 0.72 * leave, y: 0.05 * crouch - 0.25 * jump - 0.09 * leave,
-                              turn: -6.5 * crouch + 13.5 * jump, scale: 1 - 0.5 * leave,
-                              squash: 0.13 * crouch - 0.095 * jump + 0.245 * leave,
-                              ground: 1 - jump, alpha: 1 - leave, yaw: 22, pitch: 16, smile: 0.85)
-        }
-        let hop = pulse(t, 0.08, 0.21, 0.23, 0.46)
-        let look = pulse(t, 0, 0.13, 0.38, 0.68)
-        var p = SpritePose(x: -0.12 * hop, y: 0.05 * crouch - 0.18 * hop, turn: -11 * hop,
-                           squash: 0.13 * crouch - 0.08 * hop, yaw: 12 - 38 * look, pitch: 8 - 12 * look,
-                           smile: 0.75 * look, glow: hop)
-        p.nod(0.4 * pulse(t, 0.36, 0.465, 0.465, 0.63))
         return p
     }
 }

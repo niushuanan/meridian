@@ -250,6 +250,7 @@ import WorkbenchCore
         expanded = false
         presetMenuOpen = false
         if stage != .dispatched { pose = .dismissing }
+        else if flight.start != nil { flight.clear() }
         fading = true
         closing = Task {
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
@@ -272,6 +273,9 @@ import WorkbenchCore
     }
 
     func reset() {
+        closing?.cancel()
+        closing = nil
+        if floating || flight.start != nil { flight.clear() }
         cancelInput()
         panel?.hide()
         panel = nil

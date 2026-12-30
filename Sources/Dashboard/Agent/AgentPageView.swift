@@ -30,27 +30,16 @@ struct AgentPageView: View {
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.agentPageVisible)
                         .position(center)
+                    if stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
+                        RunningClone(flight: flight, origin: center, rise: max(70, center.y - 26), poster: state.poster)
+                            .transition(.identity)
+                    }
                     Group {
                         if stage == .listening {
-                            VoicePulse(state: state).transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
+                            VoicePulse(state: state).transition(reduced ? .opacity.animation(.easeOut(duration: 0.16)) : .scale(scale: 0.7, anchor: .top).combined(with: .opacity))
                         } else if stage == .composing {
                             AgentCapsules(state: state, room: area.size.height - top)
-                                .transition(.scale(scale: 0.84, anchor: .top).combined(with: .opacity))
-                        } else if stage == .dispatched, let receipt = flight.receipt {
-                            HStack(spacing: 8) {
-                                ClientMark(client: receipt.client)
-                                Text((receipt.queued ? "已排队 · " : "已派发至 ") + receipt.client.name)
-                                    .ui(12.5, .medium, HudPalette.primary)
-                            }
-                            .frame(width: 176, height: 32).background(HudPalette.surface, in: Capsule())
-                            .opacity(flight.start == nil ? 1 : 0)
-                            .scaleEffect(flight.start == nil ? 1 : 0.1)
-                            .animation(reduced ? nil : .easeIn(duration: 0.10), value: flight.start != nil)
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bounds in
-                                if flight.start == nil {
-                                    flight.origin = CGPoint(x: bounds.midX, y: bounds.midY)
-                                }
-                            }
+                                .transition(reduced ? .opacity.animation(.easeOut(duration: 0.16)) : .scale(scale: 0.84, anchor: .top).combined(with: .opacity))
                         }
                     }
                     .opacity(state.fading ? 0 : 1)
@@ -65,15 +54,15 @@ struct AgentPageView: View {
                 }
                 .animation(reduced ? nil : .spring(duration: 0.38, bounce: 0.20), value: stage)
                 .overlay(alignment: .bottom) {
-                    if let arrival = flight.arrived, let receipt = flight.receipt {
-                        DispatchToast(receipt: receipt, date: arrival) {
+                    if flight.arrived, let receipt = flight.receipt {
+                        DispatchToast(receipt: receipt) {
                             flight.clear()
                             model.navigate(.pipeline, id: receipt.taskID.isEmpty ? "" : "work:" + receipt.taskID)
                         }
                         .padding(.bottom, 28)
                     }
                 }
-                .animation(reduced ? nil : .easeOut(duration: 0.2), value: flight.arrived)
+                .animation(.easeOut(duration: 0.2), value: flight.arrived)
             }
         }
         .background(Theme.canvas)
@@ -91,6 +80,7 @@ private struct AgentHero: View {
     var body: some View {
         let phase: SpritePhase = state.floating ? .idle : state.dragging ? .dragHover : state.pose
         Button {
+            guard state.stage != .dispatched else { return }
             if state.floating {
                 state.panel?.hide()
                 state.panel = nil
