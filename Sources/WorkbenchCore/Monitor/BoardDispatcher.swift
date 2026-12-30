@@ -33,26 +33,31 @@ package struct BoardDispatcher: Sendable {
         if let data = try? Data(contentsOf: cfg),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let list = obj["targets"] as? [[String: Any]] {
-            let names = list.compactMap { item -> String? in
+            return list.compactMap { item -> String? in
                 guard (item["enabled"] as? Bool ?? true), let name = item["name"] as? String, !name.isEmpty else { return nil }
                 return name
             }
-            if !names.isEmpty { return names }
         }
         return ["线上主站", "客户集群"]
     }
 
     package func dispatchCollect(environments: [String], windows: [String], dryRun: Bool = false) throws -> BoardDispatchReceipt {
         let envs = environments.isEmpty ? Self.configuredEnvironments(profile: profile) : environments
+        guard !envs.isEmpty else { throw Problem("请先在监控配置中启用采集环境") }
         let title = "监控画板采集 · " + envs.joined(separator: "、")
         if dryRun { return BoardDispatchReceipt(mode: "dry-run", title: title, conversationID: "", taskID: "", runID: "dryrun") }
         let channel = try dispatchChannel()
-        let run = try BoardLedger(root: root).startRun(environments: envs, windows: windows,
-                                                       note: "等待 Antigravity 收集日志并绘制概念图")
+        let ledger = BoardLedger(root: root)
+        let run = try ledger.startRun(environments: envs, windows: windows, note: "等待 Antigravity 收集日志并绘制概念图")
         let prompt = collectPrompt(runID: run.id, environments: envs, windows: run.windows)
-        let mode = try sendToAntigravity(channel, title: title, prompt: prompt, kind: "collect",
-                                         pinID: "", runID: run.id, taskID: "")
-        return BoardDispatchReceipt(mode: mode, title: title, conversationID: "", taskID: "", runID: run.id)
+        do {
+            try sendToAntigravity(channel, title: title, prompt: prompt, kind: "collect",
+                                  pinID: "", runID: run.id, taskID: "")
+        } catch {
+            try ledger.finishRun(id: run.id, status: "failed", note: "采集任务未发出")
+            throw error
+        }
+        return BoardDispatchReceipt(mode: channel.mode, title: title, conversationID: "", taskID: "", runID: run.id)
     }
 
     package func dispatchExecute(pin: BoardPin, userNote: String = "", dryRun: Bool = false) throws -> BoardDispatchReceipt {
@@ -77,20 +82,29 @@ package struct BoardDispatcher: Sendable {
             ? "从监控画板直接采纳，跳过重复出图，正在对照源码评估并派发开发。"
             : "从监控画板采纳并附补充意见：\(trimmed)"
         update.media = pin.media
-        let event = try factory.append(update)
+        let event = try factory.append(update) { taskID in
+            let prompt = executePrompt(pin: pin, userNote: trimmed, taskID: taskID)
+            try sendToAntigravity(channel, title: title, prompt: prompt, kind: "execute",
+                                  pinID: pin.id, runID: "", taskID: taskID)
+        }
         let ledger = BoardLedger(root: root)
         _ = try ledger.update(pin.id) { item in
             item.status = .active
             item.userNote = trimmed
             item.linkedTaskID = event.taskID
         }
-        let prompt = executePrompt(pin: pin, userNote: trimmed, taskID: event.taskID)
-        let mode = try sendToAntigravity(channel, title: title, prompt: prompt, kind: "execute",
-                                         pinID: pin.id, runID: "", taskID: event.taskID)
-        return BoardDispatchReceipt(mode: mode, title: title, conversationID: "", taskID: event.taskID, runID: "")
+        return BoardDispatchReceipt(mode: channel.mode, title: title, conversationID: "", taskID: event.taskID, runID: "")
     }
 
-    private enum Channel { case bridge(URL), cli(URL) }
+    private enum Channel {
+        case bridge(URL), cli(URL)
+        var mode: String {
+            switch self {
+            case .bridge: "desktop-bridge"
+            case .cli: "agy-cli"
+            }
+        }
+    }
 
     // Resolve the destination once, before creating a run or a delivery task.
     private func dispatchChannel() throws -> Channel {
@@ -115,7 +129,7 @@ package struct BoardDispatcher: Sendable {
     }
 
     private func sendToAntigravity(_ channel: Channel, title: String, prompt: String, kind: String,
-                                   pinID: String, runID: String, taskID: String) throws -> String {
+                                   pinID: String, runID: String, taskID: String) throws {
         switch channel {
         case .bridge(let queueDir):
             let payload: [String: String] = [
@@ -125,8 +139,8 @@ package struct BoardDispatcher: Sendable {
             ]
             let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
             let file = queueDir.appending(path: payload["id"]! + ".json")
-            try PrivateFile.replace(file, with: data)
-            return "desktop-bridge"
+            do { try PrivateFile.replace(file, with: data) }
+            catch { throw Problem("无法写入派发队列，请检查目录权限和磁盘空间后重试。") }
         case .cli(let agy):
             let proc = Process()
             proc.executableURL = agy
@@ -134,8 +148,8 @@ package struct BoardDispatcher: Sendable {
             proc.standardInput = FileHandle.nullDevice
             proc.standardOutput = FileHandle.nullDevice
             proc.standardError = FileHandle.nullDevice
-            try proc.run()
-            return "agy-cli"
+            do { try proc.run() }
+            catch { throw Problem("无法启动 agy，" + error.localizedDescription) }
         }
     }
 

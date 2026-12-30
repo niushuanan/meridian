@@ -9,17 +9,30 @@ extension Binding where Value: CaseIterable & Equatable & Sendable {
     }
 }
 
-struct InsetSeg: View {
+struct InsetSeg<Separator: View>: View {
     let items: [String]
     @Binding var selected: Int
-    var counts: [Int?] = []
-    var compact = false
-    var itemWidth: CGFloat?
+    let counts: [Int?]
+    let compact: Bool
+    let itemWidth: CGFloat?
+    let separator: (Int) -> Separator
     @Namespace private var slider
     @Environment(\.accessibilityReduceMotion) private var reduced
+
+    init(items: [String], selected: Binding<Int>, counts: [Int?] = [], compact: Bool = false,
+         itemWidth: CGFloat? = nil, @ViewBuilder separator: @escaping (Int) -> Separator = { _ in EmptyView() }) {
+        self.items = items
+        _selected = selected
+        self.counts = counts
+        self.compact = compact
+        self.itemWidth = itemWidth
+        self.separator = separator
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             ForEach(items.indices, id: \.self) { i in
+                if i > 0 { separator(i) }
                 SegmentChoice(title: items[i], count: counts.indices.contains(i) ? counts[i] : nil,
                               active: i == selected, compact: compact, width: itemWidth) { selected = i }
                     .background {

@@ -15,6 +15,7 @@ extension Core {
         try require(!FileManager.default.fileExists(atPath: ledger.file.path), "Read-only query must not create DB")
 
         let now = BoardClock.date(from: "2026-12-29")!
+        try checkInspectionScope(BoardLedger(root: dir.appending(path: "dates")), now: now)
         var fe = BoardPinInput()
         fe.title = "对话长任务等待缺乏阶段提示"
         fe.environment = "客户集群"
@@ -86,27 +87,78 @@ extension Core {
         let payload = try object(Data(contentsOf: files[0]))
         try require(payload?.text("runId") == runID && payload?.text("prompt").contains(BoardRun.yesterday) == true,
                     "Queued prompt and ledger run disagree")
+        let execution = try dispatcher.dispatchExecute(pin: savedFE, userNote: "保留原稿")
+        let accepted = try ledger.pin(id: savedFE.id)
+        try require(accepted?.linkedTaskID == execution.taskID && accepted?.status == .active &&
+                    accepted?.userNote == "保留原稿" && !execution.taskID.isEmpty, "Successful retry lost the link or note")
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
         try require(Message.destination(URL(string: "meridian://board?id=abc")!)?.id == "pin:abc", "URL routes pin")
-        print("PASS Board · legacy SQLite, positions, chips, brief, progress, offline dispatch and isolated queue")
+        print("PASS Board · legacy SQLite, positions, chips, brief, inspection scope, delivery states and dispatch rollback")
     }
 
     private func checkUnavailableDispatch(in root: URL, pin: BoardPin) throws {
         // The private profile has neither a bridge heartbeat nor an agy binary.
         let dispatcher = BoardDispatcher(profile: root, root: root, workspace: root.path)
         let board = BoardLedger(root: root)
-        var failures = [String]()
-        do { _ = try dispatcher.dispatchCollect(environments: [pin.environment], windows: []) }
-        catch { failures.append(error.localizedDescription) }
-        do { _ = try dispatcher.dispatchExecute(pin: pin, userNote: "保留原稿") }
-        catch { failures.append(error.localizedDescription) }
+        func attemptBoth() -> [String] {
+            var errors = [String]()
+            do { _ = try dispatcher.dispatchCollect(environments: [pin.environment], windows: []) }
+            catch { errors.append(error.localizedDescription) }
+            do { _ = try dispatcher.dispatchExecute(pin: pin, userNote: "保留原稿") }
+            catch { errors.append(error.localizedDescription) }
+            return errors
+        }
+        let failures = attemptBoth()
         try require(failures.count == 2 && failures.allSatisfy { $0.contains("派发桥") && $0.contains("agy") },
                     "Missing dispatch channel must give an actionable error on both paths")
         try require(try board.runs().isEmpty, "Unavailable collection left a running inspection")
         try require(try board.pin(id: pin.id) == pin, "Unavailable execution changed the pin or note")
         try require(!FileManager.default.fileExists(atPath: FactoryLedger(root: root).file.path),
                     "Unavailable execution created a delivery ledger")
+
+        // Pass the executable check, then fail at process launch without starting an external client.
+        let agy = root.appending(path: ".local/bin/agy")
+        try FileManager.default.createDirectory(at: agy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/missing-meridian-test-interpreter\n".utf8).write(to: agy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
+        let launch = attemptBoth()
+        try require(launch.count == 2 && launch.allSatisfy { $0.contains("无法启动 agy") },
+                    "Expected a launch failure after dispatch preflight")
+
+        // A writable directory without search permission still rejects creation of a queue file.
+        let bridge = root.appending(path: ".gemini/config/meridian-monitor")
+        let queue = bridge.appending(path: "queue")
+        try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true)
+        try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: queue.path)
+        let write = attemptBoth()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: queue.path)
+        try require(write.count == 2 && write.allSatisfy { $0.contains("无法写入派发队列") },
+                    "Expected a queue write failure after dispatch preflight")
+        let runs = try board.runs()
+        try require(runs.count == 2 && runs.allSatisfy { $0.status == "failed" && $0.finishedAt != nil },
+                    "A failed dispatch left a running inspection")
+        try require(try board.pin(id: pin.id) == pin && FactoryLedger(root: root).histories().isEmpty,
+                    "A failed dispatch changed the review or created a delivery")
+    }
+
+    private func checkInspectionScope(_ ledger: BoardLedger, now: Date) throws {
+        let old = try ledger.startRun(environments: ["主站"], windows: [], now: now.addingTimeInterval(-10 * 86400))
+        try ledger.finishRun(id: old.id, status: "failed")
+        let yesterday = try ledger.startRun(environments: ["主站", "客户机"], windows: [], now: now.addingTimeInterval(-86400))
+        try ledger.finishRun(id: yesterday.id, status: "failed")
+        let retry = try ledger.startRun(environments: ["客户机"], windows: [], now: now.addingTimeInterval(-86300))
+        try ledger.finishRun(id: retry.id)
+        let active = try ledger.startRun(environments: ["客户机"], windows: [], now: now)
+        let runs = try ledger.canvasRuns(since: "2026-12-23", day: old.day)
+        let snap = BoardSnapshot(pins: [], runs: runs, now: now)
+        try require(snap.inspection(day: old.day, environment: "")?.id == old.id, "Missing historical inspection")
+        try require(snap.inspection(day: snap.today, environment: "主站") == nil, "Another environment leaked")
+        try require(snap.inspection(day: yesterday.day, environment: "客户机")?.id == retry.id, "Retry did not clear failure")
+        try require(snap.inspection(day: yesterday.day, environment: "")?.id == yesterday.id, "Partial retry hid failure")
+        try require(snap.inspection(day: nil, environment: "")?.id == active.id &&
+                    snap.inspection(day: nil, environment: "主站")?.id == yesterday.id, "Weekly scope or priority")
     }
 
     private func checkBoardPlacement() throws {
@@ -187,12 +239,16 @@ extension Core {
         let first = try factory.append(update)
         update.id = first.taskID
         update.progress = 65
-        try factory.append(update)
         var linked = pin
         linked.linkedTaskID = first.taskID
         linked.status = .active
-        let events = try factory.latest(for: [first.taskID])
-        let snap = BoardSnapshot(pins: [linked], runs: [], latest: events, now: now)
-        try require(events.count == 1 && snap.entries.first?.deliveryLabel == "处理中 65%", "Wrong linked progress")
+        for (state, label) in [(WorkState.needsYou, "等你拍板"), (.blocked, "卡住了"), (.paused, "已暂停"),
+                               (.working, "处理中 65%"), (.done, "已完成")] {
+            update.state = state
+            try factory.append(update)
+            let events = try factory.latest(for: [first.taskID])
+            let snap = BoardSnapshot(pins: [linked], runs: [], latest: events, now: now)
+            try require(events.count == 1 && snap.entries.first?.deliveryLabel == label, "Wrong linked label for \(state)")
+        }
     }
 }

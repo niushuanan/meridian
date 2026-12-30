@@ -21,7 +21,14 @@ import WorkbenchCore
     @ObservationIgnored private var requestedPin: String?
     @ObservationIgnored private var visible = false
     private var initialBadge: Int?
-    var snapshot: BoardSnapshot
+    var snapshot: BoardSnapshot {
+        didSet {
+            let available = snapshot.configuredEnvironments
+            guard available != oldValue.configuredEnvironments else { return }
+            let kept = collectEnvs.filter(available.contains)
+            collectEnvs = kept.isEmpty ? available : kept
+        }
+    }
     var selectedDay: String?
     var environment = "" {
         didSet {
@@ -134,7 +141,8 @@ import WorkbenchCore
         let pins = try ledger.canvasPins(since: week, day: selected, memories: memories)
         let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
         let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
-        return try BoardSnapshot(pins: pins, runs: ledger.runs(), latest: factory.latest(for: ids),
+        return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
+                                 latest: factory.latest(for: ids),
                                  seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
                                  configuredEnvironments: envs, now: now)
     }
@@ -156,6 +164,13 @@ import WorkbenchCore
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
         if tool == .memories { reload() }
+        if tool == .collector { refreshTargets() }
+    }
+
+    private func refreshTargets() {
+        guard let profile else { return }
+        let names = BoardDispatcher.configuredEnvironments(profile: profile)
+        if names != snapshot.configuredEnvironments { snapshot.configuredEnvironments = names }
     }
 
     func selectDay(_ day: String?) {
@@ -218,6 +233,7 @@ import WorkbenchCore
     }
 
     func execute(_ pin: BoardPin, note: String = "") {
+        guard reviews.last?.id == pin.id else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if let dispatcher {
@@ -238,6 +254,7 @@ import WorkbenchCore
     }
 
     func decline(_ pin: BoardPin, reason: String) {
+        guard reviews.last?.id == pin.id else { return }
         do {
             try update(pin.id) {
                 $0.status = .declined
@@ -259,9 +276,14 @@ import WorkbenchCore
     }
 
     func triggerCollect() {
+        refreshTargets()
         var windows = collectWindows
         let custom = customWindow.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { windows.append(custom) }
+        guard !snapshot.configuredEnvironments.isEmpty else {
+            flash("请先在监控配置中启用采集环境", isError: true)
+            return
+        }
         guard !collectEnvs.isEmpty, !windows.isEmpty else {
             flash("请至少选择一个环境和一个时段", isError: true)
             return

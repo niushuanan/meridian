@@ -9,7 +9,7 @@ struct BoardCanvasView: View {
     var body: some View {
         GeometryReader { area in
             let entries = state.canvasEntries
-            let running = state.snapshot.runs.contains { $0.status == "running" }
+            let run = state.snapshot.inspection(day: state.selectedDay, environment: state.environment)
             ZStack(alignment: .bottom) {
                 BoardPalette.canvas.overlay {
                     Canvas { context, size in
@@ -22,13 +22,13 @@ struct BoardCanvasView: View {
                         context.fill(grid, with: .color(Theme.control.opacity(0.12)))
                     }.allowsHitTesting(false)
                 }
-                if state.briefOpen || running || !entries.isEmpty {
+                if state.briefOpen || !entries.isEmpty || run?.status == "running" || run?.status == "failed" {
                     ScrollView(.vertical) {
                         ZStack(alignment: .topLeading) {
                             if !state.briefOpen {
                                 BoardCards(state: state, entries: entries, viewport: area.size)
                             }
-                            anchor(running: running).padding(.leading, 26).padding(.top, 24)
+                            anchor(run).padding(.leading, 26).padding(.top, 24)
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
@@ -43,19 +43,23 @@ struct BoardCanvasView: View {
         }
     }
 
-    private func anchor(running: Bool) -> some View {
-        let status = workspace.agentName + " · " + (running ? "正在巡检…" : inspectionStatus)
+    private func anchor(_ run: BoardRun?) -> some View {
+        let status = workspace.agentName + " · " + inspectionStatus(run)
+        let failed = run?.status == "failed"
         return HStack(spacing: 9) {
             SpriteView(size: 24, poster: 0)
             Text(status).ui(13, .regular, Theme.muted).lineLimit(1).scrollTargetFrame(status)
+            if failed {
+                ActionButton("选时段补采", icon: "plus", kind: .outline, height: 26) { state.toggle(.collector) }
+            }
         }
-        .controlID(running ? "board-inspecting" : "board-anchor")
+        .controlID(failed ? "board-failed" : run?.status == "running" ? "board-inspecting" : "board-anchor")
     }
 
-    private var inspectionStatus: String {
-        guard let run = state.snapshot.runs.first(where: { $0.day == (state.selectedDay ?? state.snapshot.today) })
-        else { return "自动守护中" }
-        if run.status == "failed" { return "巡检未完成" }
+    private func inspectionStatus(_ run: BoardRun?) -> String {
+        guard let run else { return "自动守护中" }
+        if run.status == "running" { return "正在巡检…" }
+        if run.status == "failed" { return "巡检失败" }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = BoardClock.zone
         let time = calendar.dateComponents([.hour, .minute], from: run.finishedAt ?? run.startedAt)
@@ -107,10 +111,14 @@ private struct BoardDates: View {
             ActionButton("", icon: "chevron.left") {
                 state.selectDay(BoardClock.shifted(day, by: -1))
             }.controlLabel("前一天")
-            InsetSeg(items: titles, selected: selection)
-            ActionButton("", icon: "chevron.right") {
-                state.selectDay(BoardClock.shifted(day, by: 1))
-            }.controlLabel("后一天").disabled(day >= today)
+            InsetSeg(items: titles, selected: selection) { index in
+                if index == days.count {
+                    ActionButton("", icon: "chevron.right") {
+                        state.selectDay(BoardClock.shifted(day, by: 1))
+                    }.controlLabel("后一天").disabled(day >= today)
+                    Hairline(axis: .vertical, color: Theme.line).frame(height: 14).padding(.horizontal, 5)
+                }
+            }
         }
         .padding(5).insetWell(radius: 11, color: Theme.pill)
         .hairline(radius: 11).controlID("board-dates")

@@ -63,6 +63,13 @@ package struct BoardLedger: Sendable {
         return try db.decodeRows("SELECT body FROM runs ORDER BY started DESC LIMIT \(max(1, limit))", [], as: BoardRun.self)
     }
 
+    package func canvasRuns(since start: String, day: String) throws -> [BoardRun] {
+        guard exists else { return [] }
+        let db = try BoardDB(file, writing: false)
+        return try db.decodeRows("SELECT body FROM runs WHERE day >= ? OR day = ? ORDER BY started DESC",
+                                 [start, day], as: BoardRun.self)
+    }
+
     package func meta(_ key: String) throws -> String? {
         guard exists else { return nil }
         let db = try BoardDB(file, writing: false)

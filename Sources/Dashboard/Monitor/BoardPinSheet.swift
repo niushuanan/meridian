@@ -133,7 +133,8 @@ struct BoardPinSheet: View {
                         .controlID("board-logs-" + pin.id)
                 }
             }
-            if let decision {
+            // Keep the draft with its sheet, but only mount the front sheet's field editor.
+            if let decision, state.reviews.last?.id == pin.id {
                 let note = decision == .note
                 HStack(spacing: 8) {
                     WorkbenchTextField(note ? "写下补充意见" : "写下原因，方便下次巡检避开（可选）",
@@ -142,6 +143,7 @@ struct BoardPinSheet: View {
                     ActionButton(note ? "补充并执行" : "确认不同意", kind: note ? .primary : .remove,
                                  action: submit).controlID("board-confirm-" + pin.id)
                 }
+                .transition(.identity) // A fading field can retain AppKit focus when its sheet moves behind another.
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 13)

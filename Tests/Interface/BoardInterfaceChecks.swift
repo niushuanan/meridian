@@ -44,6 +44,9 @@ extension InterfaceChecks {
         try require(model.page == .board && state.briefOpen, "New findings should open the brief")
         try await Capture.click(window, "前一天")
         try require(Capture.frame(window, "board-quiet") != nil, "Today's brief obscured another day")
+        let forward = try headerFrame(window, "后一天")
+        try require(try headerFrame(window, "12月30日 今天").maxX <= forward.minX &&
+                    forward.maxX <= headerFrame(window, "近 7 天").minX, "Forward arrow must separate dates from the week")
         try await Capture.click(window, "后一天")
         try require(state.briefOpen, "Browsing a different day dismissed today's brief")
         let brief = try headerFrame(window, "board-brief-card")
@@ -55,10 +58,24 @@ extension InterfaceChecks {
                     first.intersects(top) && top.minY > first.minY + 35, "Unusable review stack \(brief), \(first), \(top)")
         try snap("board-01-brief-reviews")
         try await Capture.focusForGesture(window)
+        try await Capture.click(window, "board-note-polling")
+        guard let editor = window.firstResponder as? NSTextView else { throw Problem("Missing review editor") }
+        let draft = "切回前台时，先同步一次任务进度"
+        editor.selectAll(nil)
+        editor.insertText(draft, replacementRange: editor.selectedRange())
+        try await Capture.settle(window)
+        try await Capture.focusForGesture(window)
+        try require((window.firstResponder as? NSTextView)?.string == draft, "Missing draft before switching sheets")
+        try snap("board-07-edit")
         let title = try headerFrame(window, "board-sheet-title-covers")
         try await Capture.click(window, "board-sheet-title-covers")
         try require(state.reviews.last?.id == "covers",
                     "Review at \(title) not raised on click, stack \(state.reviews), window key \(window.isKeyWindow)")
+        try require((window.firstResponder as? NSTextView)?.isFieldEditor != true, "Background sheet kept keyboard focus")
+        NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
+        try await Capture.settle(window)
+        try require(state.reviews.count == 2 && state.canvasEntries.contains { $0.id == "polling" && $0.status == .unread },
+                    "Return submitted a background decision")
         let start = try Capture.center(window, "board-sheet-title-covers")
         try await Capture.drag(window, from: start, to: .init(x: start.x - 18, y: start.y + 24))
         let moved = try headerFrame(window, "board-sheet-covers")
@@ -66,7 +83,11 @@ extension InterfaceChecks {
                     "Dragging a title did not move only that sheet")
         try await esc()
         try require(state.reviews.map(\.id) == ["polling"] && state.briefOpen, "Escape must close the top review only")
-        try await Capture.click(window, "board-close-polling")
+        try require((window.firstResponder as? NSTextView)?.string == draft, "Raising the sheet lost its draft")
+        try await esc()
+        try require(state.reviews.last?.id == "polling" && Capture.frame(window, "board-confirm-polling") == nil,
+                    "First Escape must exit editing without closing the review")
+        try await esc()
         try require(state.briefOpen && state.reviews.isEmpty, "Closing a review also closed the brief")
         try await Capture.click(window, "收起看画布")
         try require(!state.briefOpen && !state.snapshot.shouldShowWelcome, "Brief dismissal did not persist")
@@ -74,6 +95,7 @@ extension InterfaceChecks {
         try require(frames.count == 6 && frames[0].minY != frames[1].minY && frames[0].width != frames[4].width,
                     "Expected six staggered cards with different widths")
         try require(state.canvasEntries[4].deliveryLabel == "处理中 65%", "Missing linked task progress")
+        try await Capture.focusForGesture(window)
         try snap("board-02-canvas")
         try await Capture.click(window, "board-flow-review")
         try require(model.page == .pipeline && model.delivery.inspected?.id == "work-1" && state.reviews.isEmpty,
@@ -89,8 +111,18 @@ extension InterfaceChecks {
         let origin = try Capture.center(window, "board-pin-covers")
         let destination = try Capture.center(window, "board-pin-polling")
         try await Capture.drag(window, from: origin, to: destination)
-        try require(state.canvasEntries[0].pin.posX > 0 && state.reviews.isEmpty, "Drag became a click or lost position")
+        let saved = state.canvasEntries[0].pin
+        try require(saved.posX > 0 && state.reviews.isEmpty, "Drag became a click or lost position")
+        // Measure the saved landing position, not an intermediate frame of the spring.
+        let x = (window.frame.width - Theme.sidebarWidth) * saved.posX - frames[0].width / 2
+        let y = (window.frame.height - Theme.headerHeight) * saved.posY - frames[0].height / 2
+        let landing = CGPoint(x: Theme.sidebarWidth + x.rounded(), y: Theme.headerHeight + y.rounded())
+        let deadline = ContinuousClock.now + .seconds(1)
+        while Capture.frame(window, "board-pin-covers")?.origin != landing, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(16))
+        }
         let dropped = try cards()
+        try require(dropped[0].origin == landing, "Drop did not reach \(landing), got \(dropped[0].origin)")
         try require(dropped[0] != frames[0] && dropped[1] == frames[1], "Drop moved a neighbor or did not move")
         try snap("board-03-dropped")
 
@@ -109,7 +141,22 @@ extension InterfaceChecks {
         try require(state.reviews.count == 3 && state.briefOpen, "Cannot open three reviews continuously")
         try await Capture.click(window, "board-brief-covers")
         try require(state.reviews.last?.id == "covers" && state.reviews.count == 3, "Duplicate on reselect")
-        for _ in 0..<3 { try await esc() }
+        try await Capture.click(window, "board-decline-covers")
+        guard let pending = state.canvasEntries.first(where: { $0.id == "covers" })?.pin,
+              (window.firstResponder as? NSTextView)?.isFieldEditor == true else { throw Problem("Missing decline editor") }
+        model.navigate(.board, id: "pin:tunnel")
+        try await Capture.settle(window)
+        try require(state.reviews.last?.id == "tunnel" && (window.firstResponder as? NSTextView)?.isFieldEditor != true,
+                    "Deep link left the background editor active")
+        // A late callback from either action must be rejected even after the field has lost focus.
+        state.execute(pending, note: "补充意见")
+        state.decline(pending, reason: "保留原方案")
+        try require(state.canvasEntries.first { $0.id == pending.id }?.pin == pending, "Accepted a background decision")
+        try await esc()
+        try await esc()
+        try require(state.reviews.last?.id == "covers" && Capture.frame(window, "board-confirm-covers") == nil,
+                    "Escape did not cancel decline editing first")
+        for _ in 0..<2 { try await esc() }
         try require(state.reviews.isEmpty && state.briefOpen, "Last Escape dismissed the brief")
         try await Capture.click(window, "关闭早报")
 
@@ -120,8 +167,18 @@ extension InterfaceChecks {
         try await Capture.click(window, ["board-collect-trigger", "board-collect-submit"])
         try require(state.tool == nil && state.snapshot.runs.first?.status == "running" &&
                     Capture.frame(window, "board-inspecting") != nil, "Collection lost the in-place running state")
+        try await Capture.click(window, "前一天")
+        try require(Capture.frame(window, "board-quiet") != nil, "Today's inspection leaked into yesterday")
+        let failed = BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"], windows: [], status: "failed")
+        state.snapshot.runs.append(failed)
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
+                    "An empty failed inspection appeared healthy")
+        state.environment = "Linlee 客户机"
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-quiet") != nil, "Failure leaked into another environment")
         try await checkBoardActivity(window)
-        print("PASS Board UI · brief, stacked draggable reviews, collision-free canvas, delivery, dates, filters and media")
+        print("PASS Board UI · review focus, drafts, Escape, canvas, delivery, dates, inspections, targets and media")
     }
 
     private func checkBoardScroll(_ state: BoardState, _ window: NSWindow, date: Date,
@@ -172,6 +229,10 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(try ledger.pin(id: saved.id)?.posY == 1.4, "Dropped position did not reach SQLite")
         live.setVisible(false)
+        let config = root.appending(path: ".gemini/config/meridian-monitor")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let targets = config.appending(path: "targets.json")
+        try Data(#"{"targets":[{"name":"线上主站"},{"name":"客户集群","enabled":false},{"name":"新站"}]}"#.utf8).write(to: targets)
         input.title = "根盘空间不足"
         try ledger.add(input)
         try await Capture.settle(window)
@@ -179,10 +240,21 @@ extension InterfaceChecks {
         live.setVisible(true)
         try await Capture.settle(window)
         try require(live.canvasEntries.count == 2 && !live.briefOpen, "Re-entry lost data or repeated the brief")
+        try require(live.collectEnvs == ["线上主站"], "Refresh lost a valid selection or kept a disabled target")
         input.title = "缺少阶段提示"
         try ledger.add(input)
         try await Capture.settle(window)
         try require(live.canvasEntries.count == 3, "Visible board did not resume updates")
+        live.toggle(.collector)
+        try Data().write(to: config.appending(path: "dispatch-bridge.alive"))
+        try Data(#"{"targets":[{"name":"线上主站","enabled":false},{"name":"新站"}]}"#.utf8).write(to: targets)
+        live.triggerCollect()
+        try require(try ledger.runs().first?.environments == ["新站"] && live.collectEnvs == ["新站"],
+                    "Submission failed to pick valid targets after the last selection was disabled")
+        try Data(#"{"targets":[{"name":"新站","enabled":false}]}"#.utf8).write(to: targets)
+        live.triggerCollect()
+        try require(try ledger.runs().count == 1 && live.collectEnvs.isEmpty && live.noticeError,
+                    "An empty configuration dispatched disabled targets")
     }
 
     // Each canvas card uses a zero-distance drag even for a single click.

@@ -5,12 +5,13 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
     package var id: String { pin.id }
     package var pin: BoardPin
     package var progress: Int?
-    package var completed = false
-    package var status: BoardPinStatus { completed ? .done : pin.status }
+    package var workState: WorkState?
+    package var status: BoardPinStatus { workState == .done ? .done : pin.status }
 
     package var deliveryLabel: String? {
         guard !pin.linkedTaskID.isEmpty, status == .active || status == .done else { return nil }
         if status == .done { return "已完成" }
+        if let workState, workState != .working { return workState.label }
         return progress.map { "处理中 \($0)%" } ?? "处理中"
     }
 
@@ -41,7 +42,7 @@ package struct BoardSnapshot: Equatable, Sendable {
     package var entries: [BoardPinEntry]
     package var runs: [BoardRun]
     package var seenWelcomeDay: String
-    package let configuredEnvironments: [String]
+    package var configuredEnvironments: [String]
 
     package init(pins: [BoardPin], runs: [BoardRun], latest: [WorkEvent] = [],
                  seenWelcomeDay: String = "", configuredEnvironments: [String] = [],
@@ -58,7 +59,7 @@ package struct BoardSnapshot: Equatable, Sendable {
             return $0.id < $1.id
         }.map { pin in
             let event = pin.linkedTaskID.isEmpty ? nil : latest.first { $0.taskID == pin.linkedTaskID }
-            return BoardPinEntry(pin: pin, progress: event?.progress, completed: event?.state == .done)
+            return BoardPinEntry(pin: pin, progress: event?.progress, workState: event?.state)
         }
     }
 
@@ -83,12 +84,36 @@ package struct BoardSnapshot: Equatable, Sendable {
         return (0..<5).map { BoardClock.shifted(first, by: $0) }
     }
 
+    private func includes(_ date: String, day: String?) -> Bool {
+        if let day { return date == day }
+        return date >= weekStart && date <= today
+    }
+
     package func canvasEntries(day: String?, environment: String) -> [BoardPinEntry] {
         entries.filter { entry in
             let pin = entry.pin
-            guard entry.status != .declined, environment.isEmpty || pin.environment == environment else { return false }
-            if let day { return pin.day == day }
-            return pin.day >= weekStart && pin.day <= today
+            return entry.status != .declined && (environment.isEmpty || pin.environment == environment)
+                && includes(pin.day, day: day)
         }
+    }
+
+    package func inspection(day: String?, environment: String) -> BoardRun? {
+        var latest: BoardRun?
+        var failure: BoardRun?
+        var completed = [String: [String]]()
+        // Newest first. A successful retry clears a failure only for the same day and environment.
+        for run in runs where includes(run.day, day: day) {
+            guard environment.isEmpty || run.environments.contains(environment) else { continue }
+            if run.status == "running" { return run }
+            if latest == nil { latest = run }
+            if failure != nil { continue }
+            if run.status == "done" {
+                completed[run.day, default: []].append(contentsOf: run.environments)
+            } else if run.status == "failed" {
+                let targets = environment.isEmpty ? run.environments : [environment]
+                if targets.contains(where: { completed[run.day]?.contains($0) != true }) { failure = run }
+            }
+        }
+        return failure ?? latest
     }
 }

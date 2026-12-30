@@ -310,8 +310,8 @@ import MenuPanel
             if page == .token && token.filtersOpen { token.filtersOpen = false; return true }
         }
         if page == .board {
-            let typing = event.window?.firstResponder is NSTextView
-            if !typing || event.keyCode == 53 { return board.shortcut(event) }
+            if board.tool == nil, (event.window?.firstResponder as? NSTextView)?.isFieldEditor == true { return false }
+            return board.shortcut(event)
         }
         if page == .pipeline {
             let typing = event.window?.firstResponder is NSTextView
