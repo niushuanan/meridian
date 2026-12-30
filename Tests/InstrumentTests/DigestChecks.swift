@@ -12,6 +12,14 @@ extension Core {
         equal(DigestWindow(.week, now: now, timeZone: zone).stamp(
             DigestWindow(.week, now: now, timeZone: zone).start), "12/21")
         equal(DigestWindow(.month, now: now, offset: -1, timeZone: zone).key, "month-2026-11")
+        let firstDay = Calendar(identifier: .iso8601).date(byAdding: .day, value: -2, to: now)!
+        equal(DigestWindow.minimumOffset(.day, now: now, earliest: nil, timeZone: zone), 0)
+        equal(DigestWindow.minimumOffset(.day, now: now, earliest: firstDay, timeZone: zone), -2)
+        equal(DigestWindow.minimumOffset(.week, now: now, earliest: firstDay, timeZone: zone), 0)
+        equal(DigestWindow.minimumOffset(.month, now: now, earliest: firstDay, timeZone: zone), 0)
+        equal(day.canRetreat(earliest: nil), false)
+        equal(day.canRetreat(earliest: firstDay), true)
+        equal(day.shifted(by: -2).canRetreat(earliest: firstDay), false)
         var question = request
         question.state = .needsYou
         question.ask = "试点门店定下来了吗？"

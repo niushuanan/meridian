@@ -124,6 +124,7 @@ package struct FactorySnapshot: Sendable {
     package let tasks: [WorkItem]
     package let projects: [String]
     package let feed: [WorkEvent]
+    package var earliestDate: Date? { feed.last?.date }
     private var file: FileStamp?
     private var sequence: Int64 = 0
     // Keep the original project spellings for future aliases. Unchanged arrays share WorkItem storage.

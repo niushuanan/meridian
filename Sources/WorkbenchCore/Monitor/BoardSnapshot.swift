@@ -38,7 +38,7 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
 }
 
 package struct BoardSnapshot: Equatable, Sendable {
-    package let today, weekStart: String
+    package let today, weekStart, earliestDay: String
     package var entries: [BoardPinEntry]
     package var runs: [BoardRun]
     package var seenWelcomeDay: String
@@ -46,9 +46,13 @@ package struct BoardSnapshot: Equatable, Sendable {
 
     package init(pins: [BoardPin], runs: [BoardRun], latest: [WorkEvent] = [],
                  seenWelcomeDay: String = "", configuredEnvironments: [String] = [],
-                 now: Date = Date()) {
-        today = BoardClock.dayKey(now)
-        weekStart = BoardClock.shifted(today, by: -6)
+                 earliestDay: String? = nil, now: Date = Date()) {
+        let current = BoardClock.dayKey(now)
+        today = current
+        weekStart = BoardClock.shifted(current, by: -6)
+        let first = ([earliestDay].compactMap { $0 } + pins.map(\.day) + runs.map(\.day))
+            .filter { !$0.isEmpty }.min()
+        self.earliestDay = first.map { min($0, current) } ?? current
         self.runs = runs
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
@@ -79,9 +83,18 @@ package struct BoardSnapshot: Equatable, Sendable {
         return list
     }
 
-    package func recentDays(including selected: String) -> [String] {
-        let first = min(selected, BoardClock.shifted(today, by: -4))
-        return (0..<5).map { BoardClock.shifted(first, by: $0) }
+    package var hasHistory: Bool { earliestDay < today }
+
+    package var historyDays: [String] {
+        var result = [today]
+        var cursor = today
+        while cursor > earliestDay, result.count < 366 {
+            let previous = BoardClock.shifted(cursor, by: -1)
+            if previous >= cursor { break }
+            result.append(previous)
+            cursor = previous
+        }
+        return result
     }
 
     private func includes(_ date: String, day: String?) -> Bool {

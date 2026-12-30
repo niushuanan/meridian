@@ -123,6 +123,12 @@ extension InterfaceChecks {
         try await click("列表")
         model.accounts.list = Scenes.relayAccounts(proxy: true)
         try await Capture.settle(window)
+        for col in 1...3 {
+            let official = try headerFrame(window, "accounts-col-\(col)")
+            let relay = try headerFrame(window, "relay-col-\(col)")
+            try require(abs(official.minX - relay.minX) <= 0.5 && abs(official.width - relay.width) <= 0.5,
+                        "Account and relay column \(col) misaligned: \(official) vs \(relay)")
+        }
         try await checkAutoSwitchPanel(controller)
         let relayBefore = Capture.frame(window, "relay-limix")
         try await click("relay-limix")
@@ -173,8 +179,12 @@ extension InterfaceChecks {
                 try await click("上一期")
                 try require(model.delivery.summaryWindow.granularity == .week && model.delivery.offset == -1,
                             "Weekly history")
+                try await click("上一期")
+                try require(model.delivery.offset == -1 && !model.delivery.canRetreatSummary,
+                            "Digest retreated before earliest delivery")
                 try await click("本月")
-                try require(model.delivery.summaryWindow.granularity == .month && model.delivery.offset == 0,
+                try require(model.delivery.summaryWindow.granularity == .month && model.delivery.offset == 0 &&
+                            !model.delivery.canRetreatSummary,
                             "Month retained another period's offset")
             }
         }

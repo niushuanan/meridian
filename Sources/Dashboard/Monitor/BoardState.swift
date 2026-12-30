@@ -23,6 +23,11 @@ import WorkbenchCore
     private var initialBadge: Int?
     var snapshot: BoardSnapshot {
         didSet {
+            if let day = selectedDay, day < snapshot.earliestDay || day > snapshot.today {
+                selectedDay = snapshot.today
+            } else if selectedDay == nil && !snapshot.hasHistory {
+                selectedDay = snapshot.today
+            }
             let available = snapshot.configuredEnvironments
             guard available != oldValue.configuredEnvironments else { return }
             let kept = collectEnvs.filter(available.contains)
@@ -144,7 +149,8 @@ import WorkbenchCore
         return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
                                  latest: factory.latest(for: ids),
                                  seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
-                                 configuredEnvironments: envs, now: now)
+                                 configuredEnvironments: envs,
+                                 earliestDay: ledger.earliestDay(), now: now)
     }
 
     func showBrief() {
@@ -174,7 +180,8 @@ import WorkbenchCore
     }
 
     func selectDay(_ day: String?) {
-        if let day, day > snapshot.today { return }
+        if let day, day > snapshot.today || day < snapshot.earliestDay { return }
+        if day == nil && !snapshot.hasHistory { return }
         tool = nil
         guard day != selectedDay else { return }
         let wasOlder = selectedDay.map { $0 < snapshot.weekStart } ?? false

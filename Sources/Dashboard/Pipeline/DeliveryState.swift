@@ -29,6 +29,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             snapshotDirty = false
             summaryDirty = false
             if !project.isEmpty && !data.projects.contains(project) { project = projectName(project) }
+            if offset < minimumSummaryOffset { offset = minimumSummaryOffset }
             if let id = finishPrompt?.id { finishPrompt = activeTask(id) }
             if tab == .factory, layout == 0, !data.tasks.isEmpty {
                 let wasActive = oldValue.items(project: project).contains { $0.state != .done }
@@ -118,10 +119,26 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         feedRange == 2 ? .init(.day, now: now) : .rolling(hours: feedRange == 0 ? 1 : 3, now: now)
     }
     var elapsedThrough: Date { tab == .digest ? min(now, summaryWindow.end) : now }
+    var minimumSummaryOffset: Int {
+        let hours = DigestWindow.supportedHours
+        guard period >= hours.count else { return 0 }
+        let granularity = DigestGranularity.allCases[period - hours.count]
+        return DigestWindow.minimumOffset(granularity, now: now, earliest: data.earliestDate)
+    }
     var summaryWindow: DigestWindow {
         let hours = DigestWindow.supportedHours
         if period < hours.count { return .rolling(hours: hours[period], now: now) }
-        return .init(DigestGranularity.allCases[period - hours.count], now: now, offset: offset)
+        let clamped = max(minimumSummaryOffset, min(0, offset))
+        return .init(DigestGranularity.allCases[period - hours.count], now: now, offset: clamped)
+    }
+    var canRetreatSummary: Bool { summaryWindow.canRetreat(earliest: data.earliestDate) }
+    func retreatSummary() {
+        guard canRetreatSummary else { return }
+        offset = max(minimumSummaryOffset, offset - 1)
+    }
+    func advanceSummary() {
+        guard summaryWindow.canAdvance else { return }
+        offset = min(0, offset + 1)
     }
 
     func start() {

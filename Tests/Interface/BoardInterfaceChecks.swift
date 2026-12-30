@@ -30,10 +30,9 @@ extension InterfaceChecks {
         }
         func cards() throws -> [CGRect] {
             let frames = try state.canvasEntries.map { try headerFrame(window, "board-pin-" + $0.id) }
-            let bar = try headerFrame(window, "board-dates")
             for (i, card) in frames.enumerated() {
                 try require(card.minX >= Theme.sidebarWidth && card.maxX <= window.frame.width &&
-                            card.minY >= Theme.headerHeight && card.maxY < bar.minY, "Card outside canvas \(card)")
+                            card.minY >= Theme.headerHeight && card.maxY <= window.frame.height, "Card outside canvas \(card)")
                 for neighbor in frames.prefix(i) {
                     try require(!card.insetBy(dx: -18, dy: -18).intersects(neighbor), "Overlapping cards \(card) \(neighbor)")
                 }
@@ -42,14 +41,15 @@ extension InterfaceChecks {
         }
 
         try require(model.page == .board && state.briefOpen, "New findings should open the brief")
+        let dates = try headerFrame(window, "board-dates")
+        try require(dates.maxY <= Theme.headerHeight, "Board dates must live in the header: \(dates)")
         try await Capture.click(window, "前一天")
         try require(Capture.frame(window, "board-quiet") != nil, "Today's brief obscured another day")
         try await Capture.click(window, "board-quiet-sprite")
         try require(state.tool == nil && state.reviews.isEmpty, "Quiet sprite should stay inert on click")
-        let forward = try headerFrame(window, "后一天")
-        try require(try headerFrame(window, "12月30日 今天").maxX <= forward.minX &&
-                    forward.maxX <= headerFrame(window, "近 7 天").minX, "Forward arrow must separate dates from the week")
-        try await Capture.click(window, "后一天")
+        try await Capture.click(window, ["前一天", "前一天"])
+        try require(state.selectedDay == "2026-12-28", "Date arrow retreated past earliest day")
+        try await Capture.click(window, ["后一天", "后一天"])
         try require(state.briefOpen, "Browsing a different day dismissed today's brief")
         let brief = try headerFrame(window, "board-brief-card")
         try await Capture.click(window, ["board-brief-covers", "board-brief-polling"])
@@ -135,9 +135,13 @@ extension InterfaceChecks {
                     "Quiet-day collection failed")
         try snap("board-04-quiet-collect")
         try await esc()
-        try await Capture.click(window, "近 7 天")
+        try await Capture.click(window, "board-date-menu")
+        guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing board date list") }
+        try await Capture.click(window, x: list.midX, y: list.minY + 6 + 3.5 * SelectMetrics.row)
         try require(state.selectedDay == nil && state.canvasEntries.count == 7, "Week should include the older pin")
-        try await Capture.click(window, "12月30日 今天")
+        try await Capture.click(window, "board-date-menu")
+        guard let days = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing board date list") }
+        try await Capture.click(window, x: days.midX, y: days.minY + 6 + 0.5 * SelectMetrics.row)
         try require(try headerFrame(window, "board-pin-covers") == dropped[0], "Day switch lost saved drop")
         try await Capture.click(window, ["board-brief", "board-brief-covers", "board-brief-polling", "board-brief-tunnel"])
         try require(state.reviews.count == 3 && state.briefOpen, "Cannot open three reviews continuously")
@@ -197,8 +201,8 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try await Capture.scroll(window, at: "board-pin-many-0", dy: 4000)
         let last = try headerFrame(window, "board-pin-many-15")
-        let dates = try headerFrame(window, "board-dates")
-        try require(last.minY > Theme.headerHeight && last.maxY + 18 <= dates.minY, "Last card blocked by dates")
+        try require(Capture.frame(window, "board-dates") == nil && last.minY > Theme.headerHeight &&
+                    last.maxY <= window.frame.height, "Single-day dates shown or last card clipped")
         try snap("board-06-scrolled-compact")
         state.snapshot = original
         window.setContentSize(DashboardWindow.standard)

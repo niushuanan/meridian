@@ -18,9 +18,10 @@ struct DigestView: View {
                          selected: Binding(get: { state.period }, set: { state.period = $0; state.offset = 0 }))
                 Spacer(minLength: 8)
                 if window.rollingHours == nil {
-                    ActionButton("", icon: "chevron.left") { state.offset -= 1 }.controlLabel("上一期")
+                    ActionButton("", icon: "chevron.left", action: state.retreatSummary)
+                        .disabled(!state.canRetreatSummary).controlLabel("上一期")
                     Text(window.title()).ui(12.5, .medium).fixedSize()
-                    ActionButton("", icon: "chevron.right") { state.offset += 1 }
+                    ActionButton("", icon: "chevron.right", action: state.advanceSummary)
                         .disabled(!window.canAdvance).controlLabel("下一期")
                 }
             }.padding(.horizontal, 20).frame(height: 58).ruled()

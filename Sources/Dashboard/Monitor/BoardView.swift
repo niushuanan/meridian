@@ -12,8 +12,11 @@ struct BoardView: View {
                 ActionButton("早报", icon: "sun.max", kind: .outline, height: 26, action: state.showBrief)
                     .controlID("board-brief")
                 Spacer(minLength: 4)
+                if state.snapshot.hasHistory {
+                    BoardDateControl(state: state, compact: compact)
+                }
                 SelectMenu(value: state.environment, options: [SelectOption("", "全部环境")] +
-                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 135 : 190) {
+                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 126 : 190) {
                     state.environment = $0
                 }.controlID("board-env-filter")
                 ActionButton("已避坑", kind: state.tool == .memories ? .outline : .ghost) {
@@ -46,12 +49,42 @@ struct BoardView: View {
                     if !state.notice.isEmpty {
                         Text(state.notice).ui(12, .medium, state.noticeError ? Theme.failed : Theme.ink)
                             .padding(.horizontal, 14).padding(.vertical, 8)
-                            .floatingPanel(radius: 16).padding(.bottom, 66).allowsHitTesting(false)
+                            .floatingPanel(radius: 16).padding(.bottom, 24).allowsHitTesting(false)
                     }
                 }
             }
         }
         .background(Theme.canvas)
+    }
+}
+
+private struct BoardDateControl: View {
+    let state: BoardState
+    let compact: Bool
+
+    var body: some View {
+        let snap = state.snapshot
+        let day = state.selectedDay ?? snap.today
+        let canBack = state.selectedDay == nil ? snap.hasHistory : day > snap.earliestDay
+        let canForward = state.selectedDay != nil && day < snap.today
+        let options = snap.historyDays.map { date in
+            SelectOption(date, BoardClock.shortLabel(date, today: snap.today))
+        } + [SelectOption("", "近 7 天")]
+        let trigger = state.selectedDay.map {
+            compact ? BoardClock.compactLabel($0, today: snap.today) : BoardClock.shortLabel($0, today: snap.today)
+        } ?? "近 7 天"
+        HStack(spacing: 1) {
+            ActionButton("", icon: "chevron.left") {
+                state.selectDay(BoardClock.shifted(day, by: -1))
+            }.controlLabel("前一天").disabled(!canBack)
+            SelectMenu(value: state.selectedDay ?? "", options: options, maxWidth: compact ? 92 : 128,
+                       triggerTitle: trigger) { value in
+                state.selectDay(value.isEmpty ? nil : value)
+            }.controlID("board-date-menu")
+            ActionButton("", icon: "chevron.right") {
+                state.selectDay(BoardClock.shifted(day, by: 1))
+            }.controlLabel("后一天").disabled(!canForward)
+        }.controlID("board-dates")
     }
 }
 

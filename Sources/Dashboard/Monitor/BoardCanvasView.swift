@@ -37,7 +37,6 @@ struct BoardCanvasView: View {
                 } else {
                     BoardQuietState(state: state, width: area.size.width)
                 }
-                BoardDates(state: state).padding(.bottom, 18)
             }
         }
     }
@@ -110,7 +109,7 @@ private struct BoardQuietState: View {
             }
             .frame(width: min(370, width - 410), alignment: .leading)
             .padding(.trailing, collecting ? min(368, width - 396) : 0)
-            .padding(.bottom, 44).controlID("board-quiet")
+            .padding(.bottom, 16).controlID("board-quiet")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -123,37 +122,6 @@ private struct BoardQuietState: View {
         .onChange(of: state.tool) { _, tool in
             if tool != nil { pointer = nil; hovered = false }
         }
-    }
-}
-
-private struct BoardDates: View {
-    let state: BoardState
-
-    var body: some View {
-        let today = state.snapshot.today
-        let day = state.selectedDay ?? today
-        let days = state.snapshot.recentDays(including: day)
-        let titles = days.map { BoardClock.shortLabel($0, today: today) } + ["近 7 天"]
-        let selection = Binding<Int>(get: {
-            state.selectedDay.flatMap { days.firstIndex(of: $0) } ?? days.count
-        }, set: { index in
-            state.selectDay(index < days.count ? days[index] : nil)
-        })
-        HStack(spacing: 2) {
-            ActionButton("", icon: "chevron.left") {
-                state.selectDay(BoardClock.shifted(day, by: -1))
-            }.controlLabel("前一天")
-            InsetSeg(items: titles, selected: selection) { index in
-                if index == days.count {
-                    ActionButton("", icon: "chevron.right") {
-                        state.selectDay(BoardClock.shifted(day, by: 1))
-                    }.controlLabel("后一天").disabled(day >= today)
-                    Hairline(axis: .vertical, color: Theme.line).frame(height: 14).padding(.horizontal, 5)
-                }
-            }
-        }
-        .padding(5).insetWell(radius: 11, color: Theme.pill)
-        .hairline(radius: 11).controlID("board-dates")
     }
 }
 

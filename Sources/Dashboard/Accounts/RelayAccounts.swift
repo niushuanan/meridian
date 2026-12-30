@@ -36,10 +36,10 @@ struct RelayAccounts: View {
     let width: CGFloat
     @State private var hovered: String?
     private var routes: [RelayCard] { state.list.relays }
-    private var modelWidth: CGFloat { width >= 800 ? 220 : 156 }
-    private var usageWidth: CGFloat { width >= 800 ? 184 : 156 }
-    private var primaryWidth: CGFloat { width >= 800 ? 80 : 72 }
-    private var actionWidth: CGFloat { primaryWidth + 8 + 44 }
+    private var modelWidth: CGFloat { AccountTableLayout.firstDetail(width) }
+    private var usageWidth: CGFloat { AccountTableLayout.secondDetail(width) }
+    private var primaryWidth: CGFloat { AccountTableLayout.primaryAction(width) }
+    private var actionWidth: CGFloat { AccountTableLayout.status(width) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -146,12 +146,12 @@ struct RelayAccounts: View {
 
     private func row(_ route: RelayCard) -> some View {
         HStack(spacing: 0) {
-            RelayIdentity(route: route, active: route.id == state.list.activeRelayID).padding(.trailing, 8)
+            RelayIdentity(route: route, active: route.id == state.list.activeRelayID).padding(.trailing, 10)
             VStack(alignment: .leading, spacing: 4) {
                 Text(models(route)).ui(12, .regular, Theme.ink2)
                 Text(route.needsProxy ? "暂不支持直连" : "Responses 直连").ui(11.5, .regular, Theme.control)
-            }.padding(.trailing, 8).frame(width: modelWidth, alignment: .leading)
-            usage(route).padding(.trailing, 8).frame(width: usageWidth, alignment: .leading)
+            }.padding(.trailing, 12).frame(width: modelWidth, alignment: .leading)
+            usage(route).padding(.trailing, 12).frame(width: usageWidth, alignment: .leading)
             actions(route)
         }.padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 48)
     }
@@ -160,9 +160,9 @@ struct RelayAccounts: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text("中转渠道与接口").frame(maxWidth: .infinity, alignment: .leading)
-                Text("模型与协议").frame(width: modelWidth, alignment: .leading)
-                Text("使用说明").frame(width: usageWidth, alignment: .leading)
-                Text("状态").frame(width: actionWidth, alignment: .trailing)
+                Text("模型与协议").frame(width: modelWidth, alignment: .leading).controlID("relay-col-1")
+                Text("使用说明").frame(width: usageWidth, alignment: .leading).controlID("relay-col-2")
+                Text("状态").frame(width: actionWidth, alignment: .trailing).controlID("relay-col-3")
             }.ui(11.5, .medium, Theme.control).padding(.horizontal, 14).frame(height: 32)
                 .background(Theme.inset).ruled()
             ForEach(routes) { route in

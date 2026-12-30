@@ -57,19 +57,22 @@ struct AccountsView: View {
     }
 
     private func table(_ cards: [LoginCard]) -> some View {
-        VStack(spacing: 0) {
+        let first = AccountTableLayout.firstDetail(width)
+        let second = AccountTableLayout.secondDetail(width)
+        let status = AccountTableLayout.status(width)
+        return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Text("官方账号与订阅").frame(maxWidth: .infinity, alignment: .leading)
-                Text("5 小时窗口").frame(width: AccountQuota.width, alignment: .leading)
-                Text("7 天窗口").frame(width: AccountQuota.width, alignment: .leading)
-                Text("状态").frame(width: 132, alignment: .trailing)
+                Text("5 小时窗口").frame(width: first, alignment: .leading).controlID("accounts-col-1")
+                Text("7 天窗口").frame(width: second, alignment: .leading).controlID("accounts-col-2")
+                Text("状态").frame(width: status, alignment: .trailing).controlID("accounts-col-3")
             }.ui(11.5, .medium, Theme.control).padding(.horizontal, 14).frame(height: 32)
                 .background(Theme.inset).ruled()
             ForEach(cards) { card in
                 HStack(spacing: 0) {
                     identity(card).padding(.trailing, 10)
-                    AccountQuota(card: card, now: state.now)
-                    actions(card).frame(width: 132, alignment: .trailing)
+                    AccountQuota(card: card, now: state.now, firstWidth: first, secondWidth: second)
+                    actions(card).frame(width: status, alignment: .trailing)
                 }.padding(.vertical, 6).padding(.horizontal, 14).frame(minHeight: width < 756 ? 48 : 50)
                     .background(showing(card) || state.prompt?.id == card.id ? Theme.inset : Theme.canvas)
                     .contentShape(Rectangle()).onHover { hover($0, card) }
