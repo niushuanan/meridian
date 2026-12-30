@@ -24,7 +24,7 @@ struct ModelTable: View {
                 let item = rows[index]
                 let row = item.amount
                 let period = item.period.isEmpty ? "区间" : item.period
-                AlignedBarRow(brand: BrandLogos.model(item.name) ?? BrandLogos.vendor(item.vendor),
+                AlignedBarRow(brand: BrandLogos.modelMark(item.name, vendor: item.vendor),
                               title: item.name, caption: caption(item), fraction: shares[index],
                               quantity: state.count(row.tokens), amount: Metric.cost.formatted(row, fx: state.fx))
                     .help("""
@@ -75,17 +75,5 @@ struct ModelTable: View {
         var words = state.detailMode == .summary ? [calls, vendor] : [item.period, calls]
         if let hit = item.amount.hitRate { words.append(String(format: "命中 %.1f%%", hit * 100)) }
         return words.filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-extension BrandLogos {
-    static func vendor(_ name: String) -> Self? {
-        switch name.lowercased() {
-        case "智谱", "智谱 ai", "zhipu", "zhipu ai": .zhipu
-        case "月之暗面", "月之暗面 moonshot", "moonshot ai": .moonshot
-        case "阿里", "阿里巴巴 qwen", "alibaba", "通义千问": .qwen
-        case "xai": .grok
-        default: model(name)
-        }
     }
 }

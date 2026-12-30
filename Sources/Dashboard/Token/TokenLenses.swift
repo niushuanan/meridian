@@ -64,7 +64,6 @@ struct TokenLenses: View {
 
     private var composition: some View {
         let rows = state.composition
-        let clients = state.compositionMode == .platforms
         return VStack(spacing: 0) {
             HStack {
                 InsetSeg(items: ["客户端", "厂商", "Token 类型"], selected: $state.compositionMode.choiceIndex, compact: true)
@@ -73,7 +72,12 @@ struct TokenLenses: View {
             }.padding(.horizontal, 14).frame(height: 42).ruled()
             ForEach(rows.indices, id: \.self) { i in
                 let row = rows[i]
-                AlignedBarRow(brand: clients ? BrandLogos.client(row.label) : BrandLogos.vendor(row.label),
+                let brand: BrandLogos? = switch state.compositionMode {
+                case .platforms: BrandLogos.client(row.label)
+                case .vendors: BrandLogos.vendorMark(row.label)
+                case .tokenTypes: nil
+                }
+                AlignedBarRow(brand: brand,
                               title: compositionTitle(row.label), caption: "",
                               fraction: row.share, quantity: state.count(row.tokens),
                               amount: Display.percent(row.share * 100), tone: Theme.ink2)
@@ -101,9 +105,11 @@ struct TokenLenses: View {
                 Spacer()
                 Text("前 20% 模型占 \(Display.percent(data.topFifthShare * 100))")
             }.ui(12, .medium, Theme.ink2).padding(.horizontal, 14).frame(height: 40).ruled()
+            let catalog = state.book?.models ?? []
             ForEach(data.items.indices, id: \.self) { i in
                 let row = data.items[i]
-                AlignedBarRow(brand: BrandLogos.model(row.name), title: row.name,
+                let vendor = catalog.first { $0.name == row.name }?.vendor ?? ""
+                AlignedBarRow(brand: BrandLogos.modelMark(row.name, vendor: vendor), title: row.name,
                               caption: "单项占比 " + Display.percent(row.share * 100), fraction: row.cumulative,
                               quantity: state.count(row.tokens), amount: "累计 " + Display.percent(row.cumulative * 100),
                               tone: i + 1 == crossing ? Theme.done : Theme.ink2)
