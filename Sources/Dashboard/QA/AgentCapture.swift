@@ -123,10 +123,31 @@ extension Capture {
         agent.promptBusy = true
         try await hud("locating")
         Scenes.composed(agent)
+        let prompt = agent.prompt
+        agent.prompt = "把监控画板每日简报卡片的内部间距从 14pt 收紧到 10pt。"
+        try await hud("plain")
+        let upper = CGPoint(x: 50, y: host.bounds.height - 42)
+        let lower = CGPoint(x: 50, y: host.bounds.height - 98)
+        try require(panel.containsSurface(upper) && !panel.containsSurface(lower), "无附件时精灵点击区偏移")
+        agent.prompt = prompt
         agent.attachments = files
         try await hud("confirm")
+        try require(!panel.containsSurface(upper) && panel.containsSurface(lower), "添加附件后精灵点击区没有跟随")
         agent.showCandidates()
         agent.highlighted = 1
         try await hud("top3")
+        agent.select(2)
+        agent.pending = .unknown(.antigravity, request: UUID(), conversation: "")
+        agent.issue = agent.pending?.localizedDescription ?? ""
+        agent.pose = .readyToConfirm
+        try require(!agent.canSend && !agent.retry, "未确认回执不应开放重发")
+        try await hud("unconfirmed")
+        agent.pending = nil
+        agent.select(1)
+        agent.prompt = "修复长代码块输出时的滚动回弹。请按附件中的排版说明检查。"
+        agent.delivered(DispatchReceipt(client: .codex, folderName: "Workspace", conversationID: "editor",
+                                        projectID: "", mode: "desktop_queue", taskID: "work-0", queued: true))
+        try require(agent.stage == .dispatched && !agent.canSend, "已排队的消息不应重复派发")
+        try await hud("queued")
     }
 }

@@ -26,9 +26,9 @@ import WorkbenchCore
         try await click(window, "token-filters")
         try require(model.token.filtersOpen, "筛选未展开")
         try await shot("01i-token-filters")
-        try await dropdown(controller, at: "token-client", name: "01d-dropdown-client-open", directory)
-        try await dropdown(controller, at: "token-model", name: "01e-dropdown-model-open", directory)
-        try await dropdown(controller, at: "token-vendor", name: "01f-dropdown-vendor-open", directory)
+        for (prefix, filter) in [("01d", "client"), ("01e", "model"), ("01f", "vendor")] {
+            try await dropdown(controller, at: "token-" + filter, name: "\(prefix)-dropdown-\(filter)-open", directory)
+        }
         try await click(window, "CNY")
         try await shot("01h-cny-input")
         try require(window.firstResponder is NSTextView, "汇率输入框未取得焦点")
@@ -199,8 +199,7 @@ import WorkbenchCore
         try await shot("01l-forecast-3h")
         state.hourly = true
         try await shot("01g-forecast-hourly")
-        try await click(window, "7 天")
-        try await click(window, "累计走势")
+        try await click(window, ["7 天", "累计走势"])
         try require(state.range == 1 && state.forecastView == 2, "未切到 7 天累计走势")
         try await shot("01n-cumulative-7d")
         state.fx = 7.2
@@ -209,23 +208,20 @@ import WorkbenchCore
         try await shot("01c-cumulative-cny")
         state.fx = nil
         state.selectMetric(.total)
-        try await click(window, "30 天")
-        try require(state.range == 2 && state.forecastView == 2, "未切到 30 天累计走势")
-        try await shot("01o-cumulative-30d")
-        try await click(window, "全部")
-        try require(state.range == 3 && state.forecastView == 2, "未切到全部累计走势")
-        try await shot("01p-cumulative-all")
+        for (label, index, name) in [("30 天", 2, "01o-cumulative-30d"), ("全部", 3, "01p-cumulative-all")] {
+            try await click(window, label)
+            try require(state.range == index && state.forecastView == 2, "未切到\(label)累计走势")
+            try await shot(name)
+        }
         state.reset()
         state.range = 2
         state.forecastView = 3
         try await settle(window)
         try await shot("08a-rhythm-usage")
-        state.rhythmMode = .platforms
-        try await shot("08-rhythm-platforms")
-        state.rhythmMode = .cache
-        try await shot("08b-rhythm-cache")
-        state.rhythmMode = .calls
-        try await shot("08c-rhythm-calls")
+        for (mode, name) in [(RhythmMode.platforms, "08-rhythm-platforms"), (.cache, "08b-rhythm-cache"), (.calls, "08c-rhythm-calls")] {
+            state.rhythmMode = mode
+            try await shot(name)
+        }
         state.forecastView = 0
         state.detailTab = 1
         try await shot("01m-client-table")
@@ -251,30 +247,30 @@ import WorkbenchCore
         try await shot("10h-heatmap-tokens")
         state.heatMetric = .cost
         try await shot("10e-heatmap-cost")
-        func lens(_ index: Int, _ name: String) async throws {
-            state.openInsights = [["structure", "structure", "cost", "growth", "lifecycle", "lifecycle"][index]]
-            state.structureTab = index == 1 ? 1 : 0
-            state.lifecycleTab = index == 5 ? 1 : 0
+        func lens(_ section: String, _ name: String, tab: Int = 0) async throws {
+            state.openInsights = [section]
+            state.structureTab = section == "structure" ? tab : 0
+            state.lifecycleTab = section == "lifecycle" ? tab : 0
             try await settle(window)
             state.position.scrollTo(id: "lenses", anchor: .top)
             try await shot(name)
         }
-        try await lens(3, "01b-token-history")
+        try await lens("growth", "01b-token-history")
         state.compositionMode = .vendors
-        try await lens(0, "10-vendors-cost")
+        try await lens("structure", "10-vendors-cost")
         state.growthMetric = .cost
-        try await lens(3, "10i-cumulative-cost")
+        try await lens("growth", "10i-cumulative-cost")
         state.compositionMode = .tokenTypes
-        try await lens(0, "10b-types-calls")
+        try await lens("structure", "10b-types-calls")
         state.growthMetric = .calls
-        try await lens(3, "10j-cumulative-calls")
-        try await lens(1, "10c-pareto-output")
+        try await lens("growth", "10j-cumulative-calls")
+        try await lens("structure", "10c-pareto-output", tab: 1)
         state.growthMetric = .output
-        try await lens(3, "10k-cumulative-output")
-        try await lens(2, "10d-costs-heatmap")
+        try await lens("growth", "10k-cumulative-output")
+        try await lens("cost", "10d-costs-heatmap")
         state.range = 2
-        try await lens(4, "10f-platform-migration")
-        try await lens(5, "10g-model-lifecycle")
+        try await lens("lifecycle", "10f-platform-migration")
+        try await lens("lifecycle", "10g-model-lifecycle", tab: 1)
         state.openInsights = []
         state.detailTab = 0
         state.detailsExpanded = true
