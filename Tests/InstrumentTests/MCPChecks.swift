@@ -9,6 +9,10 @@ extension Core {
         let sample = ContextFixture()
         defer { try? FileManager.default.removeItem(at: sample.profile) }
         try sample.prepare()
+        let target = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: sample.codex)
+        let summary = ConversationSummary(originAnchor: "出库扫码", milestones: ["接入重连"], currentFocus: "盘点", keywords: ["Scanner"])
+        let record = SummaryRecord(target, alias: "", summary: summary, cursor: .init())
+        try RouterMap(profile: sample.profile).save(record, replacing: nil)
         try runMCP(binary: binary, root: sample.profile, forbidden: forbidden, archivedID: archivedID, router: sample)
     }
 
@@ -66,17 +70,26 @@ extension Core {
             equal(process.terminationStatus, 0)
         }
         if let router {
-            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context", "meridian_work_list"])
+            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context",
+                  "meridian_search_rooms", "meridian_work_inspect", "meridian_work_list"])
             equal(tools?.allSatisfy { ($0["annotations"] as? Row)?["readOnlyHint"] as? Bool == true }, true)
             let hits = try call("search_context", ["query": "Scanner"])["candidates"] as? [Row]
             equal(hits?.first?.text("conversationId"), router.ag)
             let messages = try call("read_transcript", ["client": "codex", "conversationId": router.codex])["messages"] as? [Row]
             equal(messages?.last?.text("text"), "已调整")
             equal((try call("work_list")["tasks"] as? [Row])?.first?.text("id"), "ongoing")
+            let found = try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row]
+            equal(found?.first?.text("summary").contains("接入重连"), true)
+            let scope = RouterScope(folders: [.init(.antigravity, path: router.folder.path)])
+            try scope.save(profile: root)
+            equal((try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row])?.count, 0)
+            let tasks = try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row]
+            equal((tasks?.first?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
+            try call("work_inspect", ["id": "earlier"], fails: true)
             let rejected = try frame("tools/call", ["name": "meridian_codex_relay", "arguments": ["action": "new"]])
             equal((rejected["error"] as? Row)?.number("code"), -32602)
             try finish()
-            print("PASS Router MCP · only 3 read-only probes, no relay or account operations")
+            print("PASS Router MCP · five scoped read-only probes, no relay or account operations")
             return
         }
         equal(tools?.count, 10)

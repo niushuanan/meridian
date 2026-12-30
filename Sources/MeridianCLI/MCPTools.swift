@@ -21,15 +21,17 @@ import WorkbenchCore
         }
         add("work_list", "只看 AI 主动上报的活跃任务。可按项目、状态或交付环节筛选，已交付用 done。",
             ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(WorkStage.allCases.map(\.rawValue))])
+        add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
         if router {
             let client = one([WorkClient.antigravity.rawValue, WorkClient.codex.rawValue])
+            add("search_rooms", "按关键词、项目备注或代码标识符搜索路由范围内的对话，返回完整对话摘要。",
+                ["query": text, "client": client, "limit": number], ["query"])
             add("search_context", "按对话主题、关键词或文件夹查找桌面对话和项目。只返回本机真实目标。",
                 ["query": text, "client": client, "limit": number], ["query"])
             add("read_transcript", "读取指定桌面对话最近几轮脱敏问答，默认 6 轮。",
                 ["client": client, "conversationId": text, "lastN": number], ["client", "conversationId"])
             return list
         }
-        add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
         add("digest", "按打卡记录汇总工作。默认今天，可选自然周、月、偏移量或最近几小时。",
             ["period": one(["day", "week", "month"]), "offset": number, "hours": oneHours, "project": text])
         add("token_stats", "查询处理量、净新增、标价、模型、客户端、每日用量及预测。可给出起止日期 YYYY-MM-DD。",

@@ -62,6 +62,7 @@ final class HarnessTurn {
     var calls = [String: HarnessCall]()
     var approvals = [String: HarnessPermission]()
     var cancelled = false
+    var checking = false
     var text = ""
     var declined = ""
     init(receive: @escaping HarnessBridge.Listener) { self.receive = receive }
@@ -157,7 +158,7 @@ package enum HarnessEvent: Sendable {
 }
 
 package enum AgentAccess: String, Sendable {
-    case verify = "仅查证", confirm = "确认后执行", full = "全权代理", routerOnly
+    case verify = "仅查证", confirm = "确认后执行", full = "全权代理", routerOnly, noTools
     package static let interactive: [Self] = [.verify, .confirm, .full]
 }
 
@@ -170,8 +171,12 @@ struct HarnessPolicy: Sendable {
     enum Decision { case allow, reject, ask }
 
     func decide(_ call: HarnessCall) -> Decision {
-        if access == .routerOnly { return .reject }
         let name = call.name
+        if access == .noTools { return .reject }
+        if access == .routerOnly {
+            return ["meridian_search_rooms", "meridian_search_context", "meridian_read_transcript",
+                    "meridian_work_list", "meridian_work_inspect"].contains(name) ? .allow : .reject
+        }
         let reads = ["meridian_work_list", "meridian_work_inspect", "meridian_digest", "meridian_token_stats",
                      "meridian_accounts_status", "meridian_memory_snapshot", "meridian_codex_threads"]
         if reads.contains(name) || (name == "meridian_codex_relay" && call.arguments.text("action") == "read") {
@@ -186,7 +191,7 @@ struct HarnessPolicy: Sendable {
             return grants.contains(name) ? .allow : .ask
         }
         switch access {
-        case .verify, .routerOnly: return .reject
+        case .verify, .routerOnly, .noTools: return .reject
         case .full: return .allow
         case .confirm: return grants.contains(name) ? .allow : .ask
         }

@@ -69,6 +69,22 @@ package struct ContextProbe: Sendable {
             }
     }
 
+    package func searchRooms(query: String, client: String = "", limit: Int = 6) async throws -> [[String: String]] {
+        let snapshot = await ContextSnapshot.capture(profile: profile)
+        let candidates = snapshot.candidates.filter { client.isEmpty || $0.client.rawValue == client }
+        let count = min(20, max(1, limit))
+        let rooms = try RouterMap(profile: profile).matches(query, candidates: candidates, limit: count)
+        return rooms.map { $0.record(profile: profile) }
+    }
+
+    package func scoped(_ histories: [[WorkEvent]]) throws -> [[WorkEvent]] {
+        let catalog = try RouterCatalog(profile: profile)
+        return histories.compactMap { history in
+            let visible = history.filter { catalog.contains($0.source) }
+            return visible.isEmpty ? nil : visible
+        }
+    }
+
     package func messages(client: String, conversationId: String, lastN: Int = 6) throws -> [[String: String]] {
         guard !conversationId.isEmpty, let client = WorkClient(rawValue: client),
               let thread = rows(client, .one(conversationId), scope: try scope()).first else { throw Problem("找不到这条桌面对话。") }

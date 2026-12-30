@@ -68,6 +68,9 @@ import WorkbenchCore
         switch name {
         case "meridian_work_list", "meridian_work_inspect", "meridian_digest":
             return try workRecords(name, args)
+        case "meridian_search_rooms":
+            return ["candidates": try await ContextProbe(profile: app.profile).searchRooms(
+                query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
         case "meridian_search_context":
             return ["candidates": try ContextProbe(profile: app.profile).search(
                 query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
@@ -99,8 +102,13 @@ import WorkbenchCore
     }
 
     private func workRecords(_ name: String, _ args: Record) throws -> Record {
-        let activeOnly = router && args.text("state") != WorkState.done.rawValue
-        let book = try FactorySnapshot(activeOnly ? app.ledger.activeHistories() : app.ledger.histories())
+        let activeOnly = router && name == "meridian_work_list" && args.text("state") != WorkState.done.rawValue
+        var histories = try activeOnly ? app.ledger.activeHistories() : app.ledger.histories()
+        if router {
+            if name == "meridian_work_inspect" { histories = histories.filter { $0.first?.taskID == args.text("id") } }
+            histories = try ContextProbe(profile: app.profile).scoped(histories)
+        }
+        let book = FactorySnapshot(histories)
         let project = args.text("project")
         let items: [WorkItem]
         if name == "meridian_digest" {
@@ -143,7 +151,7 @@ import WorkbenchCore
                 row["steps"] = item.steps.map { ["step": Output.safe($0.name), "client": $0.source.client.rawValue,
                                                   "stage": $0.stage.rawValue, "stageLabel": $0.stage.label,
                                                   "outcome": $0.outcome.rawValue, "note": Output.safe($0.note),
-                                                  "media": $0.media.map(\.safeRecord)] }
+                                                  "media": router ? [] : $0.media.map(\.safeRecord)] }
             }
             return row
         }

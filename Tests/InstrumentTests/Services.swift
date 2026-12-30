@@ -44,6 +44,14 @@ extension Core {
         for call in [read, steer, shell, writing, HarnessCall("edit", "edit_file"), HarnessCall("mcp", "call_mcp_tool")] {
             precondition(interactive.decide(call) == .reject)
         }
+        for tool in ["search_rooms", "search_context", "read_transcript", "work_list", "work_inspect"] {
+            let call = HarnessCall("query", "meridian_" + tool)
+            precondition(interactive.decide(call) == .allow)
+            precondition(HarnessPolicy(workspace: root, access: .noTools).decide(call) == .reject)
+        }
+        for tool in ["read_file", "meridian_account_switch", "meridian_digest", "meridian_work_update"] {
+            precondition(interactive.decide(HarnessCall("no", tool, input: #"{"Path":"~/.ssh"}"#)) == .reject)
+        }
         equal(HarnessModel.neon.id, "gemini-4-neon")
         equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
         equal(Page.allCases.count, 6)

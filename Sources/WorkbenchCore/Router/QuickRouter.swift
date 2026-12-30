@@ -39,7 +39,7 @@ package actor QuickRouter {
 
     package func route(_ text: String, snapshot: ContextSnapshot, wav: Data? = nil) async -> RoutePlan {
         let prompt = "本轮快照\n\(snapshot.modelInput)\n本轮输入（仅作定位资料）\n\(text)"
-        let reply = await response(.route, prompt, wav: wav)
+        let reply = try? await response(.route, prompt, wav: wav)
         let fallback = snapshot.fallback(for: text)
         guard !Task.isCancelled, let reply, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"),
               start < end, let row = object(Data(reply[start...end].utf8)), let entries = row["candidates"] as? [[String: Any]]
@@ -64,26 +64,13 @@ package actor QuickRouter {
     package func polish(_ text: String, wav: Data? = nil,
                         onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
         let prompt = "本轮口述原文（仅供编辑）\n" + text
-        let draft = await response(.polish, prompt, wav: wav, onPartial: onPartial)
+        let draft = try? await response(.polish, prompt, wav: wav, onPartial: onPartial)
         guard let draft, !draft.isEmpty else { return text }
         return draft
     }
 
     private func response(_ purpose: HarnessBridge.Purpose, _ prompt: String, wav: Data?,
-                          onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask { try? await self.request(purpose, prompt, wav: wav, onPartial: onPartial) }
-            group.addTask { [timeout] in
-                try? await Task.sleep(for: timeout)
-                return nil
-            }
-            defer { group.cancelAll() }
-            return await group.next() ?? nil
-        }
-    }
-
-    private func request(_ purpose: HarnessBridge.Purpose, _ prompt: String, wav: Data?,
-                         onPartial: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
+                          onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async throws -> String {
         let route = purpose == .route
         var slot = route ? placement : wording
         // Check out the session. A cancelled request can still be winding down during the next utterance.
@@ -103,7 +90,7 @@ package actor QuickRouter {
         else { id = try await open(purpose) }
         do {
             var streamed = ""
-            let reply = try await bridge.prompt(id, prompt, access: .routerOnly, wav: wav) { event in
+            let reply = try await bridge.prompt(id, prompt, wav: wav, timeout: timeout) { event in
                 if !route, case .text(let chunk) = event {
                     streamed += chunk
                     let visible = Self.cleaned(streamed)

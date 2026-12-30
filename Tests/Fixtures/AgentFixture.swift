@@ -75,6 +75,11 @@ enum AgentFixture {
             assert cfg["mode"] == "default"
             prompts[sid] = i
             text = p["prompt"][0]["text"]
+            if role == "route" and text == "verify":
+                sessions[sid]["checking"] = True
+                challenge(sid, "call_mcp_tool", dict(ServerName="meridian", ToolName="meridian_search_rooms",
+                                                      Arguments=dict(query="盘点")))
+                continue
             if role == "route" and text == "parallel":
                 peer = sid
                 chunk(peer, "still ")
@@ -126,6 +131,13 @@ enum AgentFixture {
                     stopped = retry = peer = None
                 continue
             role = sessions[sid]["role"]
+            if sessions[sid].pop("checking", False):
+                assert req["result"]["outcome"] == {"outcome":"selected","optionId":"yes-"+sid}
+                import time
+                time.sleep(.45)
+                chunk(sid,"checked")
+                answer(prompts.pop(sid),stopReason="end_turn")
+                continue
             prefix = "yes-" if role == "command" else "no-"
             assert req["result"]["outcome"] == {"outcome":"selected","optionId":prefix+sid}
             update(sid,"tool_call_update",toolCallId="op-"+sid,status="in_progress")
