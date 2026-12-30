@@ -23,6 +23,8 @@ import MenuPanel
     @ObservationIgnored private var running = false
     @ObservationIgnored private var lastCheck = Date.distantPast
     @ObservationIgnored private var lastPipelineTick = Date.distantPast
+    // The mounted sprite only needs enter/leave events, even when other pages switch rapidly.
+    private(set) var agentPageVisible = false
 
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
         sample = root == nil
@@ -69,8 +71,8 @@ import MenuPanel
     func setWindowVisible(_ visible: Bool) {
         guard delivery.windowVisible != visible else { return }
         delivery.windowVisible = visible
-        guard running else { return }
         updateActivity()
+        guard running else { return }
         if visible {
             readAccounts()
         } else {
@@ -79,8 +81,10 @@ import MenuPanel
     }
 
     private func updateActivity() {
-        guard running else { return }
         let shown = delivery.windowVisible
+        let showAgent = shown && page == .agent
+        if agentPageVisible != showAgent { agentPageVisible = showAgent }
+        guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory
         if memory.active {
@@ -214,7 +218,7 @@ import MenuPanel
     func handle(_ message: Message) {
         switch message.action {
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
-            agent.handle(message.action, onPage: page == .agent && delivery.windowVisible)
+            agent.handle(message.action, onPage: agentPageVisible)
         case .keyEnabled, .keyDisabled:
             agent.recorder.available = message.action == .keyEnabled
         case .assistant: showCommands()

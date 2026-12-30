@@ -26,7 +26,7 @@ struct AgentPageView: View {
                     }
                     AgentHero(state: state, active: active,
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
-                              visible: model.page == .agent && model.delivery.windowVisible)
+                              visible: model.agentPageVisible)
                         .position(center)
                     Group {
                         if stage == .listening {

@@ -233,7 +233,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         finishPrompt = activeTask(item.id)
     }
 
-    func cancelFinish() { if !finishing { finishPrompt = nil } }
+    func cancelFinish() {
+        if finishPrompt != nil && !finishing { finishPrompt = nil }
+    }
 
     func confirmFinish() {
         guard let ledger, let item = finishPrompt, !finishing else { return }

@@ -44,8 +44,15 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         host.sizingOptions = []
         host.safeAreaRegions = []
         host.frame = content.bounds
-        host.autoresizingMask = [.width, .height]
+        // Pin the root once so AppKit can reuse its layout engine across mounted pages.
+        host.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            host.topAnchor.constraint(equalTo: content.topAnchor),
+            host.widthAnchor.constraint(equalTo: content.widthAnchor),
+            host.heightAnchor.constraint(equalTo: content.heightAnchor)
+        ])
         window.contentView = content
         window.initialFirstResponder = host
         // Full-size content already includes the toolbar. minSize would add its height again.
