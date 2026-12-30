@@ -104,7 +104,11 @@ package struct WorkItem: Identifiable, Sendable {
         self.media = events.reduce(into: [WorkMedia]()) { $0.include($1.media) }
         self.visits = StageVisit.group(events)
         var sources = [WorkSource]()
-        for event in historyToDate.reversed() where !sources.contains(where: { $0.client == event.client }) {
+        var seen = [String: [String: Bool]]()
+        for event in historyToDate.reversed() {
+            let client = event.client.rawValue, window = event.source.conversation
+            guard seen[client]?[window] == nil else { continue }
+            seen[client, default: [:]][window] = true
             sources.append(event.source)
         }
         self.sources = sources
@@ -125,6 +129,7 @@ package struct FactorySnapshot: Sendable {
     package let projects: [String]
     package let feed: [WorkEvent]
     package var earliestDate: Date? { feed.last?.date }
+    private let rules: [ProjectRule]
     private var file: FileStamp?
     private var sequence: Int64 = 0
     // Keep the original project spellings for future aliases. Unchanged arrays share WorkItem storage.
@@ -132,7 +137,8 @@ package struct FactorySnapshot: Sendable {
 
     package func refreshed(from ledger: FactoryLedger) throws -> Self {
         guard let stamp = FileStamp(ledger.file), stamp.size > 0 else { return Self() }
-        let same = file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
+        let rules = ConfigFile(root: ledger.directory.deletingLastPathComponent()).value.projects
+        let same = rules == self.rules && file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
         var groups = try ledger.histories(afterSeq: same ? sequence : nil)
         if same && groups.isEmpty && file == stamp { return self }
         let append = same && !groups.isEmpty
@@ -145,15 +151,17 @@ package struct FactorySnapshot: Sendable {
             last = max(last, end.id)
         }
         let prior = append ? Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) }) : [:]
-        var next = Self(Array(histories.values), reusing: prior)
+        var next = Self(Array(histories.values), reusing: prior, rules: rules)
         next.records = histories
         next.sequence = last
         next.file = stamp
         return next
     }
 
-    package init(_ histories: [[WorkEvent]] = [], reusing prior: [String: WorkItem] = [:]) {
-        var names = WorkProject.Names()
+    package init(_ histories: [[WorkEvent]] = [], reusing prior: [String: WorkItem] = [:],
+                 rules: [ProjectRule] = WorkbenchConfig.current.projects) {
+        self.rules = rules
+        var names = WorkProject.Names(rules: rules)
         for event in histories.joined() { names.include(event.project) }
         tasks = histories.compactMap { history -> WorkItem? in
             guard let first = history.first, let last = history.last else { return nil }
@@ -168,19 +176,19 @@ package struct FactorySnapshot: Sendable {
     }
 
     package func items(project: String) -> [WorkItem] {
-        guard let filter = WorkProject.filter(project) else { return tasks }
+        guard let filter = WorkProject.filter(project, rules: rules) else { return tasks }
         return tasks.filter { filter.matches($0.project) }
     }
 
     package func recent(_ window: DigestWindow, project: String) -> [WorkEvent] {
-        let filter = WorkProject.filter(project)
+        let filter = WorkProject.filter(project, rules: rules)
         return feed.filter { window.includes($0.date) && (filter?.matches($0.project) ?? true) }
     }
 
     // Select only the events inside the requested period. A task completed tomorrow
     // must not turn yesterday's question into a delivery.
     package func summary(_ window: DigestWindow, project: String) -> [WorkItem] {
-        tasks.compactMap { $0.summary(window, project: project) }.sorted { $0.latest.date > $1.latest.date }
+        items(project: project).compactMap { $0.summary(window, project: "") }.sorted { $0.latest.date > $1.latest.date }
     }
 }
 

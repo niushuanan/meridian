@@ -19,9 +19,11 @@ extension Meridian {
             input.steps = args.steps
             input.dossierSourcePath = args["dossier"] ?? ""
             input.prodAction = args["prod-action"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let loop: BoardCollabMode = try boardOption("collab") ?? .preferred(.current)
+            guard loop.rawValue.isEmpty || BoardCollabMode.allCases.contains(loop) else { throw Problem("没有找到指定的协作流程。") }
             input.route = BoardRoutePlan(workspace: args["route-workspace"] ?? "", conversationID: args["route-conv"] ?? "",
                                          conversationTitle: args["route-conv-title"] ?? "",
-                                         collab: try boardOption("collab") ?? .agCodex)
+                                         collab: loop, agentID: WorkbenchConfig.current.dispatchAgent?.id)
             input.title = title
             input.summary = args["summary"] ?? ""
             input.metrics = try args.metrics.map { raw in
@@ -55,7 +57,7 @@ extension Meridian {
 
         case "routes":
             let routes = try BoardRouting(profile: profile).options()
-            let text = routes.isEmpty ? "暂无可用的 Antigravity 项目。" : routes.map {
+            let text = routes.isEmpty ? "暂无可派发的项目。" : routes.map {
                 "\($0.label)  \($0.plan.workspace)  \($0.plan.conversationID)"
             }.joined(separator: "\n")
             return ["routes": routes.map(\.record), "count": routes.count, "text": text]

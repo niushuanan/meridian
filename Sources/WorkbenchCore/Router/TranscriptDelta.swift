@@ -19,7 +19,7 @@ struct TranscriptDelta: Sendable {
 extension ContextTranscript {
     func delta(_ hit: ContextProbe.Hit, after previous: SummaryCursor) throws -> TranscriptDelta {
         let item = hit.candidate
-        if item.client == .antigravity {
+        if hit.antigravity {
             guard let file = antigravityFile(item.conversationId) else { return TranscriptDelta(cursor: previous) }
             return try appended(file, after: previous, antigravity: true)
         }

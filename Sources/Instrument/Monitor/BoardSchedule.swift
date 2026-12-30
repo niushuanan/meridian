@@ -65,12 +65,12 @@ package struct BoardScheduleState: Sendable, Equatable {
 package struct BoardSchedule: Sendable {
     private static let board = "daily-monitor-board"
     private let directory: URL
-    private let replace: @Sendable (URL, Data) throws -> Void
+    package let profile: URL
     package var file: URL { directory.appending(path: Self.board + "/sidecar.json") }
 
-    package init(profile: URL, replace: @escaping @Sendable (URL, Data) throws -> Void) {
+    package init(profile: URL) {
         directory = profile.appending(path: ".gemini/config/sidecars")
-        self.replace = replace
+        self.profile = profile
     }
 
     private struct Daily {
@@ -102,7 +102,7 @@ package struct BoardSchedule: Sendable {
         let daily: Daily
 
         init(_ file: URL) throws {
-            guard file.exists else { throw Problem("找不到画板定时配置，请先在 Antigravity 启用 daily-monitor-board。") }
+            guard file.exists else { throw Problem("找不到画板定时配置，请先启用 daily-monitor-board。") }
             let data: Data
             do { data = try Data(contentsOf: file) }
             catch { throw Problem("无法读取画板定时配置，请检查文件权限。") }
@@ -117,8 +117,9 @@ package struct BoardSchedule: Sendable {
         }
 
         // Only migrate the old board template. Custom names, command arguments and instructions stay intact.
-        mutating func setTime(hour: Int, minute: Int) {
-            args[0] = daily.prefix + "\(minute) \(hour) * * *"
+        mutating func setTime(hour: Int, minute: Int, timeZone: String? = nil) {
+            let prefix = timeZone.map { "CRON_TZ=" + $0 + " " } ?? daily.prefix
+            args[0] = prefix + "\(minute) \(hour) * * *"
             if let name = object["display_name"] as? String {
                 object["display_name"] = name.replacing(/^每日 \d{2}:\d{2} 监控画板深度巡检$/, with: "每日监控画板深度巡检")
             }
@@ -154,16 +155,9 @@ package struct BoardSchedule: Sendable {
         return BoardScheduleState(hour: board.hour, minute: board.minute, timeZone: board.zone.identifier, slots: slots)
     }
 
-    @discardableResult
-    package func updateTime(hour: Int, minute: Int) throws -> BoardScheduleState {
-        guard (0..<24).contains(hour), (0..<60).contains(minute) else {
-            throw Problem("请填写 00:00 到 23:59 之间的时间。")
-        }
+    package func updatedData(_ time: MonitorScheduleConfig) throws -> Data {
         var current = try Schedule(file)
-        current.setTime(hour: hour, minute: minute)
-        let data = try JSONSerialization.data(withJSONObject: current.object, options: [.prettyPrinted, .withoutEscapingSlashes])
-        do { try replace(file, data) }
-        catch { throw Problem("画板定时配置未保存，请检查目录权限和可用空间。") }
-        return try read()
+        current.setTime(hour: time.hour, minute: time.minute, timeZone: time.timeZone == current.daily.zone.identifier ? nil : time.timeZone)
+        return try JSONSerialization.data(withJSONObject: current.object, options: [.prettyPrinted, .withoutEscapingSlashes])
     }
 }

@@ -20,7 +20,7 @@ package struct RoomSummarizer: Sendable {
         guard lock >= 0 else { throw Problem("无法写入对话摘要目录。") }
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Problem("正在更新对话摘要，请稍后查看。") }
-        let file = folder.appending(path: "scope.json")
+        let file = ConfigFile(profile: profile).url
         let original = FileStamp(file)
         let catalog = try RouterCatalog(profile: profile)
         let scope = catalog.scope
@@ -46,7 +46,7 @@ package struct RoomSummarizer: Sendable {
             var previous = records[item.key]
             if let record = previous, !record.cursor.pending, record.updatedMS >= item.updatedMS,
                record.alias == alias, record.title == item.title, record.path == item.folderPath {
-                if item.client == .antigravity {
+                if hit.antigravity {
                     if transcript.antigravityFile(item.conversationId).flatMap(FileStamp.init) == record.cursor.stamp { continue }
                 } else if record.cursor.stamp != nil {
                     if transcript.rolloutFile(hit.rollout).flatMap(FileStamp.init) == record.cursor.stamp { continue }

@@ -4,12 +4,7 @@ import Instrument
 
 package extension WorkClient {
     var brand: BrandLogos {
-        switch self {
-        case .antigravity: .antigravity
-        case .codex: .codex
-        case .claudeCode: .claudeCode
-        case .dsh: .fish
-        }
+        BrandLogos.resolve(profile?.logoKey ?? "") ?? BrandLogos.resolve(rawValue) ?? .openCode
     }
 }
 
@@ -32,14 +27,24 @@ package enum BrandLogos: String, CaseIterable, Sendable {
         }
     }
 
+    package static func resolve(_ key: String) -> Self? {
+        allCases.first { $0.rawValue.caseInsensitiveCompare(key) == .orderedSame }
+            ?? client(key) ?? provider(key) ?? model(key)
+    }
+
+    private static let providers: [(Self, [String])] = [
+        (.anthropic, ["anthropic"]), (.claudeCode, ["claudecode"]), (.claude, ["claude"]),
+        (.google, ["google", "谷歌", "vertex"]), (.gemini, ["gemini"]), (.fish, ["dsh", "fish", "deepseekharness"]),
+        (.deepSeek, ["deepseek", "深度求索"]), (.openAI, ["openai"]), (.grok, ["xai", "grok"]),
+        (.zai, ["zai"]), (.zhipu, ["zhipu", "智谱", "glm"]), (.moonshot, ["moonshot", "月之暗面"]),
+        (.kimi, ["kimi"]), (.qwen, ["qwen", "通义", "阿里", "alibaba", "dashscope"]), (.limix, ["limix"]),
+        (.codex, ["codex"]), (.antigravity, ["antigravity"]), (.openCode, ["opencode"]),
+        (.workBuddy, ["workbuddy"]), (.zCode, ["zcode"])
+    ]
+
     package static func provider(_ name: String) -> Self? {
-        if name.localizedCaseInsensitiveContains("kimi") { return .kimi }
-        if name.localizedCaseInsensitiveContains("deepseek") { return .deepSeek }
-        if name.localizedCaseInsensitiveContains("openai") { return .openAI }
-        if name.localizedCaseInsensitiveContains("xai") { return .grok }
-        if name.localizedCaseInsensitiveContains("limix") { return .limix }
-        if name.localizedCaseInsensitiveContains("glm") || name.contains("智谱") || name.localizedCaseInsensitiveContains("zhipu") { return .zhipu }
-        return nil
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return providers.first { $0.1.contains(where: key.contains) }?.0
     }
 
     package static func model(_ key: String) -> Self? {

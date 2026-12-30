@@ -82,7 +82,7 @@ package enum ConversationResult: Equatable {
 
 @MainActor package struct ConversationActions {
     private let executor: any ConversationExecutor
-    private let binary, temporary: URL
+    private let profile, binary, temporary: URL
 
     package init() {
         self.init(profile: home, temporary: FileManager.default.temporaryDirectory, executor: DesktopExecutor())
@@ -90,13 +90,25 @@ package enum ConversationResult: Equatable {
 
     package init(profile: URL, temporary: URL, executor: any ConversationExecutor) {
         self.executor = executor
+        self.profile = profile
         binary = profile.appending(path: ".local/bin/agy")
         self.temporary = temporary
     }
 
     @discardableResult
     package func open(_ source: WorkSource) async throws -> ConversationResult {
-        switch source.client {
+        let config = try ConfigFile(profile: profile).read()
+        let agent = (config?.agents ?? WorkClient.builtins).first { $0.client == source.client && $0.enabled }
+        if let command = agent?.launchCommand, let name = command.first {
+            guard let url = ConfigDetect(profile: profile).executable(name) else { throw Problem("找不到会话启动命令。") }
+            let task = Process()
+            task.executableURL = url
+            task.arguments = Array(command.dropFirst()) + [source.conversation]
+            task.standardInput = FileHandle.nullDevice
+            try task.run()
+            return .opened
+        }
+        switch agent?.adapter {
         case .codex:
             guard let link = CodexLink(source.conversation) else {
                 throw Problem("无法打开 Codex，请检查线程 ID 和桌面端。")
@@ -125,7 +137,8 @@ package enum ConversationResult: Equatable {
     package func revealRepository(_ folder: URL) { executor.reveal(folder) }
 
     package func openTerminal(_ source: WorkSource) async throws {
-        guard source.client == .antigravity, let link = AntigravityLink(source.conversation) else {
+        let agents = try ConfigFile(profile: profile).read()?.agents ?? WorkClient.builtins
+        guard agents.contains(where: { $0.client == source.client && $0.enabled && $0.adapter == .antigravity }), let link = AntigravityLink(source.conversation) else {
             throw Problem("请先核对 Antigravity 会话 ID。")
         }
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {

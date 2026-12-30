@@ -4,45 +4,69 @@ package struct WorkProject: Sendable {
     package let key, displayName: String
     private let preference: Int
 
-    package init(_ input: String) {
+    private let rules: [ProjectRule]
+
+    private static func normalized(_ name: String) -> String {
+        var result = ""
+        for letter in name where letter != "-" && letter != "_" && letter != " " {
+            result += letter.isASCII ? letter.lowercased() : String(letter)
+        }
+        return result
+    }
+
+    package init(_ input: String, rules: [ProjectRule] = WorkbenchConfig.current.projects) {
+        self.rules = rules
         let label = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         var name = label.split(separator: "/").last?.trimmingCharacters(in: .whitespaces) ?? ""
         if name.lowercased().hasSuffix(".git") { name.removeLast(4) }
+        let original = Self.normalized(name)
         for suffix in [#"(?i)[-_ ](?:wt|worktree)[-_ ].+$"#, #"(?i)(?:[-_ ]mono|-monorepo)$"#] {
             if let range = name.range(of: suffix, options: .regularExpression), range.lowerBound > name.startIndex {
                 name.removeSubrange(range)
             }
         }
         if !name.contains(where: { $0.isLetter || $0.isNumber }) { name = "" }
-        var identity = ""
-        for letter in name where letter != "-" && letter != "_" && letter != " " {
-            identity += letter.isASCII ? letter.lowercased() : String(letter)
+        let identity = Self.normalized(name)
+        func rule(for key: String) -> ProjectRule? {
+            rules.first { rule in ([rule.id, rule.name] + rule.aliases).contains { Self.normalized($0) == key } }
         }
-        switch identity {
-        case "limix": key = identity; displayName = "Limix"
-        case "meridian", "xiaozhuang'sbigbrother", "bigbrother": key = "meridian"; displayName = "Meridian"
-        default: key = identity; displayName = name
-        }
+        let match = rule(for: original) ?? (identity == original ? nil : rule(for: identity))
+        key = match?.id ?? identity
+        displayName = match?.name ?? name
         let casing = name.contains(where: \.isUppercase) ? (name.contains(where: \.isLowercase) ? 2 : 1) : 0
         preference = (label == name ? 3 : 0) + casing
     }
 
-    package func matches(_ name: String) -> Bool {
-        name == displayName || Self(name).key == key
+    package static func assigned(_ folder: String, in config: WorkbenchConfig, profile: URL = home) -> String? {
+        var length = -1, id = ""
+        for entry in config.workspaces where entry.enabled && !entry.projectID.isEmpty {
+            let expanded = entry.path.hasPrefix("~/") ? profile.path + entry.path.dropFirst() : entry.path
+            let path = (expanded as NSString).standardizingPath
+            if path.count > length, folder == path || folder.hasPrefix(path + "/") {
+                length = path.count
+                id = entry.projectID
+            }
+        }
+        return config.projects.first { $0.id == id }?.name
     }
 
-    package static func filter(_ name: String) -> Self? {
-        name.allSatisfy(\.isWhitespace) ? nil : Self(name)
+    package func matches(_ name: String) -> Bool {
+        name == displayName || Self(name, rules: rules).key == key
+    }
+
+    package static func filter(_ name: String, rules: [ProjectRule] = WorkbenchConfig.current.projects) -> Self? {
+        name.allSatisfy(\.isWhitespace) ? nil : Self(name, rules: rules)
     }
 
     // Keep the original spellings in memory only. Each distinct spelling is parsed once.
     package struct Names {
         private var groups = [(aliases: [String], best: WorkProject)]()
-        package init() {}
+        private let rules: [ProjectRule]
+        package init(rules: [ProjectRule] = WorkbenchConfig.current.projects) { self.rules = rules }
 
         package mutating func include(_ name: String) {
             guard !groups.contains(where: { $0.aliases.contains(name) }) else { return }
-            let next = WorkProject(name)
+            let next = WorkProject(name, rules: rules)
             guard let index = groups.firstIndex(where: { $0.best.key == next.key }) else {
                 groups.append(([name], next))
                 return
@@ -57,7 +81,7 @@ package struct WorkProject: Sendable {
 
         package func displayName(for spelling: String) -> String {
             if let group = groups.first(where: { $0.aliases.contains(spelling) }) { return group.best.displayName }
-            let incoming = WorkProject(spelling)
+            let incoming = WorkProject(spelling, rules: rules)
             if let best = groups.first(where: { $0.best.key == incoming.key })?.best, best.preference >= incoming.preference {
                 return best.displayName
             }
@@ -85,7 +109,7 @@ extension WorkProject {
         let branch: String
         let explicit: Bool
 
-        init(_ input: String?, workspace: String?, currentDirectory: URL?) {
+        init(_ input: String?, workspace: String?, currentDirectory: URL?, config: WorkbenchConfig) {
             let name = (input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             explicit = !name.isEmpty
             let path = name.contains("/") || name.hasPrefix("~") ? name : nil
@@ -96,9 +120,9 @@ extension WorkProject {
             let repo = start.flatMap(Self.repository)
             branch = repo?.branch ?? ""
             if !explicit {
-                project = repo?.root
+                project = start.flatMap { WorkProject.assigned($0.path, in: config) } ?? repo?.root
             } else if let repo {
-                let requested = WorkProject(name)
+                let requested = WorkProject(name, rules: config.projects)
                 let linked = repo.folder != repo.root && requested.matches(repo.folder)
                 project = !requested.key.isEmpty && (path != nil || linked) ? repo.root : name
             } else {

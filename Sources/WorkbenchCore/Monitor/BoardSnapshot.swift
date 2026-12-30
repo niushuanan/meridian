@@ -10,7 +10,7 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
 
     package var deliveryLabel: String? {
         guard !pin.linkedTaskID.isEmpty else { return nil }
-        if status == .verifying { return "已合入 · 待复检" }
+        if status == .verifying { return "已交付 · 待复检" }
         if status == .done { return status.label }
         guard status == .active else { return nil }
         if let workState, workState != .working { return workState.label }
@@ -47,7 +47,7 @@ package struct BoardSnapshot: Equatable, Sendable {
     package var configuredEnvironments: [String]
 
     package init(pins: [BoardPin], runs: [BoardRun], latest: [WorkEvent] = [],
-                 seenWelcomeDay: String = "", configuredEnvironments: [String] = [],
+                 seenWelcomeDay: String = "", configuredEnvironments: [String] = WorkbenchConfig.current.monitor.environments,
                  earliestDay: String? = nil, now: Date = Date()) {
         let current = BoardClock.dayKey(now)
         today = current

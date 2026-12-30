@@ -23,9 +23,9 @@ package enum PrivateFile {
 
     static func lock<T>(_ url: URL, wait: Bool = false, _ body: () throws -> T) throws -> T {
         let fd = open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC,0o600)
-        guard fd >= 0 else { throw Problem("无法取得账号文件锁。") }
+        guard fd >= 0 else { throw Problem("无法锁定本地文件，请检查目录权限。") }
         defer { close(fd) }
-        guard flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { throw Problem("登录信息正在更新，请稍后再试。") }
+        guard flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { throw Problem("文件正在更新，请稍后再试。") }
         defer { flock(fd,LOCK_UN) }
         return try body()
     }
@@ -46,15 +46,15 @@ package enum PrivateFile {
             while written < buffer.count {
                 let n = Darwin.write(fd,buffer.baseAddress!.advanced(by:written),buffer.count-written)
                 if n < 0 && errno == EINTR { continue }
-                guard n > 0 else { throw Problem("登录信息未写完，已保留原文件。") }
+                guard n > 0 else { throw Problem("写入未完成，已保留原文件。") }
                 written += n
             }
         }
-        guard fchmod(fd,0o600) == 0, fsync(fd) == 0 else { throw Problem("登录信息暂时无法同步到磁盘。") }
+        guard fchmod(fd,0o600) == 0, fsync(fd) == 0 else { throw Problem("无法将更改同步到磁盘。") }
         opened = false
         guard close(fd) == 0 else { throw Problem("临时文件未能正常关闭。") }
         if let previous, try read(url) != previous { throw Problem("另一进程已更新登录，未覆盖新的凭据。") }
-        guard rename(temporary.path,url.path) == 0 else { throw Problem("替换未完成，原登录已保留。") }
+        guard rename(temporary.path,url.path) == 0 else { throw Problem("替换未完成，已保留原文件。") }
         let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         if directory >= 0 { _ = fsync(directory); close(directory) }
     }

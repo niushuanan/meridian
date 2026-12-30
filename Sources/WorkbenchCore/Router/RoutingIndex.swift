@@ -8,6 +8,7 @@ extension RouterCandidate {
 // One stable prefix per session. Only changed rows and live evidence are sent with subsequent turns.
 struct RoutingIndex: Sendable {
     let version: Int64
+    let targetHint: String
     let folders: [RouterScope.Folder]
     let rows: [String: String]
     let tasks: [[String: String]]
@@ -16,6 +17,10 @@ struct RoutingIndex: Sendable {
     init(_ candidates: [RouterCandidate], profile: URL, scope: RouterScope, version: Int64,
          tasks: [[String: String]], board: [[String: String]]) {
         self.version = version
+        let config = try? ConfigFile(profile: profile).read()
+        let available = config?.routeAgents ?? WorkClient.builtins.filter(\.canDispatch)
+        let labels = available.map { [$0.id, $0.name, $0.role] }
+        targetHint = "可选目标 " + Self.json(labels) + "，默认接收端 " + (config?.routing.defaultAgentID ?? available.first?.id ?? "")
         self.tasks = tasks
         self.board = board
         folders = scope.folders.filter(\.enabled).sorted { $0.id < $1.id }
@@ -46,7 +51,7 @@ struct RoutingIndex: Sendable {
 
     // Reopen on removal or scope change so an old prefix cannot expose a disabled conversation.
     func changes(from old: Self) -> String? {
-        guard folders == old.folders, old.rows.keys.allSatisfy({ rows[$0] != nil }) else { return nil }
+        guard targetHint == old.targetHint, folders == old.folders, old.rows.keys.allSatisfy({ rows[$0] != nil }) else { return nil }
         let changed = rows.filter { old.rows[$0.key] != $0.value }
         guard changed.count <= 10 else { return nil }
         var diff = [String: Any]()

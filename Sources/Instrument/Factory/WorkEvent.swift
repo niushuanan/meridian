@@ -1,17 +1,5 @@
 import Foundation
 
-package enum WorkClient: String, Codable, Sendable, CaseIterable {
-    case antigravity, codex, claudeCode = "claude-code", dsh
-    package var name: String {
-        switch self {
-        case .antigravity: "Antigravity"
-        case .codex: "Codex"
-        case .claudeCode: "Claude Code"
-        case .dsh: "DSH"
-        }
-    }
-}
-
 package enum WorkState: String, Codable, Sendable, CaseIterable {
     case needsYou = "needs_you", blocked, working, paused, done
     package var label: String {
@@ -26,52 +14,6 @@ package enum WorkState: String, Codable, Sendable, CaseIterable {
     package var priority: Int { Self.allCases.firstIndex(of: self)! }
 }
 
-package enum WorkStage: String, Codable, Sendable, CaseIterable {
-    case code, check, deploy, verify, ok, tokyo, ci, delivered, other
-
-    private var details: (number: String, label: String, hint: String, alias: String?, progress: Int) {
-        switch self {
-        case .code: ("01", "设计开发", "调研、UI 与代码", "改代码", 15)
-        case .check: ("02", "自检复审", "单测与独立复审", "本机轻检", 35)
-        case .deploy: ("03", "部署上线", "测试站、装包与主站", "热修测试站", 50)
-        case .verify: ("04", "实测验收", "录屏、实拍与核验", "验收录屏", 65)
-        case .ok: ("05", "确认拍板", "等你确认", nil, 80)
-        case .tokyo: ("06", "送审预检", "东京 5 项", "东京预检", 90)
-        case .ci: ("07", "合入交付", "串行合入与发布", "ci合入", 95)
-        case .delivered: ("08", "已交付", "今日已收工", "已收工", 100)
-        case .other: ("外轨", "外轨", "汇报与日常事务", nil, 15)
-        }
-    }
-    package var number: String { details.number }
-    package var label: String { details.label }
-    package var hint: String { details.hint }
-    package var defaultProgress: Int { details.progress }
-
-    package init?(input: String) {
-        let key = input.filter { !$0.isWhitespace }.lowercased()
-        guard let stage = Self.allCases.first(where: {
-            key == $0.rawValue || key == $0.number || key == $0.label || key == $0.details.alias
-        }) else { return nil }
-        self = stage
-    }
-
-    // Older rows without a stored stage share the step vocabulary, not the writer's transition rules.
-    package static func infer(step: String, state: WorkState?, previous: Self? = nil) -> Self {
-        if let exact = Self(input: step), exact != .other, exact != .delivered { return exact }
-        let text = step.filter { !$0.isWhitespace }.lowercased()
-        if state == .needsYou && (text.contains("确认合入") || text.contains("验收拍板")) { return .ok }
-        if text.contains("东京预检") || text.contains("送审预检") { return .tokyo }
-        if ["验收", "实测", "录屏", "实拍", "核验"].contains(where: text.contains) { return .verify }
-        if ["测试站", "热修", "部署", "上线", "主站", "装包"].contains(where: text.contains) { return .deploy }
-        if text == "合入" || ["ci合入", "合入主干", "合入main", "mr合入", "合入代码", "合入交付", "云效ci", "ci合并", "发布"].contains(where: text.contains) { return .ci }
-        if ["自检", "复审", "轻检", "单测", "类型检查", "本地编译", "本机编译"].contains(where: text.contains) { return .check }
-        if ["调研", "方案", "设计", "开发", "改代码", "写代码", "编码实现"].contains(where: text.contains) ||
-            step.range(of: #"(?i)(?<![a-z])ui(?![a-z])"#, options: .regularExpression) != nil { return .code }
-        if state == .needsYou, let previous, previous != .other { return .ok }
-        return previous ?? .other
-    }
-}
-
 package enum StepOutcome: String, Codable, Sendable { case active, done, rejected, waiting }
 
 package struct WorkSource: Codable, Equatable, Sendable {
@@ -84,10 +26,13 @@ package struct WorkSource: Codable, Equatable, Sendable {
     }
     package var searchText: String { title.isEmpty ? conversation : title }
     package var canOpen: Bool {
-        switch client {
+        let agent = client.profile ?? WorkClient.builtins.first { $0.client == client }
+        guard let agent, agent.enabled else { return false }
+        if !agent.launchCommand.isEmpty { return !conversation.isEmpty }
+        return switch agent.adapter {
         case .antigravity: !searchText.isEmpty
         case .codex: CodexLink(conversation) != nil
-        case .claudeCode, .dsh: false
+        default: false
         }
     }
 }
@@ -120,10 +65,10 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
 }
 
 extension WorkEvent: DecodableWithConfiguration {
-    package typealias DecodingConfiguration = (taskID: String, stage: WorkStage)?
+    package typealias DecodingConfiguration = (taskID: String?, stage: WorkStage?, legacyProgress: Bool)
 
     package init(from decoder: Decoder) throws {
-        try self.init(from: decoder, configuration: nil)
+        try self.init(from: decoder, configuration: (nil, nil, false))
     }
 
     // Earlier JSON rows have no stage. Decode them in memory, including on a read-only connection.
@@ -137,15 +82,17 @@ extension WorkEvent: DecodableWithConfiguration {
         date = try row.decode(Date.self, forKey: .date)
         state = try row.decode(WorkState.self, forKey: .state)
         step = try row.decode(String.self, forKey: .step)
-        let prior = previous?.taskID == taskID ? previous?.stage : nil
-        if state == .done { stage = .delivered }
-        else {
-            stage = try row.decodeIfPresent(WorkStage.self, forKey: .stage)
-                ?? WorkStage.infer(step: step, state: state, previous: prior)
+        let prior = previous.taskID == taskID ? previous.stage : nil
+        let stored = try row.decodeIfPresent(WorkStage.self, forKey: .stage)
+        let recorded = try row.decode(Int.self, forKey: .progress)
+        if let stored {
+            stage = state == .done && recorded == 0 && WorkflowConfig.v8.definition(stored) != nil ? .delivered : stored
+        } else {
+            stage = LegacyStageDecoder.decode(step: step, state: state, previous: prior)
         }
         outcome = try row.decode(StepOutcome.self, forKey: .outcome)
-        let recorded = try row.decode(Int.self, forKey: .progress)
-        progress = state == .done || recorded == 0 ? stage.defaultProgress : recorded
+        let backfill = recorded == 0 && (stored == nil || previous.legacyProgress)
+        progress = state == .done ? 100 : backfill ? WorkflowConfig.v8.definition(stage)?.progress ?? 0 : recorded
         note = try row.decode(String.self, forKey: .note)
         ask = try row.decode(String.self, forKey: .ask)
         deliverable = try row.decode(String.self, forKey: .deliverable)
@@ -172,28 +119,18 @@ package struct WorkUpdate: Sendable {
     private let currentDirectory: URL?
     package init(currentDirectory: URL? = nil) { self.currentDirectory = currentDirectory }
 
-    private func resolvedStage(after previous: WorkStage?, state: WorkState) -> WorkStage {
-        if state == .done { return .delivered }
-        if stage == .other { return .other }
-        let next = stage ?? WorkStage.infer(step: step ?? "", state: state, previous: previous)
-        if state == .needsYou { return next == .other ? .other : .ok }
-        if let previous, previous == .tokyo || previous == .ci,
-           !rework, outcome != .rejected, next != .ci { return previous }
-        return next == .other ? previous ?? .other : next
-    }
-
-    var checkout: WorkProject.Checkout {
-        WorkProject.Checkout(project, workspace: workspace, currentDirectory: currentDirectory)
+    func checkout(using config: WorkbenchConfig = .current) -> WorkProject.Checkout {
+        WorkProject.Checkout(project, workspace: workspace, currentDirectory: currentDirectory, config: config)
     }
 
     package func event(after history: [WorkEvent], at date: Date, checkout: WorkProject.Checkout? = nil,
-                       names: WorkProject.Names = .init()) throws -> WorkEvent {
-        let checkout = checkout ?? self.checkout
+                       names: WorkProject.Names = .init(), workflow: WorkflowConfig = WorkbenchConfig.current.workflow) throws -> WorkEvent {
+        let checkout = checkout ?? self.checkout()
         let last = history.last
         let author = conversation.flatMap { id in history.last { $0.source.conversation == id }?.client }
         let project = names.displayName(for: history.first?.project ?? checkout.project ?? "")
         guard !project.isEmpty, let rawTitle = title ?? last?.title,
-              let client = client ?? author ?? last?.client else {
+              let client = client ?? author ?? last?.client, !client.rawValue.allSatisfy(\.isWhitespace) else {
             throw Problem("第一次打卡请带上 --project、--title 和 --client。")
         }
         let old = history.last { $0.client == client && (conversation == nil || $0.source.conversation == conversation) }
@@ -201,16 +138,17 @@ package struct WorkUpdate: Sendable {
                                 title: conversationTitle ?? old?.source.title ?? "")
         let name = WorkTitle.preferred(rawTitle, conversationTitle: source.title, previous: last?.title)
         let state = state ?? (ask == nil ? last?.state ?? .working : .needsYou)
-        if stage == .delivered && state != .done { throw Problem("请用 work done 收工，任务会自动归入 08 已交付。") }
-        let stage = resolvedStage(after: last?.stage, state: state)
+        let stage = try workflow.next(self, state: state, previous: last?.stage)
+        let definition = workflow.definition(stage)
+        let defaultProgress = definition?.progress ?? 0
         let switched = workspace != nil && workspace != last?.workspace
         let newBranch = switched && !checkout.branch.isEmpty ? checkout.branch : nil
         let branch = branch ?? newBranch ?? history.last(where: { !$0.branch.isEmpty })?.branch ?? checkout.branch
-        let stepName = step ?? (last?.stage == stage ? last?.step : nil) ?? (stage == .other ? "开工" : stage.label)
+        let stepName = step ?? (last?.stage == stage ? last?.step : nil) ?? (stage == workflow.outside?.stage ? "开工" : definition?.name ?? stage.rawValue)
         let fallback = if let last, last.progress > 0 {
-            last.stage == stage ? last.progress : max(last.progress, stage.defaultProgress)
+            last.stage == stage ? last.progress : max(last.progress, defaultProgress)
         } else {
-            stage.defaultProgress
+            defaultProgress
         }
         let progress = state == .done ? 100 : progress ?? fallback
         guard (0...100).contains(progress) else { throw Problem("进度请填 0 到 100 的整数。") }

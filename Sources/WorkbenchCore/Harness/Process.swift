@@ -5,7 +5,6 @@ struct HarnessInstallation: Sendable {
     let profile: URL
     let cli: URL
     var workspace: URL { profile.appending(path: "Library/Application Support/BigBrother/Agent", directoryHint: .isDirectory) }
-    var launcher: URL { profile.appending(path: ".local/bin/agy") }
 
     init(_ profile: URL, cli: URL? = nil) {
         self.profile = profile
@@ -26,16 +25,16 @@ final class HarnessProcess: Sendable {
     let frames: AsyncStream<Data>
     var pid: pid_t { task.processIdentifier }
 
-    init(_ install: HarnessInstallation) throws {
-        guard FileManager.default.isExecutableFile(atPath: install.launcher.path) else {
-            throw Problem("请先安装 Antigravity CLI 并登录，再试一次。")
+    init(_ install: HarnessInstallation, provider: RuntimeProvider) throws {
+        guard let name = provider.command.first, let launcher = ConfigDetect(profile: install.profile).executable(name) else {
+            throw Problem("未找到 \(provider.name) 的启动命令，请检查基座配置。")
         }
         try FileManager.default.createDirectory(at: install.workspace, withIntermediateDirectories: true)
         let output = Pipe()
         let (frames, stream) = AsyncStream.makeStream(of: Data.self)
         self.frames = frames
-        task.executableURL = install.launcher
-        task.arguments = ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
+        task.executableURL = launcher
+        task.arguments = Array(provider.command.dropFirst())
         task.currentDirectoryURL = install.workspace
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = install.profile.appending(path: ".local/bin").path + ":/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"

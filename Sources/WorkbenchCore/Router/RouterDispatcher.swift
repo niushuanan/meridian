@@ -28,7 +28,7 @@ package struct RouterDispatcher: Sendable {
         self.receiptTimeout = receiptTimeout
     }
 
-    private struct Delivery {
+    struct Delivery: Sendable {
         let conversation, project, method: String
         var queued = false
     }
@@ -41,32 +41,37 @@ package struct RouterDispatcher: Sendable {
         let preset = preset.flatMap { $0.matches(target) ? $0 : nil }
         let text = RouterPresetStore.compose(prompt: core, preset: preset)
         let subject = String(Evidence.redact(title.isEmpty ? core : title).prefix(22))
-        if let pending, !pending.canCheck || target.client != .antigravity { throw pending }
+        let config = try ConfigFile(profile: profile).read()
+        let agent = (config?.agents ?? WorkClient.builtins).first { $0.client == target.client }
+        let usesBridge = agent?.usesDesktopBridge == true
+        if let pending, !pending.canCheck { throw pending }
         if pending == nil, let scope = try RouterScope.read(profile), !scope.allows(target.client, target.folderPath) {
             throw Problem("该项目已移出路由范围，请重新选择对话。")
         }
         let delivery: Delivery
-        switch target.client {
-        case .antigravity:
+        if pending != nil {
             delivery = try await desktop(target, text, attachments, subject, pending)
-        case .codex:
-            delivery = try codex(target, text, attachments, mode, preset: preset)
-        default: throw Problem("请重新选择目标对话。")
-        }
+        } else if let agent, agent.enabled, agent.canDispatch {
+            if usesBridge {
+                delivery = try await desktop(target, text, attachments, subject, nil)
+            } else {
+                delivery = try await deliver(agent, target, text, attachments, title: subject, mode: mode, preset: preset)
+            }
+        } else { throw Problem("该 Agent 已停用或未配置派发命令，请重新选择。") }
         var task = target.meridianTaskId
         // The sidecar binds an existing card. Only open a new card after confirmed delivery.
-        if task.isEmpty || target.client == .codex {
+        if task.isEmpty || !usesBridge {
             var update = WorkUpdate()
             update.id = task.isEmpty ? nil : task
             update.title = task.isEmpty ? subject : nil
-            update.project = target.folderName
+            update.project = config.flatMap { WorkProject.assigned(target.folderPath, in: $0, profile: profile) } ?? target.folderName
             update.workspace = target.folderPath
             update.client = target.client
             update.conversation = delivery.conversation
             update.conversationTitle = target.isNew ? subject : target.title
             update.state = .working
-            update.stage = .code
-            update.note = delivery.queued ? "消息已在 Codex 桌面对话排队。" : "已派发至 \(target.client.name) 桌面对话。"
+            update.stage = config?.workflow.entry
+            update.note = delivery.queued ? "消息已在目标对话排队。" : "已派发至 \(target.client.name) 对话。"
             do { task = try FactoryLedger(root: root).append(update).taskID }
             catch { task = "" } // Delivery succeeded. The UI reports the missing card without resending.
         }
@@ -77,28 +82,38 @@ package struct RouterDispatcher: Sendable {
 
     private func desktop(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
                          _ title: String, _ pending: DeliveryPending?) async throws -> Delivery {
-        let base = profile.appending(path: ".gemini/config/meridian-monitor")
+        let bridge = DesktopBridge(profile: profile)
         let request: UUID
-        if case .waiting(let key) = pending { request = key } else { request = UUID() }
-        let id = request.uuidString.lowercased()
-        if pending == nil {
-            guard let stamp = FileStamp(base.appending(path: "dispatch-bridge.alive")),
-                  Date().timeIntervalSince1970 - Double(stamp.seconds) < 90 else {
-                throw Problem("请在 Antigravity 启用桌面派发桥后重试。")
-            }
-            let payload: [String: Any] = [
-                "version": 2, "id": id, "kind": "router", "action": target.action,
-                "workspace": target.folderPath, "projectId": target.projectId, "conversationId": target.conversationId,
-                "title": title, "model": "pro", "prompt": text, "attachments": attachments.map(\.record),
-                "taskId": target.meridianTaskId, "createdAt": Date().formatted(.iso8601)
-            ]
-            let queue = base.appending(path: "queue")
-            try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try PrivateFile.replace(queue.appending(path: id + ".json"), with: JSONSerialization.data(withJSONObject: payload))
+        if case .waiting(let key) = pending { request = key } else {
+            request = UUID()
+            try bridge.enqueue(request, kind: "router", workspace: target.folderPath, project: target.projectId,
+                               conversation: target.conversationId, title: title, prompt: text,
+                               attachments: attachments.map(\.record), taskID: target.meridianTaskId)
         }
-        let receipt = try await DesktopReceipt.wait(in: base, request: request, expected: target.conversationId,
+        let receipt = try await DesktopReceipt.wait(in: bridge.directory, request: request, expected: target.conversationId,
                                                     timeout: receiptTimeout)
         return Delivery(conversation: receipt.conversation, project: receipt.project, method: receipt.method)
+    }
+
+    func deliver(_ agent: AgentProfile, _ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
+                 title: String, mode: String, preset: RouterPreset? = nil) async throws -> Delivery {
+        if agent.dispatchCommand.isEmpty {
+            guard agent.adapter == .codex else { throw Problem("请先设置派发命令。") }
+            return try codex(target, text, attachments, mode, preset: preset)
+        }
+        let payload: [String: Any] = [
+            "action": target.action, "workspace": target.folderPath, "projectId": target.projectId,
+            "conversationId": target.conversationId, "taskId": target.meridianTaskId, "title": title,
+            "mode": mode, "prompt": text, "attachments": attachments.map(\.record)
+        ]
+        let data = try await LocalCommand.run(agent.dispatchCommand, input: JSONSerialization.data(withJSONObject: payload),
+                                              profile: profile, directory: URL(fileURLWithPath: target.folderPath))
+        guard let row = object(data), row["ok"] as? Bool == true, !row.text("conversationId").isEmpty,
+              target.isNew || target.conversationId == row.text("conversationId")
+        else { throw Problem("派发命令未确认目标对话，请先检查接收端。") }
+        let project = row.text("projectId")
+        return Delivery(conversation: row.text("conversationId"), project: project.isEmpty ? target.projectId : project,
+                        method: "cli")
     }
 
     private func codex(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],

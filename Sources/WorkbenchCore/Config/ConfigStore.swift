@@ -1,0 +1,81 @@
+import Foundation
+import Instrument
+
+package struct ConfigStore: Sendable {
+    package let profile, root: URL
+    package var file: URL { source.url }
+    private var source: ConfigFile { ConfigFile(root: root) }
+    package var revision: String {
+        guard let stamp = FileStamp(file) else { return "0" }
+        return "\(stamp.device).\(stamp.inode).\(stamp.size).\(stamp.seconds).\(stamp.nanos)"
+    }
+
+    package init(profile: URL = home, root: URL? = nil) {
+        self.profile = profile
+        self.root = root ?? ConfigFile(profile: profile).root
+    }
+
+    package func load() throws -> WorkbenchConfig {
+        let config = try source.read() ?? ConfigMigration(profile: profile, root: root).seed()
+        try ConfigPatch.validate(config)
+        return config
+    }
+
+    @discardableResult
+    package func initialize(dryRun: Bool = false) throws -> WorkbenchConfig {
+        if file.exists { return try load() }
+        return try update(dryRun: dryRun) { _ in }
+    }
+
+    @discardableResult
+    package func save(_ config: WorkbenchConfig, ifRevision: String? = nil) throws -> WorkbenchConfig {
+        try update(ifRevision: ifRevision) { $0 = config }
+    }
+
+    @discardableResult
+    package func apply(_ data: Data, dryRun: Bool = false, ifRevision: String? = nil) throws -> WorkbenchConfig {
+        try update(dryRun: dryRun, ifRevision: ifRevision) { $0 = try ConfigPatch.apply(data, to: $0) }
+    }
+
+    @discardableResult
+    package func reset(section: String? = nil) throws -> WorkbenchConfig {
+        try update(resetAll: section == nil) { $0 = try ConfigPatch.reset(section: section, in: $0) }
+    }
+
+    package func exportJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(load())
+    }
+
+    @discardableResult
+    package func update(dryRun: Bool = false, ifRevision: String? = nil, resetAll: Bool = false,
+                        _ edit: (inout WorkbenchConfig) throws -> Void) throws -> WorkbenchConfig {
+        func perform() throws -> WorkbenchConfig {
+            if let ifRevision, ifRevision != revision { throw Problem("配置刚刚更新，请重新读取后再修改。") }
+            let old: WorkbenchConfig
+            do { old = try load() }
+            catch {
+                // A confirmed full reset can repair a malformed file without guessing its external targets.
+                guard resetAll, file.exists else { throw error }
+                old = WorkbenchConfig()
+            }
+            var next = old
+            try edit(&next)
+            try ConfigPatch.validate(next)
+            guard !dryRun, resetAll || !file.exists || old != next else { return next }
+            let data = try JSONEncoder().encode(next)
+            let monitor = MonitorFiles(profile: profile)
+            try monitor.commit(from: old.monitor, to: next.monitor) {
+                try PrivateFile.replace(file, with: data)
+            }
+            if root.path == LedgerPulse.root.path { WorkbenchConfig.present(next) }
+            DistributedNotificationCenter.default().postNotificationName(ConfigFile.changed, object: root.path,
+                                                                          userInfo: nil, deliverImmediately: true)
+            return next
+        }
+        if dryRun { return try perform() }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return try PrivateFile.lock(root.appending(path: "config.lock"), wait: true, perform)
+    }
+}
