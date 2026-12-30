@@ -128,7 +128,8 @@ extension HarnessChecks {
             let began = ContinuousClock.now
             let foreground = NSWorkspace.shared.frontmostApplication
             let captured = ContinuousClock.now
-            _ = RouteCue(meridianPage: "能耗趋势", frontmostApp: foreground?.localizedName ?? "")
+            _ = RouteCue(page: "能耗趋势", windowVisible: true, foregroundPID: foreground?.processIdentifier,
+                         frontmostApp: foreground?.localizedName ?? "")
             return (began.duration(to: captured), captured.duration(to: .now))
         }
         log("前台线索 · 首次获取前台对象 \(cueTimings[0].0)，11 次中位数 \(cueTimings.map(\.0).sorted()[5])，首次解析应用名 \(cueTimings[0].1)")
@@ -171,7 +172,8 @@ extension HarnessChecks {
         log("PASS 同步 · 3 份画像，2 条独立旧对话，首次 \(start.duration(to: completed))，增量复查无更新 \(completed.duration(to: .now))")
         let router = QuickRouter(bridge: bridge)
         await router.prepare(snapshot: snapshot)
-        let cue = RouteCue(meridianPage: "能耗趋势", frontmostApp: "潮汐镜")
+        let cue = RouteCue(page: "能耗趋势", windowVisible: true, foregroundPID: ProcessInfo.processInfo.processIdentifier,
+                           frontmostApp: "潮汐镜")
         let trials = [
             Trial(name: "陌生图标", text: "那个叫“琥珀云”的图标怎么成了一块白板？帮我看看。", folder: "drift", probe: true),
             Trial(name: "跨仓歧义", text: "列表往下翻两下又跳回头了，怎么回事啊？", folder: ""),

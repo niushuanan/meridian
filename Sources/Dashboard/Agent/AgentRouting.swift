@@ -26,10 +26,12 @@ extension AgentState {
         // Freeze the foreground before showing the panel. Resolve its name off the hotkey path.
         let foreground = NSWorkspace.shared.frontmostApplication
         let page = workspace?.page.title ?? ""
+        let visible = workspace?.delivery.windowVisible == true
         let clean = attachments.isEmpty && !savingFiles
         let job = Task { [weak self, profile, store, routing] in
             guard let profile, !Task.isCancelled else { return ContextSnapshot(candidates: []) }
-            self?.routeCue = RouteCue(meridianPage: page, frontmostApp: foreground?.localizedName ?? "")
+            self?.routeCue = RouteCue(page: page, windowVisible: visible, foregroundPID: foreground?.processIdentifier,
+                                      frontmostApp: foreground?.localizedName ?? "")
             if clean, let store { Task.detached(priority: .utility) { store.prune() } }
             let result = await ContextSnapshot.capture(profile: profile)
             if !Task.isCancelled, !routing.presented { routing.overview.scope = result.scope }

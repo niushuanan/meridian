@@ -4,8 +4,8 @@ import Instrument
 package struct RouteCue: Sendable {
     let meridianPage, frontmostApp: String
 
-    package init(meridianPage: String = "", frontmostApp: String = "") {
-        self.meridianPage = meridianPage
+    package init(page: String = "", windowVisible: Bool = false, foregroundPID: pid_t? = nil, frontmostApp: String = "") {
+        meridianPage = windowVisible && foregroundPID == ProcessInfo.processInfo.processIdentifier ? page : ""
         self.frontmostApp = frontmostApp
     }
 }
@@ -109,8 +109,9 @@ package actor QuickRouter {
             prompt += "\n如果原音提到未收录的项目别称，可用 meridian_search_rooms 查该别称。"
         }
         if !cue.meridianPage.isEmpty || !cue.frontmostApp.isEmpty {
-            prompt += "\n前台弱线索\n" + RoutingIndex.json(["page": ContextTranscript.excerpt(cue.meridianPage),
-                                                         "app": ContextTranscript.excerpt(cue.frontmostApp)])
+            var context = ["app": ContextTranscript.excerpt(cue.frontmostApp)]
+            if !cue.meridianPage.isEmpty { context["page"] = ContextTranscript.excerpt(cue.meridianPage) }
+            prompt += "\n前台弱线索\n" + RoutingIndex.json(context)
         }
         prompt += "\n本轮输入\n" + text
         let reply: String
