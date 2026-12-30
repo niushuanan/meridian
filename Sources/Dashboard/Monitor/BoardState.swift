@@ -12,12 +12,16 @@ import WorkbenchCore
     let ledger: BoardLedger?
     private let factory: FactoryLedger?
     private let scheduler: BoardSchedule?
-    private(set) var workspacePath: String
+    @ObservationIgnored weak var workspace: Workspace?
+    private(set) var config: WorkbenchConfig
+    var workspacePath: String { config.monitor.defaultWorkspace }
     @ObservationIgnored private var observers = [NSObjectProtocol]()
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var requestedPin: String?
     @ObservationIgnored private var scheduleStamp: FileStamp?
+    @ObservationIgnored private var badgeStamp: FileStamp?
+    @ObservationIgnored private var badgeStart = ""
     private(set) var visible = false
     private var initialBadge: Int?
     var snapshot: BoardSnapshot {
@@ -26,11 +30,6 @@ import WorkbenchCore
                 selectedDay = snapshot.today
             } else if selectedDay == nil && !snapshot.hasHistory {
                 selectedDay = snapshot.today
-            }
-            let available = snapshot.configuredEnvironments
-            if available != oldValue.configuredEnvironments {
-                let kept = collectEnvs.filter(available.contains)
-                collectEnvs = kept.isEmpty ? available : kept
             }
         }
     }
@@ -53,7 +52,7 @@ import WorkbenchCore
     var pendingDispatches = [String: BoardPendingDispatch]()
     var sending = false
     var collecting = false
-    private(set) var schedule: BoardScheduleState?
+    var schedule: BoardScheduleState?
     private(set) var scheduleIssue = ""
     var notice = ""
     var noticeError = false
@@ -66,12 +65,49 @@ import WorkbenchCore
         ledger = root.map(BoardLedger.init)
         factory = root.map(FactoryLedger.init)
         scheduler = profile.map { BoardSchedule(profile: $0) }
-        workspacePath = profile.map { BoardDispatcher.configuredWorkspace(profile: $0) } ?? "Limix"
-        if profile == nil { schedule = BoardSample.schedule }
-        let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
-        collectEnvs = envs
-        selectedDay = BoardClock.dayKey(now)
-        snapshot = BoardSnapshot(pins: [], runs: [], configuredEnvironments: envs, now: now)
+        let value = root.map { ConfigFile(root: $0).value } ?? WorkbenchConfig()
+        config = value
+        collectEnvs = value.monitor.environments
+        if let time = value.monitor.schedule {
+            schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone, slots: [])
+        }
+        let day = BoardClock.dayKey(now, zone: value.monitor.zone)
+        selectedDay = day
+        snapshot = BoardSnapshot(pins: [], runs: [], configuredEnvironments: value.monitor.environments,
+                                 now: BoardClock.date(from: day) ?? now)
+    }
+
+    func configure(_ next: WorkbenchConfig) {
+        let previous = config
+        guard previous.monitor != next.monitor || previous.collaboration != next.collaboration ||
+              previous.agents != next.agents || previous.routing.defaultAgentID != next.routing.defaultAgentID ||
+              previous.projects != next.projects || previous.workspaces != next.workspaces else { return }
+        config = next
+        let monitor = next.monitor
+        if snapshot.configuredEnvironments != monitor.environments {
+            let selected = previous.monitor.targets.filter { collectEnvs.contains($0.name) }.map(\.id)
+            let kept = monitor.targets.filter { $0.enabled && selected.contains($0.id) }.map(\.name)
+            let all = collectEnvs == previous.monitor.environments
+            collectEnvs = all || kept.isEmpty || !monitor.enabled ? monitor.environments : kept
+            snapshot.configuredEnvironments = monitor.environments
+            // An archived pin keeps its recorded environment and its place in the review.
+            if !environment.isEmpty, !snapshot.environments.contains(environment) { environment = "" }
+        }
+        if previous.dispatchAgent?.id != next.dispatchAgent?.id { routes.removeAll() }
+        if previous.monitor.schedule != monitor.schedule {
+            if let time = monitor.schedule {
+                schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone,
+                                              slots: schedule?.slots ?? [])
+                scheduleIssue = ""
+            } else {
+                schedule = nil
+                scheduleIssue = "请先在系统设置中启用定时巡检。"
+            }
+        }
+        if previous.monitor.timeZone != monitor.timeZone {
+            badgeStamp = nil
+            if visible { reload() }
+        }
     }
 
     var badgeText: String {
@@ -128,10 +164,16 @@ import WorkbenchCore
     // The sidebar only needs a count while the board is hidden.
     func refreshBadgeIfNeeded() {
         guard !visible, refreshTask == nil, let ledger else { return }
-        let start = snapshot.weekStart
+        let stamp = FileStamp(ledger.file)
+        let start = BoardClock.shifted(BoardClock.dayKey(zone: config.monitor.zone), by: -6)
+        guard initialBadge == nil || badgeStamp != stamp || badgeStart != start else { return }
         refreshTask = Task {
             let count = await Task.detached(priority: .utility) { try? ledger.unreadCount(since: start) }.value
-            if !Task.isCancelled { initialBadge = count }
+            guard !Task.isCancelled else { return }
+            refreshTask = nil
+            initialBadge = count
+            badgeStamp = stamp
+            badgeStart = start
         }
     }
 
@@ -141,10 +183,13 @@ import WorkbenchCore
         let day = selectedDay ?? snapshot.today
         let memories = tool == .memories
         let requested = requestedPin
+        let zone = config.monitor.zone
         refreshTask = Task {
+            defer { if !Task.isCancelled { refreshTask = nil } }
             do {
-                let loaded = try await Self.read(ledger, factory, profile, day, memories, requested)
+                var loaded = try await Self.read(ledger, factory, zone, day, memories, requested)
                 guard !Task.isCancelled else { return }
+                loaded.configuredEnvironments = config.monitor.environments
                 if snapshot.today != loaded.today, selectedDay == snapshot.today {
                     selectedDay = loaded.today
                     resetReview()
@@ -166,19 +211,18 @@ import WorkbenchCore
         }
     }
 
-    nonisolated private static func read(_ ledger: BoardLedger, _ factory: FactoryLedger, _ profile: URL?,
+    nonisolated private static func read(_ ledger: BoardLedger, _ factory: FactoryLedger, _ zone: TimeZone,
                                         _ day: String, _ memories: Bool, _ requested: String?) async throws -> BoardSnapshot {
-        let now = Date()
-        let week = BoardClock.shifted(BoardClock.dayKey(now), by: -6)
+        let today = BoardClock.dayKey(zone: zone)
+        let week = BoardClock.shifted(today, by: -6)
         let selected = try requested.flatMap { try ledger.pin(id: $0)?.day } ?? day
         let pins = try ledger.canvasPins(since: week, day: selected, memories: memories)
         let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
-        let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
         return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
                                  latest: factory.latest(for: ids),
                                  seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
-                                 configuredEnvironments: envs,
-                                 earliestDay: ledger.earliestDay(), now: now)
+                                 configuredEnvironments: [], earliestDay: ledger.earliestDay(),
+                                 now: BoardClock.date(from: today) ?? Date())
     }
 
     func showBrief() {
@@ -186,10 +230,15 @@ import WorkbenchCore
         selection = nil
         let first = cards.first
         mode = first == nil || first?.status == .unread ? .brief : .carousel
-        guard snapshot.shouldShowWelcome, selectedDay == snapshot.today else { return }
-        snapshot.seenWelcomeDay = snapshot.today
-        do { try ledger?.setMeta("welcomeSeenDay", value: snapshot.today) }
-        catch { flash(error.localizedDescription, isError: true) }
+    }
+
+    func markBriefSeen(duringTour tourActive: Bool) {
+        guard visible, !tourActive, briefOpen, snapshot.shouldShowWelcome,
+              selectedDay == snapshot.today else { return }
+        do {
+            try ledger?.setMeta("welcomeSeenDay", value: snapshot.today)
+            snapshot.seenWelcomeDay = snapshot.today
+        } catch { flash(error.localizedDescription, isError: true) }
     }
 
     func closePanels() {
@@ -209,24 +258,22 @@ import WorkbenchCore
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
         if tool == .memories { reload() }
-        if tool == .collector { refreshTargets() }
         if tool == .schedule { refreshSchedule() }
     }
 
-    func refreshTargets() {
-        guard let profile else { return }
-        let names = BoardDispatcher.configuredEnvironments(profile: profile)
-        if names != snapshot.configuredEnvironments { snapshot.configuredEnvironments = names }
-        workspacePath = BoardDispatcher.configuredWorkspace(profile: profile)
-    }
-
-    func refreshSchedule(ifChanged: Bool = false) {
+    func refreshSchedule(ifChanged: Bool = true) {
         guard let scheduler else { return }
         let stamp = FileStamp(scheduler.file)
-        if ifChanged && stamp == scheduleStamp { return }
+        if ifChanged && stamp == scheduleStamp, schedule != nil || !scheduleIssue.isEmpty { return }
         scheduleStamp = stamp
+        guard let time = config.monitor.schedule else {
+            schedule = nil
+            scheduleIssue = "请先在系统设置中启用定时巡检。"
+            return
+        }
         do {
-            schedule = try scheduler.read()
+            let slots = stamp == nil ? [] : try scheduler.read().slots
+            schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone, slots: slots)
             scheduleIssue = ""
         } catch {
             schedule = nil
@@ -235,15 +282,14 @@ import WorkbenchCore
     }
 
     func saveSchedule(hour: Int, minute: Int) {
-        do {
-            if let scheduler {
-                schedule = try scheduler.updateTime(hour: hour, minute: minute)
-                scheduleStamp = FileStamp(scheduler.file)
-            } else {
-                schedule = schedule?.preview(hour: hour, minute: minute)
-            }
-            tool = nil
-        } catch { flash(error.localizedDescription, isError: true) }
+        guard let workspace, let schedule else { return }
+        let saved = workspace.config.save {
+            $0.monitor.schedule = .init(hour: hour, minute: minute, timeZone: schedule.timeZone)
+        }
+        guard saved else { flash(workspace.config.error, isError: true); return }
+        configure(workspace.config.value)
+        if let scheduler { scheduleStamp = FileStamp(scheduler.file) }
+        tool = nil
     }
 
     func selectDay(_ day: String?) {

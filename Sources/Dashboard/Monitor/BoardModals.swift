@@ -71,7 +71,7 @@ struct BoardSchedulePanel: View {
             HStack {
                 Text("定时巡检").ui(15, .semibold)
                 Spacer()
-                Text(plan.timeZone == BoardClock.zone.identifier ? "上海时间" : plan.timeZone)
+                Text(TimeZone(identifier: plan.timeZone)?.localizedName(for: .generic, locale: .current) ?? plan.timeZone)
                     .ui(11.5, .regular, Theme.control)
             }
             HStack(spacing: 6) {
