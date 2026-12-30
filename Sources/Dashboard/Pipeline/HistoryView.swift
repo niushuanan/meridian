@@ -45,7 +45,7 @@ struct ResultRow: View {
         HStack(alignment: .top, spacing: 14) {
             Button { state.selected = item.id } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    ClientLine(sources: item.sources, aligned: true)
+                    ClientLine(sources: item.sources, agents: state.agents, aligned: true)
                     VStack(alignment: .leading, spacing: 6) {
                         WorkListTitle(item: item).frame(minHeight: 20)
                         if !item.deliverable.isEmpty && item.deliverable != item.title {

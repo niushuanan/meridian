@@ -10,10 +10,10 @@ struct DecisionDrawer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                ClientLine(sources: item.sources, size: 18)
+                ClientLine(sources: item.sources, agents: state.agents, size: 18)
                 Text(item.project).ui(13.5, .semibold).lineLimit(1)
                 Spacer(minLength: 2)
-                StageCaption(stage: item.latest.stage)
+                StageCaption(stage: item.latest.stage, workflow: state.workflow)
                 WorkStamp(state: state, item: item)
                 ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情")
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
@@ -36,7 +36,7 @@ struct DecisionDrawer: View {
                     FactoryHeading(title: state.tab == .digest ? "时段内播报" : "AI 实时播报")
                     ForEach(item.events.suffix(3).reversed()) { event in
                         HStack(alignment: .top, spacing: 8) {
-                            ClientEmblem(client: event.client, size: 15)
+                            ClientEmblem(agent: state.agents.identity(event.client), size: 15)
                             Text(event.note).ui(12.5, .regular, Theme.ink2).lineSpacing(3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text(FactoryStyle.ago(event.date, now: state.now)).ui(11, .regular, Theme.muted).fixedSize()
@@ -74,7 +74,7 @@ struct DecisionDrawer: View {
     private func relay(_ step: WorkStep) -> some View {
         HStack(alignment: .top, spacing: 11) {
             VStack(spacing: 5) {
-                ClientEmblem(client: step.source.client, size: 17, live: step.end == nil)
+                ClientEmblem(agent: state.agents.identity(step.source.client), size: 17, live: step.end == nil)
                 if step.id != item.steps.last?.id { Hairline(axis: .vertical, color: Theme.line).padding(.bottom, 5) }
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -83,7 +83,7 @@ struct DecisionDrawer: View {
                     Text(step.mark).ui(12.5, .bold, step.tone)
                     if step.outcome == .rejected { Text("打回").ui(11.5, .medium, Theme.failed) }
                     Spacer()
-                    Text(step.stamp(at: state.elapsedThrough)).ui(11.5, .regular, Theme.muted)
+                    Text(step.stamp(at: state.elapsedThrough, workflow: state.workflow)).ui(11.5, .regular, Theme.muted)
                 }
                 Text(step.note).ui(12, .regular, Theme.control).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)

@@ -48,7 +48,7 @@ struct MediaLightbox: View {
         }
         .overlay(alignment: .bottom) {
             if let feedback = state.launch {
-                LaunchToast(feedback: feedback, state: state).id(feedback.id).padding(.bottom, 24)
+                LaunchToast(feedback: feedback, state: state).id(feedback.id).padding(.bottom, 68)
             }
         }
         .onChange(of: reduced) { _, active in
@@ -67,9 +67,9 @@ struct MediaLightbox: View {
         let stage = item.latest.stage
         let title = item.project + " · " + item.title
         return HStack(spacing: compact ? 8 : 12) {
-            ClientLine(sources: item.sources, size: 18)
+            ClientLine(sources: item.sources, agents: state.agents, size: 18)
             Text(title).ui(14, .semibold).lineLimit(1).help(title)
-            Text(stage == .other ? item.state.label : stage.number + " " + stage.label)
+            Text(state.workflow.caption(stage))
                 .ui(11.5, .medium, item.state.ink).fixedSize().padding(.horizontal, 8).frame(height: 22)
                 .insetWell(radius: 6, color: item.state.wash)
             Text(metadata).ui(12, .regular, Theme.muted).fixedSize()

@@ -54,7 +54,7 @@ struct BroadcastFeed: View {
     private func broadcast(_ event: WorkEvent, last: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(spacing: 6) {
-                ClientEmblem(client: event.client, size: 16)
+                ClientEmblem(agent: state.agents.identity(event.client), size: 16)
                 if !last { Hairline(axis: .vertical, color: Theme.line).padding(.bottom, 6) }
             }.frame(width: 17)
             VStack(alignment: .leading, spacing: 4) {
