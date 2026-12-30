@@ -90,7 +90,7 @@ meridian digest --hours 1 --project 门店体验 --json
 - 轻敲右 Shift 开始说话，再敲一次结束。按住说话则松手结束。可在 Super Agent 页点击右上角键帽改键，或直接点击精灵。点击路由或按 Tab 选择对话，在下方微调提示词、粘贴截图或拖入文件。回车派发，⇧↩ 换行，Esc 收起候选或取消。
 - 直接打字或拖入附件后输入指令也能定位对话。输入至少 6 个字、停顿约 600 毫秒后，助手会重新推荐目标。手动选过的对话保持不变。改写或追加口述会清除旧的执行建议。
 - 切到其他应用或打开命令栏时，浮窗保留草稿并暂停接收按键，点回浮窗即可继续。关主窗不会中断浮窗聆听。页内消息正在派发时关闭主窗，浮窗会接着显示回执。
-- 全局热键需要 macOS 辅助功能权限。首次录音会申请麦克风和语音识别权限。中文识别优先在设备上完成。识别不可用或置信度较低时，模型会收到录音用于转写。路由会将近期对话摘要和任务线索交给本机登录的 Antigravity CLI，只有确认派发后，目标对话才收到提示词和附件。
+- 全局热键需要 macOS 辅助功能权限，首次录音会申请麦克风权限。松开按键后，Meridian 把同一份录音交给已登录的 Antigravity CLI 并行转写和匹配对话。默认发送 16 kHz 单声道 AAC-LC（M4A，32 kbps），编码失败时改用 WAV。在线转写失败时才申请语音识别权限并尝试在设备上转写。用户可以直接打字接管，确认发送后目标对话才收到提示词和附件。
 - 点击目录右上角的按钮或按 `⌘\` 收起或展开目录。收起后，点交通灯旁的搜索按钮打开命令栏，点板块标题可直接切页。主窗会记住目录状态，样本模式始终从展开态启动。
 - ⌘K 可搜索页面、任务和账号，也可提问。↑↓ 选择，回车执行，Esc 先返回列表，再收起。推荐切号会进入原有的确认流程。
 
@@ -143,7 +143,10 @@ meridian digest --hours 1 --project 门店体验 --json
 - `meridian status --json` 查看概况，`meridian token summary --range 7d --json` 看近 7 天，`meridian token models --range 30d --top 5 --json` 看排行。`meridian memory --top 8 --json` 查看占用最高的应用。
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
 - ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
-- 助手的三类会话共用一个进程，空闲 5 分钟退出。`meridian mcp` 仍提供 10 个工具。`meridian mcp --router` 仅提供 `meridian_search_context`、`meridian_read_transcript` 和 `meridian_work_list`，路由和润色自动拒绝操作授权。路由失败时可从本机快照选择目标，润色失败时保留原话。
+- 在助手顶栏的「路由范围」里为 Antigravity 和 Codex 分别选择项目、编辑备注。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
+- 常驻进程每 5 分钟通知工作台检查更新。工作台未运行时调用 `meridian router sync`，完成后退出。只将新增的明确问答交给 Gemini Helium（xhigh）整理。每条摘要保留初始目标、里程碑、当前进展和关键词，展示文本最多 200 字。`Router/map.sqlite` 存放摘要、读取进度、全文索引和确认后的改选计数。
+- 工作台的命令栏、路由、转写和摘要共用一个 ACP 进程，空闲 5 分钟退出。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
+- 转写默认使用 Gemini Helium（low）。目录名、项目备注、活跃对话的关键词和本地术语会帮助识别专有名词。确认发送后，口述中被手动替换的短词可保存在 `Router/vocabulary.json`，供后续转写使用。匹配失败时仍可从本机候选中选择。
 - 图片与文件保存在数据目录的 `Router/attachments` 下，按 7 天和 100 MB 清理。图片通过桌面桥或 Relay 的原生附件参数发送，追发和排队由客户端按支持能力附本地路径。
 - Codex 候选只包含桌面线程。Relay 确认接管或排队后才写入任务卡，排队时会单独标明。明确拒收可以重试。Antigravity 回执尚未到达时只查原请求。投递结果未知时会保留草稿和已有标识，请到目标客户端核对，回车不会重复新建或追发。
 - 构建及打卡无需第三方 Swift 包。首次提问前请安装并登录 Antigravity CLI。账号切换完全由外部 Antigravity 读取页面策略并按 Skill 渐进式披露手册自主操控，不依赖硬编码恢复脚本。
@@ -179,7 +182,7 @@ meridian digest --hours 1 --project 门店体验 --json
 
 **日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置串行编译四个目标，在隔离目录运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
 
-**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，完成后打印 2× 截图所在的临时目录。无需发包或安装。
+**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证路由范围、双胶囊加载、流式编辑与改字复核。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
 
 **按需发版与装机**　仅在准备升级本机运行版、改动涉及打包、图标、Skill 或 `Info.plist`，或用户明确要求发版装机时，在干净的主仓 `main` 完整构建并验证一次。
 
