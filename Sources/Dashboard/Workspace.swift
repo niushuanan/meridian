@@ -68,12 +68,12 @@ import WorkbenchCore
         tour.workspace = self
         commands.connect(to: config.value.runtime.provider(for: .interactive))
         if autoOnboarding || config.store != nil { page = homePage }
-        config.onChange = { [weak self] next in self?.applyConfiguration(next) }
+        config.onChange = { [weak self] previous, next in self?.applyConfiguration(previous, next) }
         if autoOnboarding { startOnboarding(replay: false) }
     }
 
-    private func applyConfiguration(_ next: WorkbenchConfig) {
-        applyVisibility()
+    private func applyConfiguration(_ previous: WorkbenchConfig, _ next: WorkbenchConfig) {
+        if previous.sidebar != next.sidebar { applyVisibility() }
         token.usage = next.usage
         delivery.configure(next)
         board.configure(next)

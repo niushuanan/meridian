@@ -161,8 +161,9 @@ import AppKit
         try await click("preset-delete")
         try require(try store.load().routing.presets.isEmpty && model.agent.presets.isEmpty, "路由预设未删除")
         try require(Capture.frame(window, "monitor-enabled") == nil, "工作区仍有监控表单")
-        model.navigate(.board)
-        try await Capture.settle(window)
+        try await click("settings-visible-board")
+        try await click("settings-open-board")
+        try require(model.page == .board && !model.visiblePrimaryPages.contains(.board), "无法从设置进入已隐藏的看板")
         try await click("board-env-filter")
         try snap("board-env-menu-wide")
         try await click("board-env-manage")
@@ -187,6 +188,8 @@ import AppKit
         try await click("target-enabled-" + added.id)
         try await edit("target-name-live", "生产站")
         try require(model.board.collectEnvs == ["生产站", "测试站"], "补采列表没有跟随环境变更")
+        try require(model.page == .board && model.board.tool == .environments && !model.visiblePrimaryPages.contains(.board),
+                    "连续修改环境时跳出了隐藏看板或关闭了管理面板")
         try snap("board-env-manager-wide")
         try await click("target-enabled-live")
         let raw = try Data(contentsOf: external)
@@ -206,6 +209,7 @@ import AppKit
         model.navigate(.settings, id: "section:workspaces")
         try await Capture.settle(window)
         try await jump(4)
+        try await click("settings-visible-board")
         config.save { $0.home = "settings" }
         try await click("settings-visible-agent")
         try require(try store.load().home == "settings", "侧栏操作覆盖了设置首页")

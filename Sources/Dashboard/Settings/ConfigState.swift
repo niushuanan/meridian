@@ -11,7 +11,7 @@ import WorkbenchCore
     private(set) var syncing = false
     let store: ConfigStore?
     @ObservationIgnored var clipboard = NSPasteboard.general
-    @ObservationIgnored var onChange: ((WorkbenchConfig) -> Void)?
+    @ObservationIgnored var onChange: ((WorkbenchConfig, WorkbenchConfig) -> Void)?
     @ObservationIgnored private var observers = [NSObjectProtocol]()
     @ObservationIgnored private var active = false
     @ObservationIgnored private var detectTask: Task<Void, Never>?
@@ -67,9 +67,10 @@ import WorkbenchCore
             error = ""
             if next != value {
                 if next.agents != value.agents || next.runtime != value.runtime { health = nil }
+                let previous = value
                 value = next
                 if let store, store.root.path == LedgerPulse.root.path { WorkbenchConfig.present(next) }
-                onChange?(next)
+                onChange?(previous, next)
                 refreshHealthIfNeeded()
             }
             return true
