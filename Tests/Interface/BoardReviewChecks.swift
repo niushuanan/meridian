@@ -4,6 +4,30 @@ import AppKit
 @testable import Instrument
 
 extension InterfaceChecks {
+    func checkPartialFailure(_ state: BoardState, _ window: NSWindow, snap: (String) throws -> Void) async throws {
+        let note = "Linlee 客户机 · 无法读取应用日志"
+        let custom = "2025-03-12 09:15–2025-03-12 11:30"
+        state.snapshot.runs.insert(.init(id: "partial", day: state.snapshot.today, environments: ["Linlee 客户机"],
+                                         windows: ["近 6 小时实时日志", custom], status: "failed", note: "无法读取应用日志"), at: 0)
+        state.showBrief()
+        try await Capture.settle(window)
+        try require(!state.cards.isEmpty && Capture.frame(window, note) != nil && Capture.frame(window, "board-retry") != nil,
+                    "简报已有发现时隐藏了其他环境的失败")
+        try snap("board-failed-brief")
+        try await Capture.click(window, "board-brief-enter")
+        try require(Capture.frame(window, note) != nil && Capture.frame(window, "board-card") != nil,
+                    "审阅时未同时展示发现和采集失败的原因")
+        try snap("board-failed-review")
+        try await Capture.click(window, "board-retry")
+        try require(state.tool == .collector && state.collectEnvs == ["Linlee 客户机"] &&
+                    state.collectWindows == ["近 6 小时实时日志"] && state.customWindow?.label == custom,
+                    "快速补采没有带入失败的环境和时段")
+        try await boardKey(window, 53)
+        state.snapshot.runs[0].status = "done"
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-retry") == nil, "采集成功后仍显示失败")
+    }
+
     func checkBoardGrid(_ state: BoardState, _ window: NSWindow, snap: (String) throws -> Void) async throws {
         func toggle() async throws {
             NSApp.sendEvent(key("g", code: 5, cmd: false, window))

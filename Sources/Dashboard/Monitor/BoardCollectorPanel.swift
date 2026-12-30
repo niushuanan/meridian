@@ -2,10 +2,23 @@ import SwiftUI
 import Instrument
 import WorkbenchCore
 
+private let presets = [("近 6 小时", "近 6 小时实时日志"), ("今日至今", "今日至今（00:00–当前）"), ("昨天全天", BoardRun.yesterday)]
+
+extension BoardState {
+    func retryCollection(_ run: BoardRun) {
+        let targets = snapshot.configuredEnvironments.filter(run.environments.contains)
+        guard !targets.isEmpty else { tool = .environments; return }
+        collectEnvs = targets
+        let windows = run.windows.isEmpty ? [BoardRun.yesterday] : run.windows
+        customWindow = windows.compactMap { BoardRange(label: $0, zone: config.monitor.zone) }.first
+        collectWindows = presets.map(\.1).filter(windows.contains)
+        tool = .collector
+    }
+}
+
 struct BoardCollectorPanel: View {
     @Bindable var state: BoardState
     @Environment(Workspace.self) private var workspace
-    private let presets = [("近 6 小时", "近 6 小时实时日志"), ("今日至今", "今日至今（00:00–当前）"), ("昨天全天", BoardRun.yesterday)]
 
     var body: some View {
         let names = state.snapshot.configuredEnvironments

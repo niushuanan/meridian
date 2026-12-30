@@ -146,7 +146,8 @@ extension InterfaceChecks {
         model.navigate(.board)
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-image") == nil, "Off-page image was cached after its file disappeared")
-        try await checkBoardFilters(state, window, date: date)
+        try await checkBoardFilters(state, window, date: date, snap: snap)
+        try await checkPartialFailure(state, window, snap: snap)
         try await checkManyCards(model, window, date: date)
         try await checkIgnoreReason(state, window)
     }
@@ -245,7 +246,7 @@ extension InterfaceChecks {
         try await Capture.settle(window)
     }
 
-    private func checkBoardFilters(_ state: BoardState, _ window: NSWindow, date: Date) async throws {
+    private func checkBoardFilters(_ state: BoardState, _ window: NSWindow, date: Date, snap: (String) throws -> Void) async throws {
         state.snapshot.configuredEnvironments += (1...12).map { "测试站 \($0)" }
         try await Capture.settle(window)
         try await Capture.click(window, "board-env-filter")
@@ -257,10 +258,14 @@ extension InterfaceChecks {
         try require(state.environment.isEmpty && state.cards.count == 6, "Environment reset failed")
         try await Capture.click(window, "前一天")
         state.snapshot.runs.insert(BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"],
-                                            windows: [], status: "failed"), at: 0)
+                                            windows: [], status: "failed", note: "连接日志服务超时"), at: 0)
         try await Capture.settle(window)
-        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
-                    "A failed inspection appeared healthy")
+        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil &&
+                    Capture.frame(window, "Limix 主站 · 连接日志服务超时") != nil, "失败空态没有显示账本中的原因")
+        try snap("board-failed-empty")
+        try await Capture.click(window, "board-quiet-collect")
+        try require(state.collectEnvs == ["Limix 主站"] && state.tool == .collector, "失败空态没有定位到补采环境")
+        try await boardKey(window, 53)
         state.environment = "Linlee 客户机"
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-uninspected") != nil, "Inspection status leaked across environments")

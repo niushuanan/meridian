@@ -81,26 +81,43 @@ struct BoardView: View {
         let run = state.snapshot.inspection(day: state.selectedDay, environment: state.environment)
         if entries.isEmpty {
             BoardQuietState(state: state, run: run)
-        } else if state.mode == .brief {
-            let rows = entries.filter { $0.status == .unread }
-            let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
-            BoardBriefHero(state: state, rows: rows, verified: verified, summary: summary(run, count: rows.count))
         } else {
             VStack(spacing: 0) {
-                BoardReviewBar(state: state, entries: entries)
-                if state.layout == .grid {
-                    BoardGridView(state: state, entries: entries, width: width)
-                } else if state.selection == nil && entries.first?.status != .unread {
-                    BoardResults(state: state, entries: entries)
+                if let run, run.status == "failed" {
+                    let detail = run.failureDetail
+                    HStack(spacing: 12) {
+                        Text("巡检未完成").ui(12.5, .medium, Theme.failed)
+                        Text(detail).ui(12.5, .regular, Theme.ink2).lineLimit(1).help(detail).scrollTargetFrame(detail)
+                        Spacer(minLength: 0)
+                        ActionButton("重新补采") { state.retryCollection(run) }.controlID("board-retry")
+                    }
+                    .frame(maxWidth: state.mode == .brief ? 820 : .infinity)
+                    .padding(.horizontal, state.mode == .brief ? 32 : 24).frame(height: 38)
+                }
+                if state.mode == .brief {
+                    let rows = entries.filter { $0.status == .unread }
+                    let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
+                    BoardBriefHero(state: state, rows: rows, verified: verified, summary: summary(run, count: rows.count))
                 } else {
-                    HStack(spacing: 0) {
-                        BoardCarousel(state: state, items: entries)
-                        if state.dossierOpen, state.visible, let entry = state.current {
-                            BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
-                        }
-                    }.animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
+                    review(entries, width: width)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func review(_ entries: [BoardPinEntry], width: CGFloat) -> some View {
+        BoardReviewBar(state: state, entries: entries)
+        if state.layout == .grid {
+            BoardGridView(state: state, entries: entries, width: width)
+        } else if state.selection == nil && entries.first?.status != .unread {
+            BoardResults(state: state, entries: entries)
+        } else {
+            HStack(spacing: 0) {
+                BoardCarousel(state: state, items: entries)
+                if state.dossierOpen, state.visible, let entry = state.current {
+                    BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
+                }
+            }.animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
         }
     }
 

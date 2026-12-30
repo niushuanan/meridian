@@ -2,6 +2,14 @@ import SwiftUI
 import Instrument
 import WorkbenchCore
 
+extension BoardRun {
+    var failureDetail: String {
+        let reason = Evidence.redact(note).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let target = environments.joined(separator: "、")
+        return [target, reason.isEmpty ? "未记录失败原因" : reason].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct BoardQuietState: View {
     let state: BoardState
     let run: BoardRun?
@@ -10,7 +18,7 @@ struct BoardQuietState: View {
     private var status: (title: String, detail: String, id: String) {
         let period = state.selectedDay == nil ? "近 7 天" : "当日"
         switch run?.status {
-        case "failed": return ("这次巡检没有完成", "可重新选择时段，补查遗漏的日志。", "board-failed")
+        case "failed": return ("这次巡检没有完成", run?.failureDetail ?? "", "board-failed")
         case "running": return ("等待巡检结果", "本次巡检还没有返回发现。", "board-pending")
         case "done":
             if run?.pinCount == 0 {
@@ -49,14 +57,15 @@ struct BoardQuietState: View {
                 }
             }
             Text(detail.detail).ui(13.5, .regular, Theme.ink2)
-                .fixedSize(horizontal: false, vertical: true).scrollTargetFrame(detail.detail)
+                .lineLimit(run?.status == "failed" ? 1 : nil).help(detail.detail).scrollTargetFrame(detail.detail)
             if !names.isEmpty {
                 Hairline()
-                HStack(alignment: .firstTextBaseline, spacing: 18) {
+                HStack(alignment: .top, spacing: 18) {
                     Text("监控环境").ui(12, .medium, Theme.control)
                     ScrollView {
-                        Text(names.joined(separator: "　")).ui(13, .medium)
-                            .lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
+                        BoardWrap(spacing: 9) {
+                            ForEach(names, id: \.self) { Text($0).ui(13, .medium) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollBounceBehavior(.basedOnSize).frame(maxHeight: 108).fixedSize(horizontal: false, vertical: true)
                 }
@@ -64,7 +73,8 @@ struct BoardQuietState: View {
                     Text(nextInspection).ui(12.5, .regular, Theme.control)
                     Spacer()
                     ActionButton(run?.status == "failed" ? "重新补采" : "选时段补采", kind: .primary, height: 32) {
-                        state.toggle(.collector)
+                        if let run, run.status == "failed" { state.retryCollection(run) }
+                        else { state.toggle(.collector) }
                     }.controlID("board-quiet-collect")
                 }
             } else {

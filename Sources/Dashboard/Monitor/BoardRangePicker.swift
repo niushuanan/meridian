@@ -27,6 +27,19 @@ struct BoardRange {
         end = Moment(day: day, hour: 23, minute: 59)
     }
 
+    init?(label: String, zone: TimeZone) {
+        func moment(_ text: Substring) -> Moment? {
+            guard let match = text.wholeMatch(of: /(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})/),
+                  let hour = Int(match.2), let minute = Int(match.3) else { return nil }
+            return Moment(day: String(match.1), hour: hour, minute: minute)
+        }
+        let parts = label.split(separator: "–")
+        guard parts.count == 2, let start = moment(parts[0]), let end = moment(parts[1]) else { return nil }
+        self.zone = zone
+        self.start = start
+        self.end = end
+    }
+
     var issue: String? {
         if start.text >= end.text { return "结束时间要晚于开始时间" }
         if end.text > Moment.now(in: zone).text { return "结束时间不能晚于现在" }
