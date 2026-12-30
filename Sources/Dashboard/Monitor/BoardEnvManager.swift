@@ -2,6 +2,19 @@ import SwiftUI
 import Instrument
 import WorkbenchCore
 
+extension BoardState {
+    var environmentSetup: (title: String, detail: String, action: String) {
+        let monitor = config.monitor
+        if monitor.targets.isEmpty {
+            return ("先添加监控环境", "选择代码仓库和需要巡检的环境。", "添加监控环境")
+        }
+        if !monitor.enabled {
+            return ("监控已关闭", "在监控环境里打开「启用监控」，即可继续补采。", "管理监控环境")
+        }
+        return ("还没有启用的环境", "启用至少一个环境，就能按时段补采日志。", "管理监控环境")
+    }
+}
+
 struct BoardEnvManager: View {
     let state: BoardState
     @Environment(Workspace.self) private var workspace

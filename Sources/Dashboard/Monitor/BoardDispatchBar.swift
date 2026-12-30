@@ -5,7 +5,7 @@ import WorkbenchCore
 extension BoardRoutePlan {
     var destination: String {
         if isNewConversation { return "新对话" }
-        return "续聊「" + (conversationTitle.isEmpty ? conversationID : conversationTitle) + "」"
+        return conversationTitle.isEmpty ? "继续原对话" : "续聊「" + conversationTitle + "」"
     }
 }
 
@@ -83,7 +83,8 @@ private struct BoardRouteList: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(248, CGFloat(options.count) * 40))
             } else {
-                let message = options == nil ? "正在读取项目与对话…" : "暂无可用项目，请先在助手页设置路由范围。"
+                let agent = state.workspace?.agentName ?? Page.agent.title
+                let message = options == nil ? "正在读取项目与对话…" : "还没有可用项目，请先在 \(agent) 的路由范围里添加目录。"
                 Text(issue.isEmpty ? message : issue).ui(12.5, .regular, Theme.control)
                     .fixedSize(horizontal: false, vertical: true).padding(6)
             }

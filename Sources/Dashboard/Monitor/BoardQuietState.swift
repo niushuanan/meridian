@@ -19,7 +19,7 @@ struct BoardQuietState: View {
             return ("没有待审阅的发现", "已处理完所选时段的发现。", "board-quiet")
         default:
             if state.snapshot.configuredEnvironments.isEmpty {
-                return ("先添加监控环境", "选择代码仓库和需要巡检的环境。", "board-uninspected")
+                return (state.environmentSetup.title, state.environmentSetup.detail, "board-uninspected")
             }
             return ("还没有巡检结果", "所选时段尚未巡检，可以手动补采。", "board-uninspected")
         }
@@ -68,7 +68,7 @@ struct BoardQuietState: View {
                     }.controlID("board-quiet-collect")
                 }
             } else {
-                ActionButton("添加监控环境", kind: .primary, height: 32) {
+                ActionButton(state.environmentSetup.action, kind: .primary, height: 32) {
                     state.tool = .environments
                 }.controlID("board-quiet-add")
             }

@@ -81,7 +81,7 @@ struct BoardCarousel: View {
                             let exposed = max(0, (width - span) / 2 - Self.gap)
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(distance < 0 ? "上一项" : "下一项").ui(11, .medium, Theme.muted)
-                                if exposed >= 126 {
+                                if exposed >= 112 {
                                     Text(item.pin.title).ui(12, .regular, Theme.control).lineSpacing(3).lineLimit(3)
                                 }
                             }

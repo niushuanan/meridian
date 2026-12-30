@@ -26,6 +26,15 @@ extension InterfaceChecks {
         }
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
+        let original = state.cards.map(\.id)
+        guard let first = state.cards.first else { throw Problem("缺少画布数据") }
+        state.ignore(first.pin)
+        try await Capture.settle(window)
+        try require(state.layout == .grid && state.cards.map(\.id) == Array(original.dropFirst()) &&
+                    Capture.target(window, "board-grid-card-" + first.id) == nil, "画布忽略未收拢卡片")
+        try snap("board-grid-ignore")
+        try await Capture.click(window, "board-ignore-undo")
+        try require(state.cards.map(\.id) == original && state.layout == .grid, "撤销没有保留画布顺序")
         try await Capture.click(window, "board-filter-2")
         try require(Capture.frame(window, "board-grid-card-review") != nil &&
                     Capture.frame(window, "board-grid-card-polling") == nil, "处理中筛选无效")
@@ -93,5 +102,15 @@ extension InterfaceChecks {
         state.ignored?.reason = "已由上游处理"
         state.saveReason()
         try require(try ledger.pins(status: .declined).first?.declinedReason == "已由上游处理", "CLI 无法读取原因")
+
+        input.title = "过期的告警"
+        let other = try ledger.add(input)
+        state.snapshot = BoardSnapshot(pins: [other], runs: [])
+        state.openPin(other.id)
+        let start = ContinuousClock.now
+        state.ignore(other)
+        await state.undoTimer?.value
+        try require(try start.duration(to: .now) >= .seconds(6) && state.ignored == nil &&
+                    ledger.pin(id: other.id)?.status == .declined, "6 秒后应只关闭提示，保留忽略记录")
     }
 }

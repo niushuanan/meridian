@@ -130,7 +130,7 @@ struct BoardView: View {
         } else if !state.notice.isEmpty {
             Text(state.notice).ui(12, .medium, state.noticeError ? Theme.failed : Theme.ink)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .floatingPanel(radius: 16).allowsHitTesting(false).controlID("board-notice")
+                .background(Theme.canvas).allowsHitTesting(false).controlID("board-notice")
         }
     }
 }

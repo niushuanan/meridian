@@ -19,8 +19,8 @@ struct BoardCollectorPanel: View {
                 }
             }
             if names.isEmpty {
-                Text("选择要采集的环境后，就能补查历史日志。").ui(12.5, .regular, Theme.control)
-                ActionButton("添加监控环境", kind: .primary) { state.tool = .environments }
+                Text(state.environmentSetup.detail).ui(12.5, .regular, Theme.control)
+                ActionButton(state.environmentSetup.action, kind: .primary) { state.tool = .environments }
                     .controlID("board-collector-add")
             } else {
                 ScrollView {

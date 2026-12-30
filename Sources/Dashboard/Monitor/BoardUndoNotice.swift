@@ -15,6 +15,7 @@ extension BoardState {
                 $0.status = .unread
                 $0.declinedReason = ""
             }
+            undoTimer?.cancel()
             self.ignored = nil
             if layout == .carousel, mode == .review { openPin(ignored.id, fromGrid: fromGrid) }
         } catch { flash(error.localizedDescription, isError: true) }

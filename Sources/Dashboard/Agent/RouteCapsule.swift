@@ -71,7 +71,8 @@ private struct RouteCapsule: View {
                         AgentLogo(agent: state.routing.agents.identity(row.client))
                         RouteLabel(row: row, agent: state.routing.agents.identity(row.client), compact: false)
                     } else {
-                        let tip = state.floating ? "请在助手页的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
+                        let name = state.workspace?.agentName ?? Page.agent.title
+                        let tip = state.floating ? "请在 \(name) 的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
                         let missing = state.routing.agents.isEmpty ? "请在系统设置中启用可派发的 Agent" : "找不到可用的对话，点击重新查找"
                         Text(needsScope ? tip : missing).ui(12.5, .medium, HudPalette.muted)
                         Spacer()
