@@ -1,6 +1,5 @@
 import Foundation
 import Instrument
-import Synchronization
 
 extension BoardSchedule {
     // The private file writer lives in WorkbenchCore. Instrument owns the schedule format.
@@ -16,6 +15,14 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
     package let fellBackToNew: Bool
     package var previewIssue: String?
     package var conversationID: String { mode == "dry-run" ? "" : route.conversationID }
+
+    package func link(_ pin: inout BoardPin, note: String) {
+        pin.status = .active
+        pin.linkedTaskID = taskID
+        pin.conversationID = conversationID
+        pin.route = route
+        pin.userNote = note
+    }
 
     package var summary: String {
         if let previewIssue { return "仅预览，\(previewIssue)" }
@@ -101,14 +108,8 @@ package struct BoardDispatcher: Sendable {
         update.note = note.isEmpty ? receipt.summary : "画板补充意见：\(note)"
         update.media = pin.media
         do {
-            try FactoryLedger(root: root).append(update) { id in
-                try board.update(pin.id) {
-                    $0.status = .active
-                    $0.linkedTaskID = id
-                    $0.conversationID = receipt.conversationID
-                    $0.route = receipt.route
-                    $0.userNote = note
-                }
+            try FactoryLedger(root: root).append(update) { _ in
+                try board.update(pin.id) { receipt.link(&$0, note: note) }
             }
         } catch {
             throw Problem("已送达对话 \(receipt.conversationID)，任务关联失败，请勿重复派发。\(error.localizedDescription)")
@@ -222,29 +223,5 @@ package struct BoardDispatcher: Sendable {
         for image in pin.media { lines.append("用 read_file 查看已有基准图 \(image.path)（\(image.caption)），无需重复出图。") }
         lines.append(workflow)
         return lines.joined(separator: "\n")
-    }
-
-    // Compatibility for the synchronous board and CLI entry points. Both use the same verified delivery.
-    package func dispatchExecute(pin: BoardPin, userNote: String = "", codeOnly: Bool = true,
-                                 dryRun: Bool = false) throws -> BoardDispatchReceipt {
-        try Self.wait { try await dispatchExecuteVerified(pin: pin, userNote: userNote, codeOnly: codeOnly, dryRun: dryRun) }
-    }
-
-    package func dispatchCollect(environments: [String], windows: [String], dryRun: Bool = false) throws -> BoardDispatchReceipt {
-        try Self.wait { try await dispatchCollectVerified(environments: environments, windows: windows, dryRun: dryRun) }
-    }
-
-    static func wait<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) throws -> T {
-        let signal = DispatchSemaphore(value: 0)
-        let outcome = Mutex<Result<T, Error>?>(nil)
-        Task.detached {
-            let result: Result<T, Error>
-            do { result = .success(try await operation()) }
-            catch { result = .failure(error) }
-            outcome.withLock { $0 = result }
-            signal.signal()
-        }
-        signal.wait()
-        return try outcome.withLock { try $0!.get() }
     }
 }

@@ -82,11 +82,11 @@ package struct BoardLedger: Sendable {
         return try BoardDB(file, writing: false).pin(id)
     }
 
-    // A busy day must not displace the day selected in the scrubber.
+    // Always include the selected day. Its declined rows distinguish a finished review from no findings.
     package func canvasPins(since start: String, day: String, memories: Bool) throws -> [BoardPin] {
         guard exists else { return [] }
         let db = try BoardDB(file, writing: false)
-        let filter = memories ? "OR status = 'declined'" : "AND status != 'declined'"
+        let filter = memories ? "OR status = 'declined'" : ""
         return try db.decodeRows("SELECT body FROM pins WHERE (day >= ? OR day = ?) \(filter)",
                                  [start, day], as: BoardPin.self)
     }
@@ -196,10 +196,10 @@ package struct BoardLedger: Sendable {
         } catch { throw Problem("研究包归档失败，请检查文件权限和可用空间。\(error.localizedDescription)") }
     }
 
-    package func readDossier(for pin: BoardPin) -> String {
+    package func readDossier(for pin: BoardPin) throws -> String {
         guard !pin.dossierPath.isEmpty else { return "" }
         do { return try String(contentsOfFile: pin.dossierPath, encoding: .utf8) }
-        catch { return "无法读取研究包，请检查归档文件和读取权限。" }
+        catch { throw Problem("无法读取深研报告，请检查归档文件和读取权限。") }
     }
 
     @discardableResult
@@ -222,11 +222,6 @@ package struct BoardLedger: Sendable {
             current.updatedAt = now
             return try db.save(current)
         }
-    }
-
-    package func removeDeclined(_ id: String) throws {
-        guard exists else { return }
-        try write { try $0.query("DELETE FROM pins WHERE id = ? AND status = 'declined'", [id]) }
     }
 
     @discardableResult

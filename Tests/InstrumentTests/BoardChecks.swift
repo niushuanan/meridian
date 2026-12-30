@@ -3,7 +3,7 @@ import Foundation
 @testable import WorkbenchCore
 
 extension Core {
-    func testBoard() throws {
+    func testBoard() async throws {
         let fixture = ContextFixture()
         let dir = fixture.profile
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -21,7 +21,6 @@ extension Core {
         fe.origin = "12月19日前端重构气泡时去掉了长条 loading，跨店查询慢时界面一片空白。"
         let savedFE = try ledger.add(fe, now: now)
         try require(savedFE.origin == fe.origin, "Origin explanation should persist")
-        try require(savedFE.posX == 0 && savedFE.posY == 0, "New pins must wait for the canvas size")
         try checkLegacyPins(ledger, fixture: fixture)
 
         var be = BoardPinInput()
@@ -45,9 +44,6 @@ extension Core {
         try require(today.first?.labels(limit: 3) == ["客户集群", "42 次 昨日触发", "18.4s 平均等待"], "Metric chips")
         try require(snap.canvasEntries(day: nil, environment: "线上主站").map(\.id) == [savedBE.id], "Weekly environment")
         try require(try ledger.unreadCount(since: snap.weekStart) == snap.unreadCount, "Sidebar and canvas disagree")
-        let moved = try ledger.update(savedFE.id) { $0.posX = 0.18; $0.posY = 1.75 }
-        try require(try ledger.pin(id: moved.id)?.posY == 1.75, "A scrolled drop was clamped to the first screen")
-
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-29")
         let snap2 = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(),
                                   seenWelcomeDay: try ledger.meta("welcomeSeenDay") ?? "", now: now)
@@ -55,15 +51,16 @@ extension Core {
 
         try ledger.update(savedBE.id) { $0.status = .declined; $0.declinedReason = "不叠多余弹窗" }
         equal(try ledger.pins(status: .declined).map(\.declinedReason), ["不叠多余弹窗"])
-        let displayed = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
-        try require(displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
+        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
+        let displayed = BoardSnapshot(pins: scoped, runs: [], now: now).canvasEntries(day: nil, environment: "")
+        try require(scoped.count == 2 && displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
         equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true).count, 4)
 
         try checkAggregation(in: dir, now: now)
         try fixture.prepare()
         try fixture.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET last_modified_time=datetime('now')")
         try checkBoardCLI(fixture)
-        try BoardDispatcher.wait { try await checkBoardDelivery(fixture, root: dir.appending(path: "delivery")) }
+        try await checkBoardDelivery(fixture, root: dir.appending(path: "delivery"))
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
         try require(Message.destination(URL(string: "meridian://board?id=abc")!)?.id == "pin:abc", "URL routes pin")
@@ -84,7 +81,7 @@ extension Core {
         equal(first.dossierPath, board.directory.appending(path: "dossiers/\(first.id).md").path)
         equal(try FileManager.default.attributesOfItem(atPath: first.dossierPath)[.posixPermissions] as? Int, 0o600)
         try FileManager.default.removeItem(at: source)
-        equal(board.readDossier(for: first), "研究原文")
+        equal(try board.readDossier(for: first), "研究原文")
         expectFailure { try board.add(item) }
         equal(try board.pin(id: first.id), first)
         try Data("次日证据".utf8).write(to: source)
@@ -99,7 +96,7 @@ extension Core {
         equal(second.route, item.route)
         equal(second.metrics, item.metrics)
         equal(second.evidence, item.evidence)
-        equal(board.readDossier(for: first), "次日证据")
+        equal(try board.readDossier(for: first), "次日证据")
         try board.update(second.id) { $0.status = .declined }
         try require(try board.add(item).id != second.id, "Declined memory must survive aggregation")
     }
@@ -112,6 +109,7 @@ extension Core {
         let retry = try ledger.startRun(environments: ["客户机"], windows: [], now: now.addingTimeInterval(-86300))
         try ledger.finishRun(id: retry.id)
         let active = try ledger.startRun(environments: ["客户机"], windows: [], now: now)
+        equal(try ledger.earliestDay(), old.day)
         let runs = try ledger.canvasRuns(since: "2026-12-23", day: old.day)
         let snap = BoardSnapshot(pins: [], runs: runs, now: now)
         try require(snap.inspection(day: old.day, environment: "")?.id == old.id, "Missing historical inspection")
@@ -171,7 +169,11 @@ extension Core {
             let json = #"{"builtin":"schedule","args":["CRON_TZ=Asia/Shanghai \#(cron)","unchanged"],"keep":42}"#
             try Data(json.utf8).write(to: folder.appending(path: "sidecar.json"))
         }
-        equal(try schedule.read().conflicts.map(\.id), ["sync"])
+        let initial = try schedule.read()
+        equal(initial.conflicts.map(\.id), ["sync"])
+        equal(initial.preview(hour: 2, minute: 30).conflictHint, "")
+        equal(initial.preview(hour: 3, minute: 0).conflictHint, initial.conflictHint)
+        equal(try schedule.read().time, "03:00")
         equal(try run("schedule", "--time", "02:30").text("conflictHint"), "")
         equal(try run("schedule").text("time"), "02:30")
         let file = profile.appending(path: ".gemini/config/sidecars/daily-monitor-board/sidecar.json")
@@ -195,22 +197,6 @@ extension Core {
         equal(reopened.text("verificationNote"), "再次出现")
     }
 
-    private func reply(_ bridge: URL, conversation: String, ok: Bool = true) async throws -> Data {
-        let queue = bridge.appending(path: "queue")
-        for _ in 0..<300 {
-            let files = try FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil)
-            if let file = files.first(where: { $0.pathExtension == "json" }) {
-                let payload = try Data(contentsOf: file)
-                let row: [String: Any] = ["ok": ok, "conversationId": conversation, "projectId": "alpha", "error": ok ? "" : "拒绝投递"]
-                try PrivateFile.replace(bridge.appending(path: "receipts/" + file.lastPathComponent),
-                                        with: JSONSerialization.data(withJSONObject: row))
-                return payload
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        throw Problem("Missing dispatch request")
-    }
-
     private func checkBoardDelivery(_ sample: ContextFixture, root: URL) async throws {
         let profile = sample.profile, path = sample.folder.path
         let routing = BoardRouting(profile: profile)
@@ -228,15 +214,21 @@ extension Core {
         input.dossierSourcePath = root.appending(path: "note.md").path
         try Data("深研原文".utf8).write(to: URL(fileURLWithPath: input.dossierSourcePath))
         let pin = try board.add(input)
-        expectFailure { _ = try dispatch.dispatchExecute(pin: pin) }
-        expectFailure { _ = try dispatch.dispatchCollect(environments: [], windows: []) }
+        do {
+            _ = try await dispatch.dispatchExecuteVerified(pin: pin)
+            preconditionFailure("Missing desktop bridge")
+        } catch let error as Problem { equal(error.localizedDescription.contains("派发桥"), true) }
+        do {
+            _ = try await dispatch.dispatchCollectVerified(environments: [], windows: [])
+            preconditionFailure("Missing collection bridge")
+        } catch let error as Problem { equal(error.localizedDescription.contains("派发桥"), true) }
         equal(try board.runs(), [])
         for name in ["receipts", "queue"] {
             try FileManager.default.createDirectory(at: bridge.appending(path: name), withIntermediateDirectories: true)
         }
         try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
         for (ok, id) in [(false, ""), (true, ""), (true, "wrong")] {
-            async let request = reply(bridge, conversation: id, ok: ok)
+            async let request = boardReply(bridge, conversation: id, ok: ok)
             do { _ = try await dispatch.dispatchExecuteVerified(pin: pin); preconditionFailure("Unverified delivery") }
             catch let error as Problem { if !ok { equal(error.localizedDescription, "拒绝投递") } }
             _ = try await request
@@ -248,7 +240,7 @@ extension Core {
         equal(try board.pin(id: pin.id), pin)
         equal(try factory.histories().isEmpty, true)
 
-        async let request = reply(bridge, conversation: sample.ag)
+        async let request = boardReply(bridge, conversation: sample.ag)
         let sent = try await dispatch.dispatchExecuteVerified(pin: pin, userNote: " 保留原稿 ", codeOnly: true)
         let row = object(try await request)!
         equal(row.number("version"), 2)
@@ -285,13 +277,13 @@ extension Core {
         try require(fallback.fellBackToNew && fallback.action == "new" && fallback.plan.workspace == path, "Wrong fallback")
         let preview = try await dispatch.dispatchExecuteVerified(pin: reopened, dryRun: true)
         try require(preview.fellBackToNew && preview.conversationID.isEmpty, "Preview and actual route differ")
-        async let retry = reply(bridge, conversation: "new-conversation")
+        async let retry = boardReply(bridge, conversation: "new-conversation")
         let solo = BoardRoutePlan(workspace: path, conversationID: sample.ag, collab: .agSolo)
         let next = try await dispatch.dispatchExecuteVerified(pin: reopened, routeOverride: solo, codeOnly: false)
         let approved = object(try await retry)!.text("prompt")
         try require(next.fellBackToNew && approved.contains(input.prodAction) && approved.contains("Antigravity 独立执行"), "Approval scope")
         equal(try board.pin(id: pin.id)?.route.conversationID, "new-conversation")
-        async let collection = reply(bridge, conversation: "inspection")
+        async let collection = boardReply(bridge, conversation: "inspection")
         let run = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [])
         equal(object(try await collection)?.text("runId"), run.runID)
         equal(try board.runs().first?.conversationID, "inspection")

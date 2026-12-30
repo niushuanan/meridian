@@ -49,7 +49,7 @@ import WorkbenchCore
         case "accounts": return try await accounts()
         case "ask", "run": return try await ask()
         case "work": return try work()
-        case "board": return try board()
+        case "board": return try await board()
         case "digest": return try digest()
         case "memory": return try await memory(top: args.positive("top", fallback: 15))
         case "open": return try await open(args.action)

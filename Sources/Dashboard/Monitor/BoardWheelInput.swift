@@ -3,7 +3,6 @@ import SwiftUI
 
 // A transparent, window-local observer. Hit testing still belongs to the cards.
 struct BoardWheelInput: NSViewRepresentable {
-    var drawerOpen = false
     var blocked = false
     var pan: (CGFloat) -> Void = { _ in }
     let step: (Int) -> Void
@@ -36,7 +35,7 @@ struct BoardWheelInput: NSViewRepresentable {
             super.viewDidMoveToWindow()
             stop()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 guard let self, event.window === window else { return event }
                 return consume(event, at: convert(event.locationInWindow, from: nil)) ? nil : event
             }
@@ -59,16 +58,8 @@ struct BoardWheelInput: NSViewRepresentable {
                   !isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
                   SelectSurface.current(in: window) == nil,
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-            if event.type == .keyDown {
-                guard window.isKeyWindow, !(window.firstResponder is NSText),
-                      !event.modifierFlags.contains(.shift), event.keyCode == 123 || event.keyCode == 124
-                else { return false }
-                input.step(event.keyCode == 123 ? -1 : 1)
-                return true
-            }
-
-            guard visibleRect.contains(point),
-                  !input.drawerOpen || point.x < bounds.maxX - Theme.inspectorWidth else {
+            // AppKit can retain the pre-resize visibleRect while the inspector slides in.
+            guard bounds.contains(point) else {
                 if axis == .horizontal, !passThrough { input.pan(0) }
                 reset()
                 return false
@@ -88,7 +79,7 @@ struct BoardWheelInput: NSViewRepresentable {
                 defer { drift = 0 }
                 guard axis != nil, !passThrough else { return false }
                 if !event.phase.contains(.cancelled), abs(drift) >= 36 { input.step(drift < 0 ? 1 : -1) }
-                else if axis == .horizontal { input.pan(0) }
+                if axis == .horizontal { input.pan(0) }
                 return true
             }
             if axis == nil {

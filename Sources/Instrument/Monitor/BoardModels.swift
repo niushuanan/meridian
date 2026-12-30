@@ -28,7 +28,7 @@ package enum BoardSeverity: String, Codable, Sendable, CaseIterable {
         switch self {
         case .p0: "线上高危"
         case .p1: "代码隐患"
-        case .p2: "体验跃升"
+        case .p2: "体验优化"
         }
     }
 }
@@ -136,7 +136,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
         conversationID = ""
     }
 
-    // Zero lets the canvas place an axis. Saved centers use viewport units, including scrolled rows.
+    // Preserve coordinates in the existing CLI and stored records.
     package var posX, posY: Double
     package var createdAt, updatedAt: Date
 

@@ -1,23 +1,33 @@
 import SwiftUI
+import Instrument
 
 // Mount with the selected ID only. The board keeps the loader, never the report text.
 struct BoardDossierDrawer: View {
     struct Dossier: Sendable {
-        let swarm, codex, attachments: AttributedString
+        let swarm, codex, report, attachments: AttributedString
         let redactedLog: String
 
-        init(swarm: String, codex: String, attachments: String, redactedLog: String = "") throws {
+        init(_ pin: BoardPin, ledger: BoardLedger?) throws {
+            let swarm = pin.evidence.isEmpty ? pin.summary : pin.evidence
+            let codex = [pin.origin, pin.modules].filter { !$0.isEmpty }.joined(separator: "\n")
+            let report = try ledger?.readDossier(for: pin) ?? ""
+            try Task.checkCancellation()
+            var lines = pin.media.map(\.caption)
+            if !pin.dossierPath.isEmpty { lines.insert("深研报告原文", at: 0) }
+            if !pin.resolvedSteps.isEmpty { lines.append("\(pin.resolvedSteps.count) 项处理步骤") }
+            if !pin.userNote.isEmpty { lines.append("补充意见：" + pin.userNote) }
+            let attachments = lines.joined(separator: "\n")
             let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
             self.swarm = try AttributedString(markdown: swarm, options: options)
             self.codex = try AttributedString(markdown: codex, options: options)
             self.attachments = try AttributedString(markdown: attachments, options: options)
-            self.redactedLog = redactedLog
+            self.report = try AttributedString(markdown: report, options: options)
+            self.redactedLog = pin.rawSample
         }
     }
 
-    let id: String
-    var subtitle = ""
-    let load: @Sendable (String) async throws -> Dossier
+    let pin: BoardPin
+    let ledger: BoardLedger?
     let dismiss: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -25,8 +35,8 @@ struct BoardDossierDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Text("深研报告").ui(14, .semibold).fixedSize()
-                if !subtitle.isEmpty {
-                    Text(subtitle).ui(11.5, .medium, Theme.ink2).lineLimit(1)
+                if !pin.environment.isEmpty {
+                    Text(pin.environment).ui(11.5, .medium, Theme.ink2).lineLimit(1)
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(Theme.pill, in: Capsule())
                 }
@@ -36,8 +46,8 @@ struct BoardDossierDrawer: View {
             }
             .padding(.horizontal, 18).frame(height: Theme.headerHeight)
             .background { WindowHandle() }.ruled()
-            BoardDossierContent(id: id, load: load)
-                .id(id).transition(.identity).animation(nil, value: id)
+            BoardDossierContent(pin: pin, ledger: ledger)
+                .id(pin.id).transition(.identity).animation(nil, value: pin.id)
         }
         .frame(width: Theme.inspectorWidth)
         .frame(maxHeight: .infinity)
@@ -50,8 +60,8 @@ struct BoardDossierDrawer: View {
 
 private struct BoardDossierContent: View {
     typealias Dossier = BoardDossierDrawer.Dossier
-    let id: String
-    let load: @Sendable (String) async throws -> Dossier
+    let pin: BoardPin
+    let ledger: BoardLedger?
     @State private var dossier: Dossier?
     @State private var failure: String?
     @State private var expanded = false
@@ -80,11 +90,16 @@ private struct BoardDossierContent: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    section("Swarm 实态核实", data.swarm, "swarm")
-                    Hairline()
-                    section("Codex 源码溯源", data.codex, "codex")
-                    Hairline()
-                    section("派发附带清单", data.attachments, "attachments")
+                    if !data.swarm.characters.isEmpty { section("现场证据", data.swarm, "swarm") }
+                    if !data.codex.characters.isEmpty { section("源码溯源", data.codex, "codex") }
+                    if !data.report.characters.isEmpty {
+                        Hairline()
+                        section("研究记录", data.report, "report")
+                    }
+                    if !data.attachments.characters.isEmpty {
+                        Hairline()
+                        section("随任务发送", data.attachments, "attachments")
+                    }
                     if !data.redactedLog.isEmpty {
                         Hairline()
                         VStack(alignment: .leading, spacing: 0) {
@@ -120,10 +135,14 @@ private struct BoardDossierContent: View {
         .controlID("board-dossier-" + key)
     }
 
+    nonisolated private static func load(_ pin: BoardPin, _ ledger: BoardLedger?) async throws -> Dossier {
+        try Dossier(pin, ledger: ledger)
+    }
+
     private func read() async {
         failure = nil
         do {
-            let result = try await load(id)
+            let result = try await Self.load(pin, ledger)
             if !Task.isCancelled { dossier = result }
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }

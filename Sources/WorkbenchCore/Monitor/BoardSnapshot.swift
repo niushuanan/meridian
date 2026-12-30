@@ -58,7 +58,7 @@ package struct BoardSnapshot: Equatable, Sendable {
         self.runs = runs
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
-        // Updating a position changes the ledger timestamp, never the layout order.
+        // Delivery updates must not reorder a review in progress.
         entries = pins.sorted {
             if $0.day != $1.day { return $0.day > $1.day }
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
@@ -104,10 +104,10 @@ package struct BoardSnapshot: Equatable, Sendable {
         return date >= weekStart && date <= today
     }
 
-    package func canvasEntries(day: String?, environment: String) -> [BoardPinEntry] {
+    package func canvasEntries(day: String?, environment: String, includeDeclined: Bool = false) -> [BoardPinEntry] {
         entries.filter { entry in
             let pin = entry.pin
-            return entry.status != .declined && (environment.isEmpty || pin.environment == environment)
+            return (includeDeclined || entry.status != .declined) && (environment.isEmpty || pin.environment == environment)
                 && includes(pin.day, day: day)
         }
     }

@@ -13,8 +13,10 @@ struct WorkspaceView: View {
         let removal = model.accounts.relayRemovePrompt
         let memoryQuit = model.memory.quitting
         let preview = model.delivery.preview
+        let request = model.board.production
+        let image = model.board.preview
         let covered = finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
-            || memoryQuit != nil || model.commands.visible || preview != nil
+            || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil
         ZStack {
             // Resize mounted hosts once. Only the sidebar slides over the new canvas.
             WorkbenchPages(model: model)
@@ -40,7 +42,16 @@ struct WorkspaceView: View {
                     .accessibilityHidden(finish != nil)
                     .transition(reduced ? .identity : .opacity)
             }
-            if let finish { FinishConfirmation(state: model.delivery, item: finish) }
+            if let request {
+                BoardProdConfirmDialog(environment: request.pin.environment, production: request.pin.prodAction,
+                                       development: request.pin.resolvedSteps.joined(separator: " → "),
+                                       codeOnly: { model.board.confirm(codeOnly: true) },
+                                       cancel: { model.board.production = nil },
+                                       confirm: { model.board.confirm(codeOnly: false) })
+                    .onAppear { NSApp.keyWindow?.makeFirstResponder(nil) }
+            } else if let image {
+                BoardImageViewer(state: model.board, file: image)
+            } else if let finish { FinishConfirmation(state: model.delivery, item: finish) }
             else if let accountPrompt { AccountPromptDialog(state: model.accounts, card: accountPrompt) }
             else if let relaySwitch { RelaySwitchDialog(state: model.accounts, relay: relaySwitch) }
             else if let removal { RelayRemoval(state: model.accounts, relay: removal) }

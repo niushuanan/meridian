@@ -4,7 +4,14 @@ package struct BoardScheduleSlot: Sendable, Equatable, Identifiable {
     package let id, name: String
     package let hour, minute: Int
     package let timeZone: String
-    package let conflicts: Bool
+    package init(id: String, name: String, hour: Int, minute: Int, timeZone: String) {
+        self.id = id
+        self.name = name
+        self.hour = hour
+        self.minute = minute
+        self.timeZone = timeZone
+    }
+
     package var time: String { String(format: "%02d:%02d", hour, minute) }
 }
 
@@ -13,7 +20,33 @@ package struct BoardScheduleState: Sendable, Equatable {
     package let timeZone: String
     package let slots: [BoardScheduleSlot]
     package var time: String { String(format: "%02d:%02d", hour, minute) }
-    package var conflicts: [BoardScheduleSlot] { slots.filter(\.conflicts) }
+    package static let duration = 150
+
+    package init(hour: Int, minute: Int, timeZone: String, slots: [BoardScheduleSlot]) {
+        self.hour = hour
+        self.minute = minute
+        self.timeZone = timeZone
+        self.slots = slots
+    }
+
+    package func preview(hour: Int, minute: Int) -> Self {
+        Self(hour: hour, minute: minute, timeZone: timeZone, slots: slots)
+    }
+
+    // Interpret each job in its configured zone, including windows across midnight.
+    package func distance(to slot: BoardScheduleSlot) -> Int {
+        let zone = TimeZone(identifier: timeZone) ?? .current
+        let other = TimeZone(identifier: slot.timeZone) ?? .current
+        let offset = (zone.secondsFromGMT() - other.secondsFromGMT()) / 60
+        return ((slot.hour - hour) * 60 + slot.minute - minute + offset + 2880) % 1440
+    }
+
+    package var end: String {
+        let total = (hour * 60 + minute + Self.duration) % 1440
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    package var conflicts: [BoardScheduleSlot] { slots.filter { distance(to: $0) < Self.duration } }
     package var conflictHint: String {
         let names = conflicts.map { "\($0.name)（\($0.time)）" }
         return names.isEmpty ? "" : "深研的 2.5 小时内还有" + names.joined(separator: "、")
@@ -22,7 +55,7 @@ package struct BoardScheduleState: Sendable, Equatable {
     package var record: [String: Any] {
         let daily: [[String: Any]] = slots.map {
             ["id": $0.id, "name": $0.name, "time": $0.time, "hour": $0.hour, "minute": $0.minute,
-             "timeZone": $0.timeZone, "conflicts": $0.conflicts]
+             "timeZone": $0.timeZone, "conflicts": distance(to: $0) < Self.duration]
         }
         return ["hour": hour, "minute": minute, "time": time, "timeZone": timeZone,
                 "slots": daily, "conflictHint": conflictHint]
@@ -33,7 +66,7 @@ package struct BoardSchedule: Sendable {
     private static let board = "daily-monitor-board"
     private let directory: URL
     private let replace: @Sendable (URL, Data) throws -> Void
-    private var file: URL { directory.appending(path: Self.board + "/sidecar.json") }
+    package var file: URL { directory.appending(path: Self.board + "/sidecar.json") }
 
     package init(profile: URL, replace: @escaping @Sendable (URL, Data) throws -> Void) {
         directory = profile.appending(path: ".gemini/config/sidecars")
@@ -60,13 +93,6 @@ package struct BoardSchedule: Sendable {
                   (0..<60).contains(m), (0..<24).contains(h), fields.allSatisfy({ $0 == "*" }) else { return nil }
             hour = h
             minute = m
-        }
-
-        // Compare in the board's time zone. The window includes its start and excludes its end.
-        func overlaps(_ other: Daily) -> Bool {
-            let offset = (zone.secondsFromGMT() - other.zone.secondsFromGMT()) / 60
-            let minutes = (other.hour - hour) * 60 + other.minute - minute + offset
-            return (minutes + 2880) % 1440 < 150
         }
     }
 
@@ -102,7 +128,7 @@ package struct BoardSchedule: Sendable {
             let name = other.object["display_name"] as? String ?? ""
             let time = other.daily
             slots.append(BoardScheduleSlot(id: id, name: name.isEmpty ? id : name, hour: time.hour, minute: time.minute,
-                                           timeZone: time.zone.identifier, conflicts: board.overlaps(time)))
+                                           timeZone: time.zone.identifier))
         }
         slots.sort { ($0.hour, $0.minute, $0.id) < ($1.hour, $1.minute, $1.id) }
         return BoardScheduleState(hour: board.hour, minute: board.minute, timeZone: board.zone.identifier, slots: slots)

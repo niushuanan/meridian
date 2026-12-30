@@ -1,17 +1,17 @@
 import SwiftUI
+import Instrument
 
 struct BoardProdConfirmDialog: View {
     let environment: String
     let production: String
     let development: String
-    var busy = false
     let codeOnly: () -> Void
     let cancel: () -> Void
     let confirm: () -> Void
 
     var body: some View {
-        ConfirmDialog(title: "确认直接操作线上生产环境？", dialogID: "board-prod-dialog",
-                      width: 500, busy: busy, dismiss: cancel) {
+        ConfirmDialog(title: "确认执行线上操作？", dialogID: "board-prod-dialog",
+                      width: 500, dismiss: cancel) {
             ViewThatFits(in: .vertical) {
                 scope.fixedSize(horizontal: false, vertical: true)
                 ScrollView { scope }
@@ -31,9 +31,9 @@ struct BoardProdConfirmDialog: View {
 
     private var scope: some View {
         VStack(alignment: .leading, spacing: 12) {
-            boundary("线上生产动作 · " + environment, production, live: true)
+            boundary("线上操作 · " + environment, production, live: true)
                 .controlID("board-prod-boundary")
-            boundary("代码研发闭环", development, live: false)
+            boundary("处理方案", development, live: false)
                 .controlID("board-prod-development")
         }
     }
@@ -42,70 +42,54 @@ struct BoardProdConfirmDialog: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(title).ui(12, .semibold, live ? Theme.waiting : Theme.ink2)
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(live ? BoardPalette.tint(.perf).opacity(0.18) : Theme.pill, in: Capsule())
+                .background(live ? BoardPalette.caution.opacity(0.18) : Theme.pill, in: Capsule())
             Text(text).ui(13, .regular, Theme.ink).lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
-        .insetWell(radius: 10, color: live ? BoardPalette.tint(.perf).opacity(0.09) : Theme.inset)
+        .insetWell(radius: 10, color: live ? BoardPalette.caution.opacity(0.09) : Theme.inset)
         .hairline(radius: 10)
     }
 }
 
 struct BoardSchedulePanel: View {
-    struct Schedule {
-        var enabled: Bool
-        var hour, minute: Int
-    }
+    let state: BoardState
+    let schedule: BoardScheduleState
+    @State private var hour: Int
+    @State private var minute: Int
 
-    struct Slot {
-        let time, title: String
-    }
-
-    // The scheduler owns durations and conflicts. Preview the draft before committing it.
-    struct Preview {
-        let before, after: Slot
-        let end: String
-        var conflict = ""
-    }
-
-    @State private var draft: Schedule
-    let preview: (Schedule) -> Preview
-    let cancel: () -> Void
-    let save: (Schedule) -> Void
-
-    init(schedule: Schedule, preview: @escaping (Schedule) -> Preview,
-         cancel: @escaping () -> Void, save: @escaping (Schedule) -> Void) {
-        _draft = State(initialValue: schedule)
-        self.preview = preview
-        self.cancel = cancel
-        self.save = save
+    init(state: BoardState, schedule: BoardScheduleState) {
+        self.state = state
+        self.schedule = schedule
+        _hour = State(initialValue: schedule.hour)
+        _minute = State(initialValue: schedule.minute)
     }
 
     var body: some View {
-        let plan = preview(draft)
-        VStack(alignment: .leading, spacing: 14) {
-            ToggleSwitch(title: "夜间自动巡检", value: $draft.enabled)
-                .controlID("board-schedule-enabled")
-            Hairline()
-            HStack(spacing: 4) {
-                Text("每天启动").ui(12.5, .medium)
-                Spacer(minLength: 4)
-                timeChoice($draft.hour, count: 24, unit: "时").controlID("board-schedule-hour")
-                timeChoice($draft.minute, count: 60, unit: "分").controlID("board-schedule-minute")
-                Text("上海时间").ui(11.5, .regular, Theme.control)
+        let plan = schedule.preview(hour: hour, minute: minute)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("定时巡检").ui(15, .semibold)
+                Spacer()
+                Text(plan.timeZone == BoardClock.zone.identifier ? "上海时间" : plan.timeZone)
+                    .ui(11.5, .regular, Theme.control)
+            }
+            HStack(spacing: 6) {
+                Text("每天启动").ui(13, .medium)
+                Spacer()
+                timeChoice($hour, count: 24, unit: "时").controlID("board-schedule-hour")
+                timeChoice($minute, count: 60, unit: "分").controlID("board-schedule-minute")
             }
             timetable(plan)
             HStack(spacing: 8) {
                 Spacer()
-                ActionButton("取消", kind: .outline, action: cancel)
-                    .keyboardShortcut(.cancelAction).controlID("board-schedule-cancel")
-                ActionButton("保存", kind: .primary) { save(draft) }
-                    .disabled(draft.enabled && !plan.conflict.isEmpty)
+                ActionButton("取消", kind: .outline) { state.tool = nil }
+                    .controlID("board-schedule-cancel")
+                ActionButton("保存", kind: .primary) { state.saveSchedule(hour: hour, minute: minute) }
                     .controlID("board-schedule-save")
             }
         }
-        .padding(18).frame(width: 340)
+        .padding(18).frame(width: 350)
         .floatingPanel(radius: Theme.cardRadius)
         .controlID("board-schedule-panel")
     }
@@ -117,37 +101,43 @@ struct BoardSchedulePanel: View {
         }.insetWell(radius: Theme.rowRadius)
     }
 
-    private func timetable(_ plan: Preview) -> some View {
-        let start = String(format: "%02d:%02d", draft.hour, draft.minute)
-        let conflict = draft.enabled && !plan.conflict.isEmpty
-        let tone = !draft.enabled ? Theme.control : conflict ? Theme.waiting : BoardPalette.sage
-        let status = !draft.enabled ? "自动巡检已关闭" : conflict ? plan.conflict : "已避开其他夜间任务"
+    private func timetable(_ plan: BoardScheduleState) -> some View {
+        let conflict = !plan.conflicts.isEmpty
+        let tone = conflict ? Theme.waiting : BoardPalette.sage
+        let nearby = plan.slots.sorted { plan.distance(to: $0) < plan.distance(to: $1) }
         return VStack(alignment: .leading, spacing: 12) {
-            Text("夜间错峰排班").ui(12, .semibold, Theme.ink2)
             HStack(spacing: 8) {
-                slot(plan.before)
-                Hairline().frame(maxWidth: .infinity)
-                slot(Slot(time: start + "–" + plan.end, title: "深研"), tone: tone)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .insetWell(radius: Theme.rowRadius, color: tone.opacity(0.09))
-                Hairline().frame(maxWidth: .infinity)
-                slot(plan.after)
+                if nearby.count > 1, let before = nearby.last {
+                    slot(before)
+                    Hairline().frame(maxWidth: .infinity)
+                }
+                VStack(spacing: 3) {
+                    Text(plan.time + "–" + plan.end).ui(12, .semibold, tone).fixedSize()
+                    Text("画板深研").ui(11.5, .regular, tone).fixedSize()
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .insetWell(radius: Theme.rowRadius, color: tone.opacity(0.09))
+                if let after = nearby.first {
+                    Hairline().frame(maxWidth: .infinity)
+                    slot(after)
+                }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: !draft.enabled ? "pause" : conflict ? "exclamationmark.triangle" : "checkmark")
-                Text(status).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: conflict ? "exclamationmark.triangle" : "checkmark")
+                Text(conflict ? plan.conflictHint : "已避开其他定时任务")
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .ui(11.5, .medium, tone).controlID("board-schedule-status")
+            .ui(11.5, .medium, tone)
+            .controlID(conflict ? "board-schedule-conflict" : "board-schedule-clear")
         }
         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
         .insetWell(radius: 10).hairline(radius: 10, color: Theme.lineSoft)
-        .controlID("board-schedule-timeline")
     }
 
-    private func slot(_ slot: Slot, tone: Color = Theme.ink2) -> some View {
+    private func slot(_ item: BoardScheduleSlot) -> some View {
         VStack(spacing: 3) {
-            Text(slot.time).ui(12, .semibold, tone).fixedSize()
-            Text(slot.title).ui(11.5, .regular, tone)
-        }
+            Text(item.time).ui(12, .semibold, Theme.ink2).fixedSize()
+            Text(item.name).ui(11.5, .regular, Theme.ink2).lineLimit(2).help(item.name)
+        }.frame(width: 68)
     }
 }

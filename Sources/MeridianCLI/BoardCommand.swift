@@ -5,7 +5,7 @@ import WorkbenchCore
 extension Meridian {
     var boardLedger: BoardLedger { BoardLedger(root: root) }
 
-    func board() throws -> Record {
+    func board() async throws -> Record {
         switch args.action {
         case "add":
             guard let title = args["title"], !title.isEmpty else { throw Failure.usage }
@@ -91,8 +91,9 @@ extension Meridian {
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
             let production = args.has("code-only") ? "" : pin.prodAction
-            let receipt = try dispatcher.dispatchExecute(pin: pin, userNote: args["note"] ?? "",
-                                                         codeOnly: production.isEmpty, dryRun: args.has("dry-run"))
+            let receipt = try await dispatcher.dispatchExecuteVerified(
+                pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
+            )
             let scope = production.isEmpty ? "禁止生产写操作" : "仅授权生产动作「\(production)」"
             return ["id": pin.id, "mode": receipt.mode, "taskId": receipt.taskID, "title": receipt.title,
                     "conversationId": receipt.conversationID, "route": receipt.route.record,
@@ -118,7 +119,7 @@ extension Meridian {
                 pin.day = BoardClock.dayKey()
             }
             var out = saved.record
-            out["text"] = "\(saved.id) · 已重新放回今日画布"
+            out["text"] = "\(saved.id) · 已放回今日待审项"
             return out
 
         case "run-start":
@@ -153,9 +154,9 @@ extension Meridian {
 
         case "collect":
             let dispatcher = BoardDispatcher(profile: profile, root: root)
-            let receipt = try dispatcher.dispatchCollect(environments: splitCSV(args["env"]),
-                                                         windows: splitCSV(args["window"]),
-                                                         dryRun: args.has("dry-run"))
+            let receipt = try await dispatcher.dispatchCollectVerified(
+                environments: splitCSV(args["env"]), windows: splitCSV(args["window"]), dryRun: args.has("dry-run")
+            )
             return ["runId": receipt.runID, "mode": receipt.mode, "title": receipt.title, "conversationId": receipt.conversationID,
                     "text": "\(receipt.runID) · \(receipt.summary)"]
 

@@ -51,7 +51,7 @@ package struct BoardRouting: Sendable {
                                       conversationTitle: row.isNew ? "" : row.summaryText)
             let record = map.records[row.key]
             let summary = record?.path == row.folderPath ? record?.summary?.headline : nil
-            options.append(BoardRouteOption(plan: plan, projectName: alias.isEmpty ? row.folderName : alias, summary: summary ?? ""))
+            options.append(BoardRouteOption(plan: plan, projectName: alias.isEmpty ? WorkProject(row.folderName).displayName : alias, summary: summary ?? ""))
         }
         return options
     }
