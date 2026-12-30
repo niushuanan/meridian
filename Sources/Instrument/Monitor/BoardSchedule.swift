@@ -46,16 +46,31 @@ package struct BoardScheduleState: Sendable, Equatable {
         return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
-    package var conflicts: [BoardScheduleSlot] { slots.filter { distance(to: $0) < Self.duration } }
+    private func overlaps(_ slot: BoardScheduleSlot) -> Bool {
+        let delta = distance(to: slot)
+        return delta >= 1440 - 30 || delta < Self.duration
+    }
+
+    package var conflicts: [BoardScheduleSlot] { slots.filter(overlaps) }
+
+    package var suggestion: Self? {
+        let start = hour * 60 + minute
+        for offset in stride(from: 5 - minute % 5, through: 1440, by: 5) {
+            let time = (start + offset) % 1440
+            let plan = preview(hour: time / 60, minute: time % 60)
+            if !slots.contains(where: plan.overlaps) { return plan }
+        }
+        return nil
+    }
     package var conflictHint: String {
         let names = conflicts.map { "\($0.name)（\($0.time)）" }
-        return names.isEmpty ? "" : "深研的 2.5 小时内还有" + names.joined(separator: "、")
+        return names.isEmpty ? "" : "与以下任务时间重叠　" + names.joined(separator: "、")
     }
 
     package var record: [String: Any] {
         let daily: [[String: Any]] = slots.map {
             ["id": $0.id, "name": $0.name, "time": $0.time, "hour": $0.hour, "minute": $0.minute,
-             "timeZone": $0.timeZone, "conflicts": distance(to: $0) < Self.duration]
+             "timeZone": $0.timeZone, "conflicts": overlaps($0)]
         }
         return ["hour": hour, "minute": minute, "time": time, "timeZone": timeZone,
                 "slots": daily, "conflictHint": conflictHint]
@@ -67,6 +82,8 @@ package struct BoardSchedule: Sendable {
     private let directory: URL
     package let profile: URL
     package var file: URL { directory.appending(path: Self.board + "/sidecar.json") }
+
+    package var pausedFile: URL { file.appendingPathExtension("paused") }
 
     package init(profile: URL) {
         directory = profile.appending(path: ".gemini/config/sidecars")
@@ -138,8 +155,8 @@ package struct BoardSchedule: Sendable {
         }
     }
 
-    package func read() throws -> BoardScheduleState {
-        let board = try Schedule(file).daily
+    package func read(paused: Bool = false) throws -> BoardScheduleState {
+        let board = try Schedule(paused ? pausedFile : file).daily
         let directories = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                                                                       options: .skipsHiddenFiles)
         var slots = [BoardScheduleSlot]()

@@ -66,7 +66,7 @@ struct MonitorFiles {
             changes.append((file, try patched(new, previous: old)))
         }
         let schedule = BoardSchedule(profile: profile)
-        let paused = schedule.file.appendingPathExtension("paused")
+        let paused = schedule.pausedFile
         var moved: (from: URL, to: URL)?
         var written = [(URL, Data?)]()
         do {

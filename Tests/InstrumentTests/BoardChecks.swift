@@ -157,8 +157,18 @@ extension Core {
         try require(snap.inspection(day: snap.today, environment: "主站") == nil, "Another environment leaked")
         try require(snap.inspection(day: yesterday.day, environment: "客户机")?.id == retry.id, "Retry did not clear failure")
         try require(snap.inspection(day: yesterday.day, environment: "")?.id == yesterday.id, "Partial retry hid failure")
-        try require(snap.inspection(day: nil, environment: "")?.id == active.id &&
+        try require(snap.inspection(day: nil, environment: "", now: now)?.id == active.id &&
                     snap.inspection(day: nil, environment: "主站")?.id == yesterday.id, "Weekly scope or priority")
+        let completed = BoardRun(id: "latest", day: snap.today, environments: ["客户机"], windows: [],
+                                 status: "done", startedAt: now.addingTimeInterval(120))
+        let newer = BoardSnapshot(pins: [], runs: [active, completed], now: now)
+        equal(newer.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(180))?.id, "latest")
+        equal(snap.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(14401)), nil)
+        var partial = active
+        partial.environments.append("主站")
+        let mixed = BoardSnapshot(pins: [], runs: [completed, partial], now: now)
+        equal(mixed.inspection(day: snap.today, environment: "客户机", now: now)?.id, "latest")
+        equal(mixed.inspection(day: snap.today, environment: "主站", now: now)?.id, partial.id)
     }
 
     private func checkLegacyPins(_ ledger: BoardLedger, fixture: ContextFixture) throws {
@@ -213,6 +223,14 @@ extension Core {
         let initial = try schedule.read()
         equal(initial.conflicts.map(\.id), ["sync"])
         equal(initial.preview(hour: 2, minute: 30).conflictHint, "")
+        let behind = initial.preview(hour: 5, minute: 5)
+        equal(behind.conflicts.map(\.id), ["sync"])
+        equal(behind.suggestion?.time, "05:35")
+        equal((behind.record["slots"] as? [[String: Any]])?.first?["conflicts"] as? Bool, true)
+        let midnight = BoardScheduleState(hour: 0, minute: 5, timeZone: initial.timeZone,
+            slots: [.init(id: "night", name: "夜间同步", hour: 23, minute: 35, timeZone: initial.timeZone)])
+        equal(midnight.conflicts.count, 1)
+        equal(midnight.suggestion?.time, "00:10")
         equal(initial.preview(hour: 3, minute: 0).conflictHint, initial.conflictHint)
         equal(try schedule.read().time, "03:00")
         equal(try run("schedule", "--time", "02:30").text("conflictHint"), "")

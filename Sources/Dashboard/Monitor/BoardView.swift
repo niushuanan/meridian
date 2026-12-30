@@ -28,10 +28,10 @@ struct BoardView: View {
                     state.tool = nil
                 }.controlID("board-env-filter")
                 ActionButton("已避坑") { state.toggle(.memories) }.controlID("board-memories")
-                let time = state.schedule.map { "定时 " + $0.time } ?? "定时未设置"
-                ActionButton(time, icon: compact ? nil : "clock") { state.toggle(.schedule) }
+                let time = state.schedule.map { "定时 " + $0.time } ?? (state.pausedSchedule == nil ? "定时未设置" : "定时已暂停")
+                ActionButton(time) { state.toggle(.schedule) }
                     .controlID("board-schedule").scrollTargetFrame(time)
-                ActionButton("补采", icon: "plus", kind: .outline) { state.toggle(.collector) }
+                ActionButton("补采", kind: .primary) { state.toggle(.collector) }
                     .controlID("board-collect-trigger")
             }
             .disabled(state.sending)
@@ -111,14 +111,7 @@ struct BoardView: View {
         switch tool {
         case .memories: BoardMemories(state: state)
         case .collector: BoardCollectorCard(state: state)
-        case .schedule:
-            if let schedule = state.schedule {
-                BoardSchedulePanel(state: state, schedule: schedule)
-            } else {
-                Text(state.scheduleIssue).ui(13, .regular, Theme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(18).frame(width: 310).floatingPanel()
-            }
+        case .schedule: BoardSchedulePanel(state: state)
         }
     }
 

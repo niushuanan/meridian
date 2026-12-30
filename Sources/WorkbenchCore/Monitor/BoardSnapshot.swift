@@ -55,7 +55,7 @@ package struct BoardSnapshot: Equatable, Sendable {
         let first = ([earliestDay].compactMap { $0 } + pins.map(\.day) + runs.map(\.day))
             .filter { !$0.isEmpty }.min()
         self.earliestDay = first.map { min($0, current) } ?? current
-        self.runs = runs
+        self.runs = runs.sorted { $0.startedAt > $1.startedAt }
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
         // Delivery updates must not reorder a review in progress.
@@ -120,22 +120,25 @@ package struct BoardSnapshot: Equatable, Sendable {
         }
     }
 
-    package func inspection(day: String?, environment: String) -> BoardRun? {
+    package func inspection(day: String?, environment: String, now: Date = Date()) -> BoardRun? {
         var latest: BoardRun?
         var failure: BoardRun?
         var completed = [String: [String]]()
-        // Newest first. A successful retry clears a failure only for the same day and environment.
+        // A retry only supersedes earlier runs for the environments it covered on that day.
         for run in runs where includes(run.day, day: day) {
             guard environment.isEmpty || run.environments.contains(environment) else { continue }
-            if run.status == "running" { return run }
-            if latest == nil { latest = run }
-            if failure != nil { continue }
+            let targets = environment.isEmpty ? run.environments : [environment]
             if run.status == "done" {
                 completed[run.day, default: []].append(contentsOf: run.environments)
-            } else if run.status == "failed" {
-                let targets = environment.isEmpty ? run.environments : [environment]
-                if targets.contains(where: { completed[run.day]?.contains($0) != true }) { failure = run }
+            } else {
+                guard targets.isEmpty || targets.contains(where: { completed[run.day]?.contains($0) != true }) else { continue }
+                if run.status == "running" {
+                    guard now.timeIntervalSince(run.startedAt) <= 4 * 3600 else { continue }
+                    return failure ?? run
+                }
+                if run.status == "failed", failure == nil { failure = run }
             }
+            if latest == nil { latest = run }
         }
         return failure ?? latest
     }

@@ -11,7 +11,6 @@ import WorkbenchCore
     let profile: URL?
     let ledger: BoardLedger?
     private let factory: FactoryLedger?
-    private let scheduler: BoardSchedule?
     @ObservationIgnored weak var workspace: Workspace?
     private(set) var config: WorkbenchConfig
     var workspacePath: String { config.monitor.defaultWorkspace }
@@ -19,7 +18,7 @@ import WorkbenchCore
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var requestedPin: String?
-    @ObservationIgnored private var scheduleStamp: FileStamp?
+    @ObservationIgnored var scheduleStamp: FileStamp?
     @ObservationIgnored private var badgeStamp: FileStamp?
     @ObservationIgnored private var badgeStart = ""
     private(set) var visible = false
@@ -53,7 +52,8 @@ import WorkbenchCore
     var sending = false
     var collecting = false
     var schedule: BoardScheduleState?
-    private(set) var scheduleIssue = ""
+    var pausedSchedule: BoardScheduleState?
+    var scheduleIssue = ""
     var notice = ""
     var noticeError = false
     var collectEnvs: [String]
@@ -64,7 +64,6 @@ import WorkbenchCore
         self.profile = profile
         ledger = root.map(BoardLedger.init)
         factory = root.map(FactoryLedger.init)
-        scheduler = profile.map { BoardSchedule(profile: $0) }
         let value = root.map { ConfigFile(root: $0).value } ?? WorkbenchConfig()
         config = value
         collectEnvs = value.monitor.environments
@@ -254,38 +253,7 @@ import WorkbenchCore
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
         if tool == .memories { reload() }
-        if tool == .schedule { refreshSchedule() }
-    }
-
-    func refreshSchedule(ifChanged: Bool = true) {
-        guard let scheduler else { return }
-        let stamp = FileStamp(scheduler.file)
-        if ifChanged && stamp == scheduleStamp, schedule != nil || !scheduleIssue.isEmpty { return }
-        scheduleStamp = stamp
-        guard stamp != nil else {
-            schedule = nil
-            scheduleIssue = config.monitor.schedule == nil ? "本机尚未启用自动巡检。" : "本机未找到巡检任务，排班尚未生效。"
-            return
-        }
-        do {
-            schedule = try scheduler.read()
-            scheduleIssue = ""
-        } catch {
-            schedule = nil
-            scheduleIssue = error.localizedDescription
-        }
-    }
-
-    func saveSchedule(hour: Int, minute: Int) {
-        guard let scheduler else { return }
-        do {
-            schedule = try scheduler.updateTime(hour: hour, minute: minute)
-            workspace?.config.reload()
-            tool = nil
-        } catch {
-            refreshSchedule(ifChanged: false)
-            flash(error.localizedDescription, isError: true)
-        }
+        if tool == .schedule { refreshSchedule(ifChanged: false) }
     }
 
     func selectDay(_ day: String?) {

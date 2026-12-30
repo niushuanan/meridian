@@ -141,7 +141,15 @@ extension InterfaceChecks {
             try await boardKey(window, 36)
         }
         try await Capture.click(window, "board-schedule")
-        try require(Capture.frame(window, "board-schedule-clear") != nil, "Initial schedule conflict")
+        try require(Capture.frame(window, "board-schedule-conflict") != nil, "漏报前 30 分钟启动的任务")
+        try await Capture.click(window, "board-schedule-suggest")
+        try require(Capture.frame(window, "board-schedule-clear") != nil && state.schedule?.time == "02:00",
+                    "建议时间没有避开冲突，或在确认前写盘")
+        try await Capture.click(window, "board-schedule-list")
+        for id in ["sync", "cleanup", "reports", "midnight"] {
+            _ = try headerFrame(window, "board-slot-" + id)
+        }
+        try snap("board-08a-schedule-list")
         try await select("board-schedule-hour", value: "03时")
         try require(Capture.frame(window, "board-schedule-conflict") != nil &&
                     state.schedule?.time == "02:00", "Conflict preview wrote a change or missed the overlap")
@@ -165,8 +173,12 @@ extension InterfaceChecks {
         try require(state.schedule == nil && state.scheduleIssue.contains("未生效"), "没有本机调度仍显示自动巡检")
         try original.write(to: schedule.file)
         state.refreshSchedule()
-        state.workspace?.config.save { $0.monitor.schedule = nil }
-        try require(state.schedule == nil && !schedule.file.exists && !state.scheduleIssue.isEmpty, "清除排班后仍显示自动巡检")
+        try await Capture.click(window, ["board-schedule", "board-schedule-toggle", "board-schedule-save"])
+        try require(state.schedule == nil && schedule.pausedFile.exists && !schedule.file.exists, "暂停未停掉原任务")
+        try await Capture.click(window, ["board-schedule", "board-schedule-toggle", "board-schedule-save"])
+        let job = object(try Data(contentsOf: schedule.file))
+        try require(state.schedule?.time == "02:30" && !schedule.pausedFile.exists &&
+                    (job?["args"] as? [String])?.last == "keep", "恢复后丢失了原巡检参数")
     }
 
     private func checkRoute(_ state: BoardState, sample: ContextFixture, window: NSWindow,
@@ -277,7 +289,7 @@ extension InterfaceChecks {
         let config = #"{"workspace":"\#(project.path)","targets":[{"name":"Limix 主站"}]}"#
         try Data(config.utf8).write(to: bridge.appending(path: "targets.json"))
         for (id, name, cron) in [("daily-monitor-board", "看板深研", "0 2"), ("sync", "主干同步", "30 1"),
-                                 ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {
+                                 ("midnight", "日结", "0 0"), ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {
             let folder = profile.appending(path: ".gemini/config/sidecars/" + id)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             let json = #"{"builtin":"schedule","display_name":"\#(name)","args":["CRON_TZ=Asia/Shanghai \#(cron) * * *","keep"]}"#
