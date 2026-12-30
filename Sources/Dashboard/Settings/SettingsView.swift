@@ -8,24 +8,15 @@ struct SettingsView: View {
     @State private var atEnd = false
     @State private var confirmReset = false
     private var config: ConfigState { model.config }
-    private let labels = ["AI 引擎", "协作工具", "交付阶段", "工作区与预设", "体检与备份"]
-    private let headings = ["AI 驱动引擎", "协作 Agent 与接力方式", "任务交付阶段",
-                            "工作区、指令预设与侧栏", "系统体检与高级工具"]
-    private let descriptions = [
-        "选择默认引擎，负责 ⌘K 问答、语音路由和巡检分析。",
-        "管理接入的 AI 编程工具，让它们各自独立工作，或按顺序分工接力。",
-        "设置交付流水线中的阶段和进度，修改时可以实时预览。",
-        "管理常用指令、本机代码目录和项目分组，调整左侧导航栏。",
-        "检查本机连接和工具配置，导入或备份你的工作台设置。"
-    ]
+    private static let labels = ["AI 引擎", "协作 Agent", "交付阶段", "工作区与预设", "体检与备份"]
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(page: .settings) { _ in
                 Spacer()
-                SettingsCopyButton(config: config, title: "导出", kind: .ghost) { exportConfig() }
-                    .help("将 JSON 配置复制到剪贴板")
-                ActionButton("恢复默认") { confirmReset = true }
+                SettingsCopyButton(config: config, title: "导出", icon: "square.and.arrow.up", kind: .outline, action: exportConfig)
+                    .help("将 JSON 配置复制到剪贴板").controlID("settings-header-export")
+                ActionButton("恢复默认", icon: "arrow.counterclockwise", kind: .outline) { confirmReset = true }
             }
             if !config.error.isEmpty {
                 Text(config.error).ui(13, .medium, Theme.failed).padding(12).textSelection(.enabled)
@@ -40,7 +31,7 @@ struct SettingsView: View {
                                 setup
                                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > 0 }
                                     action: { if $0 { current = 1 } }
-                                ForEach(1...5, id: \.self) { number in
+                                ForEach(1...Self.labels.count, id: \.self) { number in
                                     section(number, columns: wide && area.size.width >= 926)
                                         .frame(minHeight: demo == nil ? nil : area.size.height, alignment: .topLeading)
                                         .id(number)
@@ -98,7 +89,12 @@ struct SettingsView: View {
     private var setup: some View {
         HStack(spacing: 12) {
             SpriteView(size: 26, poster: 0)
-            Text("不想手动填？让你的 AI 帮你自动配好").ui(14, .medium)
+            Text("让 AI 自动配置").ui(14, .medium)
+            HStack(spacing: 10) {
+                ForEach(SettingsRuntimeSection.logos, id: \.rawValue) { logo in
+                    BrandSymbol(brand: logo).frame(width: 18, height: 18).help(logo.rawValue)
+                }
+            }
             Spacer(minLength: 6)
             SettingsCopyButton(config: config, action: config.copySetupPrompt).controlID("settings-copy")
         }
@@ -111,13 +107,10 @@ struct SettingsView: View {
 
     private func section(_ number: Int, columns: Bool) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("0\(number)").ui(13, .medium, Theme.muted).monospacedDigit()
-                    Text(headings[number - 1]).ui(17, .semibold)
-                }.scrollTargetFrame("settings-step-\(number)")
-                Text(descriptions[number - 1]).ui(13, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
-            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("0\(number)").ui(13, .medium, Theme.muted).monospacedDigit()
+                Text(Self.labels[number - 1]).ui(17, .semibold)
+            }.scrollTargetFrame("settings-step-\(number)")
             switch number {
             case 1: SettingsRuntimeSection(config: config)
             case 2: SettingsAgentsSection(config: config)
@@ -125,18 +118,18 @@ struct SettingsView: View {
             case 4: SettingsWorkspaceSection(model: model, columns: columns)
             default: SettingsProtocolSection(model: model, exportConfig: exportConfig)
             }
-            if number < 5 { Hairline().padding(.top, 8) }
+            if number < Self.labels.count { Hairline().padding(.top, 8) }
         }.padding(.top, 26)
     }
 
     private func anchors(_ reader: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(1...5, id: \.self) { number in
-                let selected = (atEnd ? 5 : current) == number
+            ForEach(1...Self.labels.count, id: \.self) { number in
+                let selected = (atEnd ? Self.labels.count : current) == number
                 Button {
                     reader.scrollTo(number, anchor: .top)
                 } label: {
-                    Text("0\(number)  \(labels[number - 1])")
+                    Text("0\(number)  \(Self.labels[number - 1])")
                         .ui(13, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
                         .frame(width: demo == nil ? 125 : 106, height: 30, alignment: .leading).contentShape(Rectangle())
                 }

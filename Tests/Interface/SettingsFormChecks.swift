@@ -4,6 +4,67 @@ import AppKit
 @testable import WorkbenchCore
 
 extension SettingsChecks {
+    static func checkOutside(_ window: NSWindow, store: ConfigStore) async throws {
+        func visible(_ id: String) -> Bool { Capture.frame(window, id) != nil }
+        try require(visible("更多选项") && !visible("settings-outside") &&
+                    !visible("stage-outside-name") && !visible("preview-outside"), "更多选项默认应折叠且不提示已开启")
+        try await Capture.click(window, "settings-stage-more")
+        try require(visible("settings-outside") && !visible("stage-outside-name") && !visible("preview-outside"),
+                    "未开启单列时显示了名称或预览")
+        try await Capture.click(window, "settings-outside")
+        let workflow = try store.load().workflow
+        try require(workflow.outside?.name == "流程外" && workflow.resolve("other") == .other &&
+                    visible("stage-outside-name") && visible("preview-outside"), "单列预览或命令行标识异常")
+        try await Capture.click(window, "settings-stage-more")
+        try require(try visible("更多选项 · 流程外已开启") && !visible("settings-outside") &&
+                    !visible("preview-outside") && store.load().workflow == workflow, "折叠后应保留开启提示和配置，收起预览")
+        try await Capture.click(window, "settings-stage-more")
+        try require(visible("stage-outside-name") && visible("preview-outside"), "重新打开后丢失已启用的单列")
+        try await Capture.click(window, "settings-outside")
+        try require(try store.load().workflow.outside == nil && visible("更多选项") &&
+                    !visible("stage-outside-name") && !visible("preview-outside"), "关闭单列后应恢复原标题并清除单列配置和预览")
+        try await Capture.click(window, "settings-outside")
+    }
+
+    static func checkHealthAndSync(_ window: NSWindow, config: ConfigState, profile: URL, expected: Int) async throws {
+        let runtime = config.value.runtime
+        config.save { $0.runtime.defaultProvider = "custom" }
+        try await waitForControl(window, "已找到命令")
+        let api = RuntimeProvider(id: "test-api", name: "测试 API", driver: .api,
+                                  endpoint: "https://fixture.invalid/v1", model: "test")
+        config.save {
+            $0.runtime.providers.append(api)
+            $0.runtime.defaultProvider = api.id
+        }
+        try await waitForControl(window, "配置完整")
+        config.save { $0.runtime = runtime }
+        try await Capture.settle(window)
+        try await Capture.click(window, "settings-detect")
+        try await Capture.settle(window)
+        try require(config.health?.issue == "" && config.health?.skills.values.count(where: { !$0 }) == expected,
+                    "体检未返回所有待同步的 Skill")
+        try await Capture.click(window, "settings-sync")
+        try await Capture.settle(window)
+        try require(config.health?.skills.values.count(where: { $0 }) == expected, "未实际同步并回读每个 Skill")
+        try require(config.health?.skills["dsh"] == nil && !profile.appending(path: ".dsh/skills/meridian").exists,
+                    "已停用的 Agent 仍被同步")
+    }
+
+    static func checkCommands(_ window: NSWindow, config: ConfigState, work: URL) async throws {
+        try require(Capture.frame(window, "settings-command-list") == nil, "命令行未折叠")
+        try await Capture.click(window, ["settings-commands", "settings-anchor-5"])
+        try require(Capture.frame(window, "settings-command-list") != nil, "命令行未展开")
+        guard let root = window.contentView?.superview else { throw Problem("命令行面板未挂载") }
+        try Capture.save(root, work, "settings-commands-wide")
+        try await Capture.click(window, "settings-header-export")
+        let json = config.clipboard.string(forType: .string) ?? ""
+        try require(object(Data(json.utf8))?["command"] as? String == "config.export", "顶栏导出未复制配置")
+        let command = "meridian config detect --json"
+        try await Capture.click(window, "settings-copy-" + command)
+        try require(config.clipboard.string(forType: .string) == command, "复制图标没有复制对应命令")
+        try await Capture.click(window, "settings-commands")
+    }
+
     static func checkHarness(_ window: NSWindow, config: ConfigState, store: ConfigStore, work: URL) async throws {
         try await Capture.click(window, ["runtime-dsh", "runtime-save"])
         let runtime = try store.load().runtime
@@ -28,6 +89,13 @@ extension SettingsChecks {
     }
 
     static func checkWorkspaces(_ window: NSWindow, config: ConfigState, store: ConfigStore) async throws {
+        let projects = config.value.projects
+        try await Capture.click(window, "settings-add-project")
+        guard let added = config.value.projects.last, config.value.projects.count == projects.count + 1 else {
+            throw Problem("加号没有新增项目")
+        }
+        try await Capture.click(window, "project-delete-" + added.id)
+        try require(try store.load().projects == projects, "删除新项目时改动了原有分组")
         config.save { draft in
             for i in 1...20 {
                 draft.workspaces.append(.init(id: "repo-\(i)", path: "~/Projects/Archive-\(i)",

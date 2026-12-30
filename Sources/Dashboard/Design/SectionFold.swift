@@ -31,6 +31,7 @@ struct SectionFold<Content: View>: View {
 
 struct FoldHeader: View {
     let title: String
+    var icon: String?
     var count: Int?
     let expanded: Bool
     var fullWidth = false
@@ -40,6 +41,7 @@ struct FoldHeader: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).ui(13, .medium, Theme.ink2).accessibilityHidden(true) }
                 Text(title).ui(12.5, .medium, Theme.ink2)
                 if !expanded, let count { Text("\(count)").ui(11.5, .regular, Theme.control) }
                 if fullWidth { Spacer(minLength: 4) }

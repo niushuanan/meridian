@@ -6,6 +6,7 @@ struct SettingsStagesSection: View {
     let columns: Bool
     private var workflow: WorkflowConfig { config.value.workflow }
     @State private var draft: StageDefinition?
+    @State private var moreOpen = false
 
     private var preview: WorkflowConfig {
         var value = workflow
@@ -30,34 +31,33 @@ struct SettingsStagesSection: View {
                              : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         layout {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text("顺序").frame(width: 32)
-                    Text("阶段名称").padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("进度").frame(width: 58)
-                    Text("操作").frame(width: 102, alignment: .trailing).padding(.trailing, 8)
-                }.ui(12, .medium, Theme.control)
                 ForEach(Array(workflow.stages.enumerated()), id: \.element.id) { index, stage in
                     row(stage, index)
                 }
-                ActionButton("新增阶段", tint: Theme.ink, action: add).controlID("settings-add-stage")
+                ActionButton("新增阶段", icon: "plus", kind: .outline, action: add).controlID("settings-add-stage")
                 Hairline().padding(.vertical, 6)
-                HStack {
-                    Text("等待我确认时归入").ui(13, .medium)
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal").ui(14, .medium, Theme.control).accessibilityHidden(true)
+                    Text("确认阶段").ui(13, .medium)
                     Spacer()
                     SelectMenu(value: workflow.stages.first { $0.role == .approval }?.id ?? "",
                                options: approvalOptions, choose: selectApproval)
                         .controlID("stage-approval")
                 }
-                Text("AI 等你确认方案或验收时，任务会移到这个阶段并高亮提醒。").ui(12, .regular, Theme.control)
-                ToggleSwitch(title: "独立日常通道", value: Binding(get: { workflow.outside != nil }, set: { toggleOutside($0) }))
-                    .padding(.top, 10).controlID("settings-outside")
-                Text("临时沟通和日常杂项会单独列在一栏，省去完整的开发流程。").ui(12, .regular, Theme.control)
-                if let outside = workflow.outside {
-                    HStack {
-                        Text("栏位名称").ui(13)
-                        SettingField(title: "栏位名称", value: outside.name, preview: previewName(outside)) { name in
-                            config.save { $0.workflow.outside?.name = name }
-                        }.controlID("stage-outside-name")
+                FoldHeader(title: workflow.outside == nil ? "更多选项" : "更多选项 · 流程外已开启",
+                           expanded: moreOpen, fullWidth: true) {
+                    moreOpen.toggle()
+                }.controlID("settings-stage-more")
+                if moreOpen {
+                    ToggleSwitch(title: "流程外单列", value: Binding(get: { workflow.outside != nil }, set: { toggleOutside($0) }))
+                        .controlID("settings-outside")
+                    if let outside = workflow.outside {
+                        HStack {
+                            Text("栏位名称").ui(13)
+                            SettingField(title: "栏位名称", value: outside.name, preview: previewName(outside)) { name in
+                                config.save { $0.workflow.outside?.name = name }
+                            }.controlID("stage-outside-name")
+                        }
                     }
                 }
             }
@@ -65,9 +65,11 @@ struct SettingsStagesSection: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("流水线预览").ui(14, .semibold)
                 StageMiniPreview(preview)
-                if let outside = preview.outside {
-                    Hairline()
-                    Text(outside.name).ui(13, .medium)
+                if moreOpen, let outside = preview.outside {
+                    let name = outside.name
+                    Text(name.isEmpty || name == "流程外" ? "流程外" : "流程外 · \(name)")
+                        .ui(12.5, .medium, Theme.ink2).padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Theme.inset, in: Capsule()).controlID("preview-outside")
                 }
             }.padding(14).surfaceCard(radius: 12).controlID("settings-preview")
         }
@@ -92,13 +94,13 @@ struct SettingsStagesSection: View {
                 edit(stage.id) { $0.name = name }
             }.controlID("stage-name-\(stage.id)")
             Group {
-                if stage.role == .approval { Text("需我确认").ui(12, .medium, Theme.waiting) }
+                if stage.role == .approval { Text("确认").ui(12, .medium, Theme.waiting) }
                 else if stage.role == .terminal { Text("终点").ui(12, .medium, Theme.done) }
                 else { Color.clear.frame(height: 1) }
-            }.frame(width: 52, alignment: .trailing)
+            }.frame(width: 32)
             if stage.role == .terminal {
                 Text("100%").ui(13, .medium).frame(width: 58)
-                Spacer().frame(width: 110)
+                Spacer().frame(width: 82)
             } else {
                 HStack(spacing: 3) {
                     SettingField(title: "进度", value: String(stage.progress), preview: { text in
@@ -116,7 +118,7 @@ struct SettingsStagesSection: View {
                     }.controlID("stage-progress-\(stage.id)")
                     Text("%").ui(12)
                 }.frame(width: 58)
-                HStack(spacing: 0) {
+                HStack(spacing: 4) {
                     SettingsOrder(index: index, count: workflow.stages.count - 1) { offset in
                         config.save { draft in
                             guard let i = draft.workflow.stages.firstIndex(where: { $0.id == stage.id }),
@@ -124,10 +126,10 @@ struct SettingsStagesSection: View {
                             draft.workflow.stages.swapAt(i, i + offset)
                         }
                     }
-                    ActionButton("删除") { remove(stage.id) }
-                        .disabled(workflow.stages.count <= 2).accessibilityLabel("删除阶段")
+                    ActionButton("", icon: "trash") { remove(stage.id) }
+                        .disabled(workflow.stages.count <= 2).help("删除阶段").accessibilityLabel("删除阶段")
                         .controlID("stage-delete-\(stage.id)")
-                }.frame(width: 110, alignment: .trailing)
+                }
             }
         }
     }
@@ -152,7 +154,7 @@ struct SettingsStagesSection: View {
 
     private func toggleOutside(_ enabled: Bool) {
         if enabled {
-            config.save { $0.workflow.outside = .init(id: "other", name: "日常事务", progress: 0) }
+            config.save { $0.workflow.outside = .init(id: "other", name: "流程外", progress: 0) }
         } else if let outside = workflow.outside { remove(outside.id) }
     }
 

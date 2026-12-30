@@ -14,7 +14,9 @@ struct NavIcon: View {
     }
 
     private var artwork: some View {
-        Canvas { context, _ in
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 16
+            context.scaleBy(x: scale, y: scale)
             let ink = selected ? Theme.ink : Theme.control
             let weight: CGFloat = selected ? 1.55 : 1.45
             func rounded(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> Path {

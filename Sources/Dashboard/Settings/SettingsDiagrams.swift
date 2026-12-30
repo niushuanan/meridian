@@ -48,9 +48,18 @@ struct RuntimeBranchDiagram: View {
             }
             .frame(height: 26).accessibilityHidden(true)
             HStack(spacing: 0) {
-                Text("⌘K 问答").frame(maxWidth: .infinity)
-                Text(agentName).lineLimit(1).frame(maxWidth: .infinity)
-                Text("监控看板").frame(maxWidth: .infinity)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    Text("⌘K 问答")
+                }.frame(maxWidth: .infinity)
+                HStack(spacing: 6) {
+                    SpriteView(size: 16, poster: 0)
+                    Text(agentName).lineLimit(1)
+                }.frame(maxWidth: .infinity)
+                HStack(spacing: 5) {
+                    NavIcon(page: .board, selected: false).frame(width: 14, height: 14)
+                    Text("监控看板")
+                }.frame(maxWidth: .infinity)
             }.ui(13, .medium, Theme.ink2)
         }
         .frame(maxWidth: 520)
@@ -153,7 +162,7 @@ struct StageMiniPreview: View {
         if let onExpand {
             HStack(spacing: 8) {
                 ForEach(stages) { column($0) }
-                ActionButton("调整阶段", action: onExpand).controlID("settings-expand")
+                ActionButton("调整阶段", icon: "slider.horizontal.3", kind: .outline, action: onExpand).controlID("settings-expand")
             }
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {

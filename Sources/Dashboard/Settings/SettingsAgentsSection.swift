@@ -17,7 +17,7 @@ struct SettingsAgentsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                InsetSeg(items: ["独立协作", "多 Agent 接力"], selected: Binding(get: { looping ? 1 : 0 }, set: { setMode($0) }))
+                InsetSeg(items: ["独立", "接力"], selected: Binding(get: { looping ? 1 : 0 }, set: { setMode($0) }))
                 if looping, collaboration.loops.count > 1 {
                     SelectMenu(value: collaboration.defaultLoopID, options: collaboration.loops.map { SelectOption($0.id, $0.name) }) { id in
                         config.save {
@@ -29,17 +29,15 @@ struct SettingsAgentsSection: View {
                 }
                 Spacer()
                 if looping {
-                    SelectMenu(value: "", options: agentOptions, triggerTitle: "加入步骤") { id in
+                    SelectMenu(value: "", options: agentOptions, triggerTitle: "加入步骤", triggerIcon: "plus") { id in
                         if let agent = config.value.agent(id) { add(agent, new: false) }
-                    }
+                    }.controlID("settings-add-step")
                 }
-                SelectMenu(value: "", options: additions, triggerTitle: "添加 Agent", choose: addAgent)
+                SelectMenu(value: "", options: additions, triggerTitle: "添加 Agent", triggerIcon: "plus", choose: addAgent)
                     .controlID("settings-add-agent")
             }
-            Text(looping ? "按步骤依次派发任务，可以指定在哪一步复查或退回修改。" : "每个工具独立接收任务，进度会同步到交付流水线。")
-                .ui(12.5, .regular, Theme.control)
             if agents.isEmpty {
-                Text("添加一个 Agent 开始协作").ui(14, .medium).frame(maxWidth: .infinity)
+                Text("暂无 Agent").ui(14, .medium).frame(maxWidth: .infinity)
                     .padding(22).insetWell(radius: 12)
             } else {
                 diagram
@@ -55,16 +53,27 @@ struct SettingsAgentsSection: View {
     private var agentStatuses: some View {
         VStack(spacing: 10) {
             ForEach(agents) { agent in
-                Button { selected = selected == agent.id ? nil : agent.id } label: {
+                let open = selected == agent.id
+                Button { selected = open ? nil : agent.id } label: {
                     HStack(spacing: 8) {
-                        if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 18, height: 18) }
+                        if let brand = logo(agent) {
+                            BrandSymbol(brand: brand).frame(width: 18, height: 18).accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "terminal").ui(14, .medium, Theme.control).frame(width: 18)
+                        }
                         Text(agent.name).ui(13, .medium).lineLimit(1)
                         Spacer()
-                        Text(capabilities(agent)).ui(12.5, .regular, Theme.control)
-                        Text(skillStatus(agent)).ui(12.5, .medium, config.health?.skills[agent.id] == true ? Theme.done : Theme.ink2)
-                            .frame(minWidth: 108, alignment: .trailing)
+                        if agent.enabled {
+                            Text(capability(agent)).ui(12.5, .regular, Theme.control)
+                            skillStatus(agent).frame(width: 72, alignment: .trailing)
+                        } else {
+                            Text("已停用").ui(12.5, .regular, Theme.control)
+                        }
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
+                            .ui(10, .medium, Theme.control).frame(width: 14).accessibilityHidden(true)
                     }.frame(height: 26).contentShape(Rectangle())
-                }.buttonStyle(.plain).controlID("agent-status-\(agent.id)").help("编辑工具")
+                }.buttonStyle(.plain).focusEffectDisabled().controlID("agent-status-\(agent.id)")
+                    .help(open ? "收起" : "编辑 \(agent.name)").accessibilityValue(open ? "已展开" : "已折叠")
             }
         }.padding(14).surfaceCard(radius: 12)
     }
@@ -95,22 +104,21 @@ struct SettingsAgentsSection: View {
             .padding(10).insetWell(radius: 12)
     }
 
-    private func capabilities(_ agent: AgentProfile) -> String {
-        guard agent.enabled else { return "已停用" }
-        var list = ["进度同步"]
-        if agent.canDispatch {
-            if agent.usesDesktopBridge && config.health?.bridge != true { list.append("派发待连接") }
-            else { list.append("支持派发") }
-        }
-        if agent.adapter == .codex || agent.adapter == .antigravity || !agent.launchCommand.isEmpty { list.append("直达对话") }
-        return list.joined(separator: " · ")
+    private func capability(_ agent: AgentProfile) -> String {
+        if agent.usesDesktopBridge && config.health?.bridge != true { return "待连接" }
+        if agent.adapter == .codex || agent.adapter == .antigravity || !agent.launchCommand.isEmpty { return "直达" }
+        return agent.canDispatch ? "派发" : "打卡"
     }
 
-    private func skillStatus(_ agent: AgentProfile) -> String {
-        if !agent.enabled { return "不参与同步" }
-        if agent.skillDir.isEmpty { return "未设 Skill 目录" }
-        guard let ready = config.health?.skills[agent.id] else { return "Skill 待检测" }
-        return ready ? "Skill 已同步" : "Skill 未同步"
+    private func skillStatus(_ agent: AgentProfile) -> some View {
+        let ready = config.health?.skills[agent.id] == true
+        let status = ready ? "已同步" : config.health == nil ? "待检测" : "未同步"
+        let detail = agent.skillDir.isEmpty ? "未设 Skill 目录" : "Skill " + status
+        return HStack(spacing: 4) {
+            if ready { Image(systemName: "checkmark.circle.fill") }
+            Text(status)
+        }.ui(12.5, .medium, ready ? Theme.done : Theme.control)
+            .accessibilityElement(children: .ignore).accessibilityLabel(detail).help(detail)
     }
 
     private func setMode(_ index: Int) {
@@ -238,13 +246,13 @@ struct SettingsAgentsSection: View {
                         }
                     }
                 }
-                ActionButton("移除") {
+                ActionButton("", icon: "trash") {
                     changeSteps { list in
                         list.removeAll { $0.id == step.id }
                         for i in list.indices where list[i].onRejectStepID == step.id { list[i].onRejectStepID = nil }
                     }
                     selected = nil
-                }.disabled(steps.count == 1).help("移除步骤")
+                }.disabled(steps.count == 1).help("移除步骤").accessibilityLabel("移除步骤").controlID("settings-remove-step")
             }
             HStack {
                 ToggleSwitch(title: "独立新会话", value: Binding(get: { step.freshSession }, set: { flag in
