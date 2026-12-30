@@ -1,6 +1,5 @@
 import SwiftUI
 import Instrument
-import MenuPanel
 
 struct WorkspaceView: View {
     let model: Workspace

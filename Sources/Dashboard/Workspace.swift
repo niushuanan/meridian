@@ -1,7 +1,6 @@
 import SwiftUI
 import Instrument
 import WorkbenchCore
-import MenuPanel
 
 @Observable @MainActor final class Workspace {
     let sample: Bool

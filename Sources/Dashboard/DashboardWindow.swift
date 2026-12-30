@@ -1,7 +1,6 @@
 import SwiftUI
 import Instrument
 import MenuPanel
-import WorkbenchCore
 
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
