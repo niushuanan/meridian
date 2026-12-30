@@ -4,8 +4,10 @@ import ImageIO
 
 enum Screens {
     static let names = [
-        "agent-home", "agent-listening", "agent-confirm", "agent-top3", "agent-dispatch", "agent-flight", "agent-delivered",
-        "agent-confirm-compact", "hud-listening", "hud-locating", "hud-plain", "hud-confirm", "hud-top3",
+        "agent-home", "agent-scope", "agent-scope-edit", "agent-scope-compact",
+        "agent-listening", "agent-confirm", "agent-top3", "agent-dispatch", "agent-flight", "agent-delivered",
+        "agent-confirm-compact", "hud-listening", "hud-locating", "hud-streaming", "hud-rerouting",
+        "hud-plain", "hud-confirm", "hud-top3",
         "hud-unconfirmed", "hud-queued",
         "v8-lightbox-wide", "v8-lightbox-compact",
         "v8-timeline-wide", "v8-launch-wide", "v8-codex-wide", "v8-factory-wide", "v8-drawer-wide",
