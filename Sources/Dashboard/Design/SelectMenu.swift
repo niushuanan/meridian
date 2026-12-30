@@ -108,7 +108,8 @@ struct OptionList<Value: Equatable>: View {
         VStack(spacing: 0) {
             if searchable {
                 WorkbenchTextField("搜索", text: $query, height: SelectMetrics.search, plain: true, focusOnAppear: true,
-                    submit: { if let first = rows.first(where: { options[$0].enabled }) { choose(options[first].value) } },
+                    // Return may arrive before SwiftUI redraws the rows for the latest keystroke.
+                    submit: { if let first = filtered.first(where: { options[$0].enabled }) { choose(options[first].value) } },
                     cancel: cancel).padding(.horizontal, 12).ruled()
             }
             if rows.isEmpty {
