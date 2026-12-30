@@ -4,6 +4,7 @@ import Foundation
 
 extension Core {
     func testIncrementalSummaries() async throws {
+        try await checkProfileSync()
         let fixture = ContextFixture()
         let root = fixture.profile
         defer { try? FileManager.default.removeItem(at: root) }
@@ -27,9 +28,16 @@ extension Core {
         let bridge = HarnessBridge(home: root, cli: stub)
         let writer = RoomSummarizer(profile: root, bridge: bridge)
         let map = RouterMap(profile: root)
+        try checkSyncCommand(root, profilesOnly: true)
+        equal(bridge.workspace.appending(path: "summaries").exists, false)
+        let existing = try await writer.sync(profilesOnly: true)
+        equal(existing.profilesUpdated, 0)
+        equal(existing.profilesIndexed, 1)
         equal(try await writer.sync(backfill: true), 2)
         let scope = try ContextProbe(profile: root).scope()
         let initial = try map.read(scope)
+        equal(initial.projects.count, 1)
+        equal(initial.projects[fixture.folder.path]?.summary.product, "仓储工作台")
         let codex = initial.records["codex:" + fixture.codex]
         let ag = initial.records["antigravity:" + fixture.ag]
         equal(initial.records.count, 2)
@@ -95,6 +103,14 @@ extension Core {
         try append(#"{"step_index":15,"type":"PLANNER_RESPONSE","content":"不在范围"}"#, to: log)
         equal(try await writer.sync(backfill: true), 0)
         equal(try prompts(), late)
+        let stale = try Database.readSQLite(.file(map.file)) { db in
+            var rows = [Int64]()
+            for table in ["projects", "project_words", "project_parts"] {
+                try db.query("SELECT count(*) FROM \(table)") { rows.append($0.number(0)) }
+            }
+            return rows
+        }
+        equal(stale, [0, 0, 0])
         await bridge.shutdown()
         try RouterScope(folders: [.init(.antigravity, path: fixture.folder.path)]).save(profile: root)
         try checkSyncCommand(root)
@@ -116,11 +132,70 @@ extension Core {
         print("PASS Summaries · Helium xhigh, per-thread retry, late finals, step and byte cursors, rollout fallback, no-op and scope")
     }
 
-    private func checkSyncCommand(_ profile: URL) throws {
+    private func checkProfileSync() async throws {
+        let start = ContinuousClock.now
+        let mixed = RoomSummarizer.Budget(backfill: false, reserveRooms: true, now: start)
+        equal(mixed.deadline(forProfile: true, now: start), start + .seconds(25))
+        equal(mixed.deadline(forProfile: true, now: start + .seconds(25)), start + .seconds(40))
+        equal(mixed.deadline(forProfile: false, now: start + .seconds(40)), start + .seconds(60))
+        let single = RoomSummarizer.Budget(backfill: false, reserveRooms: false, now: start)
+        equal(single.deadline(forProfile: true, now: start + .seconds(40)), start + .seconds(60))
+        equal(RoomSummarizer.Budget(backfill: true, reserveRooms: true).deadline(forProfile: true), nil)
+
+        var failure = RoomSummarizer.Progress()
+        failure.record(Problem("连接失败，REDIS_PASS=demo，请重试"))
+        failure.record(Problem("另一个错误"))
+        equal(failure.failures, 2)
+        equal(failure.firstError, "连接失败，〔已隐藏〕，请重试")
+
+        let fixture = ContextFixture()
+        let root = fixture.profile
+        defer { try? FileManager.default.removeItem(at: root) }
+        try fixture.prepare()
+        let stub = try AgentFixture.install(at: root)
+        let store = ConfigStore(profile: root)
+        var config = try store.update {
+            $0.routing.contextSources = []
+            $0.workspaces = [.init(id: "offline", path: fixture.folder.path, name: "模拟画像失败")]
+        }
+        equal(config.hasRouterContent, true)
+        config.workspaces[0].agentAliases = ["other": "未启用"]
+        equal(config.hasRouterContent, false)
+        config.workspaces[0].agentAliases = [:]
+        config.workspaces[0].enabled = false
+        equal(config.hasRouterContent, false)
+        config.routing.contextSources = config.routeAgents.map(\.id)
+        equal(config.hasRouterContent, true)
+        config.workspaces[0].enabled = true
+        config.agents = []
+        equal(config.hasRouterContent, false)
+
+        let bridge = HarnessBridge(home: root, cli: stub)
+        let writer = RoomSummarizer(profile: root, bridge: bridge)
+        let failed = try await writer.sync(profilesOnly: false)
+        equal(failed.total, 0)
+        equal(failed.failures, 1)
+        equal(failed.firstError, failure.firstError)
+        do {
+            _ = try await writer.sync(backfill: true)
+            throw Problem("全部失败时没有向页面返回错误。")
+        } catch let error as Problem {
+            equal(error.localizedDescription, failure.firstError)
+        }
+        try store.update { $0.workspaces[0].name = "盘点台" }
+        equal(try await writer.sync(backfill: true), 1)
+        equal(try await writer.sync(), 0)
+        equal(bridge.workspace.appending(path: "summaries").exists, false)
+        await bridge.shutdown()
+        print("PASS Profile sync · 25s per request, 20s for rooms, no history, redacted failures and retry")
+    }
+
+    private func checkSyncCommand(_ profile: URL, profilesOnly: Bool = false) throws {
         let executable = ProcessInfo.processInfo.environment["MERIDIAN_TEST_BINARY"]!
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["router", "sync", "--json"]
+        let flags = profilesOnly ? ["--backfill", "--profiles-only", "--limit", "1"] : []
+        process.arguments = ["router", "sync"] + flags + ["--json"]
         process.environment = ["MERIDIAN_TEST_HOME": profile.path, "HOME": profile.path, "TMPDIR": profile.path + "/",
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         process.currentDirectoryURL = profile
@@ -132,5 +207,11 @@ extension Core {
         equal(process.terminationStatus, 0)
         let data = object(bytes)?["data"] as? [String: Any]
         equal(data?.number("updated"), 0) // The stub confirms an already-recorded milestone.
+        equal(data?.number("failures"), 0)
+        equal(data?.number("profilesUpdated"), 1)
+        equal(data?.number("profilesIndexed"), 1)
+        equal(data?.number("profilesTotal"), 1)
+        equal(data?.number("indexed"), profilesOnly ? 0 : 1)
+        equal(data?.number("total"), profilesOnly ? 2 : 1)
     }
 }

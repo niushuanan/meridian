@@ -174,7 +174,7 @@ struct HarnessPolicy: Sendable {
         let name = call.name
         if access == .noTools { return .reject }
         if access == .routerOnly {
-            return ["meridian_search_rooms", "meridian_search_context", "meridian_read_transcript",
+            return ["meridian_probe_workspace", "meridian_search_rooms", "meridian_search_context", "meridian_read_transcript",
                     "meridian_work_list", "meridian_work_inspect"].contains(name) ? .allow : .reject
         }
         let reads = ["meridian_work_list", "meridian_work_inspect", "meridian_digest", "meridian_token_stats",

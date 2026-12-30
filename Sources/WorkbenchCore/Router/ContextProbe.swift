@@ -81,7 +81,7 @@ package struct ContextProbe: Sendable {
 
     func scope() throws -> RouterScope {
         if let stored = try RouterScope.read(profile) { return stored }
-        return try RouterCatalog(profile: profile).scope
+        return try RouterCatalog.discover(self).scope
     }
 
     package func search(query: String, client: String = "", limit: Int = 6) throws -> [[String: String]] {
@@ -101,12 +101,21 @@ package struct ContextProbe: Sendable {
             }
     }
 
-    package func searchRooms(query: String, client: String = "", limit: Int = 6) async throws -> [[String: String]] {
+    // With raw audio, the agent can hear a nickname before the parallel transcript is available.
+    package func searchRooms(query: String, client: String = "", limit: Int = 6) async throws -> [String: [[String: String]]] {
         let snapshot = await ContextSnapshot.capture(profile: profile)
         let candidates = snapshot.candidates.filter { client.isEmpty || $0.client.rawValue == client }
+        let projects = snapshot.index.projects.filter { client.isEmpty || $0.source.clients.contains(client) }
         let count = min(20, max(1, limit))
-        let rooms = try RouterMap(profile: profile).matches(query, candidates: candidates, limit: count)
-        return rooms.map { $0.record(profile: profile) }
+        let clues = try RouterMap(profile: profile).search(query, candidates: candidates, projects: projects, limit: count)
+        var result = ["candidates": clues.rooms.map { $0.record(profile: profile) }]
+        if !clues.projects.isEmpty {
+            result["projects"] = clues.projects.prefix(count).map {
+                ["folderPath": $0.source.displayPath, "profile": $0.summary.rendered]
+            }
+        }
+        if !clues.memory.isEmpty { result["历史改选参考"] = clues.memory }
+        return result
     }
 
     package func scopedWork() throws -> (WorkItem) -> WorkItem? {
@@ -158,7 +167,7 @@ private extension ContextProbe {
         // Native IDs address the desktop client. A manual name can find that same folder.
         var native = [String: String](), seen = [String: Bool]()
         let workspaces = (config?.workspaces ?? []).compactMap { entry -> Project? in
-            guard entry.agentAliases.isEmpty || entry.agentAliases[client.rawValue] != nil else { return nil }
+            guard entry.applies(to: client.rawValue) else { return nil }
             return Project(id: entry.projectID, path: Self.path(ConfigDetect.expand(entry.path, profile: profile)), name: entry.name)
         }
         return (projects + workspaces).enumerated().compactMap { index, item in
