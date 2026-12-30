@@ -82,6 +82,7 @@ extension BoardState {
     func submit(_ pin: BoardPin) {
         guard !sending, production == nil, pin.status == .unread, current?.id == pin.id else { return }
         if let pending = pendingDispatches[pin.id] {
+            guard checkingReceipt != pending.requestID else { return }
             deliver(pin, note: pending.note) { try await $0.checkReceipt(for: pending) }
             return
         }
@@ -109,6 +110,32 @@ extension BoardState {
         }
     }
 
+    func checkPendingReceipts() async {
+        guard visible, !sending, checkingReceipt == nil, !pendingDispatches.isEmpty, let dispatcher else { return }
+        defer { checkingReceipt = nil }
+        for (id, pending) in pendingDispatches {
+            guard !Task.isCancelled, !sending else { return }
+            checkingReceipt = pending.requestID
+            do {
+                let receipt = try await dispatcher.checkReceipt(for: pending, timeout: .zero)
+                accept(receipt, for: id, note: pending.note)
+                if notice == pending.localizedDescription { flash(receipt.summary) }
+            } catch is BoardPendingDispatch { continue }
+            catch {
+                pendingDispatches[id] = nil
+                flash(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func accept(_ receipt: BoardDispatchReceipt, for id: String, note: String) {
+        pendingDispatches[id] = nil
+        if let i = snapshot.entries.firstIndex(where: { $0.id == id }) {
+            receipt.link(&snapshot.entries[i].pin, note: note)
+        }
+        clearDrafts(id)
+    }
+
     private func deliver(_ pin: BoardPin, note: String,
                          using send: @escaping (BoardDispatcher) async throws -> BoardDispatchReceipt) {
         guard !sending, current?.id == pin.id else { return }
@@ -119,11 +146,7 @@ extension BoardState {
             defer { sending = false }
             do {
                 let receipt = try await send(dispatcher)
-                pendingDispatches[pin.id] = nil
-                if let i = snapshot.entries.firstIndex(where: { $0.id == pin.id }) {
-                    receipt.link(&snapshot.entries[i].pin, note: note)
-                }
-                clearDrafts(pin.id)
+                accept(receipt, for: pin.id, note: note)
                 advance(to: next)
                 flash(receipt.summary)
                 reload()
@@ -142,7 +165,8 @@ extension BoardState {
     }
 
     func abandon(_ pin: BoardPin) {
-        guard !sending, let pending = pendingDispatches[pin.id], let dispatcher else { return }
+        guard !sending, let pending = pendingDispatches[pin.id],
+              checkingReceipt != pending.requestID, let dispatcher else { return }
         do {
             try dispatcher.abandon(pending)
             pendingDispatches[pin.id] = nil

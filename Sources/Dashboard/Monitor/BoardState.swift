@@ -50,6 +50,7 @@ import WorkbenchCore
     var preview: WorkMedia?
     var production: Request?
     var pendingDispatches = [String: BoardPendingDispatch]()
+    @ObservationIgnored var checkingReceipt: UUID?
     var sending = false
     var collecting = false
     var schedule: BoardScheduleState?
@@ -132,7 +133,8 @@ import WorkbenchCore
         guard let ledger, let factory else { return }
         observers = [ledger.observe { [weak self] in self?.reload() },
                      factory.observe { [weak self] in
-                         guard let self, snapshot.entries.contains(where: { !$0.pin.linkedTaskID.isEmpty }) else { return }
+                         guard let self, !pendingDispatches.isEmpty ||
+                             snapshot.entries.contains(where: { !$0.pin.linkedTaskID.isEmpty }) else { return }
                          reload()
                      }]
         refreshSchedule()
@@ -201,6 +203,7 @@ import WorkbenchCore
                 } else if let selection, !sending, !cards.contains(where: { $0.id == selection }) {
                     resetReview()
                 }
+                await checkPendingReceipts()
             } catch {
                 if !Task.isCancelled { flash(error.localizedDescription, isError: true) }
             }
