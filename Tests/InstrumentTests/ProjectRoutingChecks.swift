@@ -18,7 +18,7 @@ extension Core {
         let doc = sample.folder.appending(path: "README.md")
         try Data("# 扫描枪管理\npassword=private-example".utf8).write(to: doc)
         try store.update {
-            $0.projects = [.init(id: "warehouse", name: "北仓作业", aliases: ["仓管端"])]
+            $0.projects = [.init(id: "warehouse", name: "北仓作业", aliases: ["仓管端", "EchoCounter"])]
             $0.workspaces = [
                 .init(id: "stock", path: sample.folder.path, name: "库房", projectID: "warehouse"),
                 .init(id: "shop", path: second.path, name: "工单调度")
@@ -50,9 +50,16 @@ extension Core {
         equal(warm.contextualStrings.contains("BinLocator"), true)
         equal(warm.clues(for: "Locator").projects.count, 2)
         equal(warm.clues(for: "inLoc").projects.count, 2)
+        equal(warm.clues(for: "hoCou").projects.first?.source.path, sample.folder.path)
         try Data("# 新版本\n多了盘点页".utf8).write(to: doc)
         equal(try await writer.sync(profilesOnly: true).profilesUpdated, 1)
-        try store.update { $0.projects[0].aliases.append("仓库平板") }
+        try store.update { $0.projects[0].aliases = ["仓库平板"] }
+        let renamed = await ContextSnapshot.capture(profile: profile)
+        equal(renamed.clues(for: "仓管端").projects.isEmpty, true)
+        equal(renamed.clues(for: "hoCou").projects.isEmpty, true)
+        equal(renamed.clues(for: "仓库平板").projects.first?.source.path, sample.folder.path)
+        equal(renamed.clues(for: "盘点页").projects.first?.source.path, sample.folder.path)
+        equal(renamed.clues(for: "inLoc").projects.map(\.source.path), [second.path])
         equal(try await writer.sync(profilesOnly: true).profilesUpdated, 1)
         let ready = try await writer.sync(profilesOnly: false, limit: 1)
         equal(ready.total, 2)
@@ -75,6 +82,17 @@ extension Core {
         equal(clues.projects.first?.source.path, sample.folder.path)
         equal(clues.rooms.isEmpty, false)
         try checkCorrection(refreshed, profile: profile, other: second)
+        let offline = profile.appending(path: "offline")
+        try FileManager.default.moveItem(at: second, to: offline)
+        let skipped = try await writer.sync(profilesOnly: true)
+        equal(skipped.profilesTotal, 2)
+        equal(skipped.profilesUpdated, 0)
+        equal(try map.read(warm.scope).projects[second.path], both.projects[second.path])
+        let unavailable = await ContextSnapshot.capture(profile: profile)
+        equal(unavailable.clues(for: "蓝鲸").memory.first?["folder"], "~/Workshop")
+        equal(unavailable.clues(for: "inLoc").projects.count, 2)
+        try FileManager.default.moveItem(at: offline, to: second)
+        equal(try await writer.sync(profilesOnly: true).profilesUpdated, 0)
         try store.update { $0.workspaces.removeLast() }
         _ = try await writer.sync(profilesOnly: true)
         let reduced = await ContextSnapshot.capture(profile: profile)

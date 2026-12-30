@@ -13,6 +13,7 @@ extension RouterMap {
         let parts = RouterTerms.split(query)
         guard !parts.isEmpty else { return RouteClues() }
         let substrings = RouterTerms.substrings(query, words: parts)
+        let persisted = projects.filter(\.persisted)
         var index = [String: RouterCandidate]()
         for candidate in candidates where !candidate.isNew { index[candidate.key] = candidate }
 
@@ -36,7 +37,7 @@ extension RouterMap {
                         let key = row.text(0)
                         if rooms {
                             guard index[key]?.folderPath == row.text(1) else { return }
-                        } else if !projects.contains(where: { $0.source.path == key }) { return }
+                        } else if !persisted.contains(where: { $0.source.path == key }) { return }
                         place += 1
                         scores[key, default: 0] += weight / Double(12 + place)
                     }
@@ -61,18 +62,23 @@ extension RouterMap {
             var clues = RouteClues()
             clues.rooms = ranked.sorted { $0.1 == $1.1 ? $0.0.key < $1.0.key : $0.1 > $1.1 }.prefix(limit).map(\.0)
             guard !projects.isEmpty, try Self.hasProfiles(db) else { return clues }
-            let scoresByPath = try rank("project")
-            clues.projects = projects.filter { scoresByPath[$0.source.path] != nil }.sorted {
+            let scoresByPath = persisted.isEmpty ? [:] : try rank("project")
+            clues.projects = persisted.filter { scoresByPath[$0.source.path] != nil }.sorted {
                 scoresByPath[$0.source.path, default: 0] > scoresByPath[$1.source.path, default: 0]
             }
             clues.memory = try RouteMemory.matches(query, words: parts, db: db, projects: projects)
             return clues
         }
         var clues = file.exists ? try Database.readSQLite(.file(file), lookup) : RouteClues()
-        // A freshly enabled directory has no persisted search rows yet.
+        // Until a rename is indexed, only the current labels and local profile are valid.
         for project in projects.reversed() {
             let names = project.source.labels + project.summary.keywords + project.summary.modules
-            guard names.contains(where: { $0.count >= 2 && query.localizedCaseInsensitiveContains($0) }) else { continue }
+            let named = names.contains { $0.count >= 2 && query.localizedCaseInsensitiveContains($0) }
+            if !named {
+                guard !project.persisted else { continue }
+                let local = (names + [project.summary.summary]).joined(separator: "\n")
+                guard parts.contains(where: { $0.count >= 2 && local.localizedCaseInsensitiveContains($0) }) else { continue }
+            }
             clues.projects.removeAll { $0.source.path == project.source.path }
             clues.projects.insert(project, at: 0)
         }

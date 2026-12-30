@@ -91,6 +91,9 @@ enum AgentFixture {
                 with open("turns","a") as out: print(json.dumps([sid,text],ensure_ascii=False),file=out)
             if role == "polish" and text.startswith("项目线索\n"):
                 assert cfg["thought_level"] == "xhigh" and not p.get("mcpServers")
+                if "模拟画像失败" in text:
+                    emit(id=prompts.pop(sid), error=dict(code=-32603,message="连接失败，DB_PASSWORD=test-only，请重试"))
+                    continue
                 with open("profiles","a") as out:
                     print(json.dumps(text,ensure_ascii=False),file=out)
                 chunk(sid, json.dumps(dict(product="仓储工作台", summary="现场盘点和异常复核",

@@ -10,6 +10,27 @@ package struct RoomSummarizer: Sendable {
         package var profilesUpdated = 0, updated = 0, failures = 0
         package var profilesIndexed = 0, profilesTotal = 0
         package var indexed = 0, total = 0
+        package var firstError = ""
+
+        mutating func record(_ error: Error) {
+            failures += 1
+            guard failures == 1 else { return }
+            let message = Evidence.redact(error.localizedDescription).trimmingCharacters(in: .whitespacesAndNewlines)
+            firstError = message.isEmpty ? "没有收到可用的摘要，请稍后重试。" : message
+        }
+    }
+
+    struct Budget {
+        let end, profileEnd: ContinuousClock.Instant?
+
+        init(backfill: Bool, reserveRooms: Bool, now: ContinuousClock.Instant = .now) {
+            end = backfill ? nil : now + .seconds(60)
+            profileEnd = reserveRooms ? end.map { $0 - .seconds(20) } : end
+        }
+
+        func deadline(forProfile: Bool, now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
+            (forProfile ? profileEnd : end).map { min(now + .seconds(25), $0) }
+        }
     }
 
     package init(profile: URL, bridge: HarnessBridge) {
@@ -17,9 +38,11 @@ package struct RoomSummarizer: Sendable {
         self.bridge = bridge
     }
 
-    // Preserve the Dashboard's count of changed conversations.
     package func sync(backfill: Bool = false) async throws -> Int {
-        try await sync(backfill: backfill, profilesOnly: false).updated
+        let report = try await sync(backfill: backfill, profilesOnly: false)
+        let count = report.updated + report.profilesUpdated
+        if backfill && count == 0 && report.failures > 0 { throw Problem(report.firstError) }
+        return count
     }
 
     // The CLI and Dashboard share the lock. No SQLite transaction spans an ACP request.
@@ -39,8 +62,8 @@ package struct RoomSummarizer: Sendable {
         if !config.url.exists && !scope.folders.isEmpty { try scope.save(profile: profile) }
         let version = FileStamp(config.url)
         let sources = WorkspaceProbe.enabled(in: scope, profile: profile, config: try config.read())
-            .filter { $0.readable(in: profile) }
         let map = RouterMap(profile: profile)
+        // An offline volume is still in scope. Only disabling a root should discard its index and corrections.
         try map.prune(keeping: sources.map(\.path))
         var contents = try map.read(scope)
         let hits = catalog.hits.filter { !$0.candidate.isNew }
@@ -50,43 +73,49 @@ package struct RoomSummarizer: Sendable {
         defer {
             if report.failures > 0 { NSLog("本轮有 %d 项摘要更新失败，已保留原进度。", report.failures) }
         }
-        let deadline: ContinuousClock.Instant? = backfill ? nil : .now + .seconds(60)
+        let budget = Budget(backfill: backfill, reserveRooms: !profilesOnly && !hits.isEmpty)
         let width = backfill ? 2 : 1
         var remaining = limit
-        func available() -> Bool {
-            remaining > 0 && (deadline.map { .now < $0 } ?? true) && FileStamp(config.url) == version
+        func available(until end: ContinuousClock.Instant?) -> Bool {
+            remaining > 0 && (end.map { .now < $0 } ?? true) && FileStamp(config.url) == version
         }
         let pending = sources.compactMap { source -> (WorkspaceProbe, ProjectStamp)? in
+            let saved = contents.projects[source.path]
+            guard source.readable(in: profile) else {
+                if saved != nil { report.profilesIndexed += 1 }
+                return nil
+            }
             let stamp = ProjectStamp(source)
-            return contents.projects[source.path]?.stamp == stamp ? nil : (source, stamp)
+            if saved?.stamp != stamp { return (source, stamp) }
+            report.profilesIndexed += 1
+            return nil
         }
-        report.profilesIndexed = sources.count - pending.count
         for start in stride(from: 0, to: pending.count, by: width) {
             try Task.checkCancellation()
-            guard available() else { break }
+            guard available(until: budget.profileEnd) else { break }
             let batch = pending[start...].prefix(min(width, remaining))
             remaining -= batch.count
-            let results = try await summarize(batch) { job in
+            let deadline = budget.deadline(forProfile: true)
+            let results = try await summarize(batch, report: &report) { job in
                 let input = ProjectProfile.evidence(job.0, stamp: job.1)
                 let reply = try await request(ProjectProfile.instruction, input, deadline: deadline)
                 return try ProjectSummary(reply: reply)
             }
             for ((source, stamp), summary) in results {
                 try Task.checkCancellation()
-                guard FileStamp(config.url) == version, ProjectStamp(source) == stamp else { continue }
-                guard let summary else { report.failures += 1; continue }
+                guard FileStamp(config.url) == version, source.readable(in: profile), ProjectStamp(source) == stamp else { continue }
                 try map.save(ProjectRecord(stamp: stamp, summary: summary), at: source.path)
                 report.profilesUpdated += 1
                 report.profilesIndexed += 1
             }
         }
-        if !profilesOnly && available() {
+        if !profilesOnly && available(until: budget.end) {
             let transcript = ContextTranscript(profile: profile)
             var queue = Self.schedule(hits, records: contents.records)
             var offset = 0, changed = [String: Bool]()
-            while offset < queue.count && available() {
+            while offset < queue.count && available(until: budget.end) {
                 var batch = [Job]()
-                while offset < queue.count && batch.count < width && available() {
+                while offset < queue.count && batch.count < width && available(until: budget.end) {
                     try Task.checkCancellation()
                     let hit = queue[offset]
                     offset += 1
@@ -105,8 +134,8 @@ package struct RoomSummarizer: Sendable {
                     }
                 }
                 guard !batch.isEmpty else { break }
-                let roomDeadline = deadline.map { min(.now + .seconds(25), $0) }
-                let results = try await summarize(batch[...]) { job in
+                let roomDeadline = budget.deadline(forProfile: false)
+                let results = try await summarize(batch[...], report: &report) { job in
                     let encoder = JSONEncoder()
                     let prior = String(decoding: try encoder.encode(job.previous?.summary?.compact), as: UTF8.self)
                     let input = String(decoding: try encoder.encode(job.delta.messages), as: UTF8.self)
@@ -116,7 +145,6 @@ package struct RoomSummarizer: Sendable {
                 for (job, summary) in results {
                     try Task.checkCancellation()
                     guard FileStamp(config.url) == version else { break }
-                    guard let summary else { report.failures += 1; continue }
                     let item = job.hit.candidate
                     let record = SummaryRecord(item, alias: scope.alias(item), summary: summary, cursor: job.delta.cursor)
                     try map.save(record, replacing: job.previous)
@@ -159,20 +187,25 @@ package struct RoomSummarizer: Sendable {
 
     // Each job gets its own short-lived session. Only the parent updates cursors, the queue and SQLite.
     private func summarize<Input: Sendable, Output: Sendable>(
-        _ jobs: ArraySlice<Input>, perform: @escaping @Sendable (Input) async throws -> Output
-    ) async throws -> [(Input, Output?)] {
-        try await withThrowingTaskGroup(of: (Input, Output?).self) { group in
+        _ jobs: ArraySlice<Input>, report: inout Progress, perform: @escaping @Sendable (Input) async throws -> Output
+    ) async throws -> [(Input, Output)] {
+        try await withThrowingTaskGroup(of: (Input, Result<Output, Error>).self) { group in
             for job in jobs {
                 group.addTask {
-                    do { return (job, try await perform(job)) }
+                    do { return (job, .success(try await perform(job))) }
                     catch {
                         try Task.checkCancellation()
-                        return (job, nil)
+                        return (job, .failure(error))
                     }
                 }
             }
-            var results = [(Input, Output?)]()
-            for try await item in group { results.append(item) }
+            var results = [(Input, Output)]()
+            for try await (job, result) in group {
+                switch result {
+                case .success(let output): results.append((job, output))
+                case .failure(let error): report.record(error)
+                }
+            }
             return results
         }
     }

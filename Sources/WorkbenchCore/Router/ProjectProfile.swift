@@ -93,14 +93,17 @@ package struct ProjectRecord: Codable, Equatable, Sendable {
 struct ProjectProfile: Sendable {
     let source: WorkspaceProbe
     let summary: ProjectSummary
+    let persisted: Bool
 
     init(_ source: WorkspaceProbe, saved: ProjectRecord?, profile: URL) {
         self.source = source
-        let readable = source.readable(in: profile)
-        if readable, let saved, saved.stamp.labels == source.labels, saved.stamp.excluded == source.excluded {
+        if let saved, saved.stamp.labels == source.labels, saved.stamp.excluded == source.excluded {
             summary = saved.summary
+            persisted = true
             return
         }
+        persisted = false
+        let readable = source.readable(in: profile)
         let deadline = ContinuousClock.now + .milliseconds(2)
         var headline = ""
         if readable {

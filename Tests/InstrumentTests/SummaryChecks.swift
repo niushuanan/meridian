@@ -4,6 +4,7 @@ import Foundation
 
 extension Core {
     func testIncrementalSummaries() async throws {
+        try await checkProfileSync()
         let fixture = ContextFixture()
         let root = fixture.profile
         defer { try? FileManager.default.removeItem(at: root) }
@@ -129,6 +130,64 @@ extension Core {
         try append(#"{"payload":{"type":"user_message","message":"追问"}}"#, to: path)
         equal(try source.delta(hit, after: fallback.cursor).messages.compactMap { $0["text"] }, ["追问"])
         print("PASS Summaries · Helium xhigh, per-thread retry, late finals, step and byte cursors, rollout fallback, no-op and scope")
+    }
+
+    private func checkProfileSync() async throws {
+        let start = ContinuousClock.now
+        let mixed = RoomSummarizer.Budget(backfill: false, reserveRooms: true, now: start)
+        equal(mixed.deadline(forProfile: true, now: start), start + .seconds(25))
+        equal(mixed.deadline(forProfile: true, now: start + .seconds(25)), start + .seconds(40))
+        equal(mixed.deadline(forProfile: false, now: start + .seconds(40)), start + .seconds(60))
+        let single = RoomSummarizer.Budget(backfill: false, reserveRooms: false, now: start)
+        equal(single.deadline(forProfile: true, now: start + .seconds(40)), start + .seconds(60))
+        equal(RoomSummarizer.Budget(backfill: true, reserveRooms: true).deadline(forProfile: true), nil)
+
+        var failure = RoomSummarizer.Progress()
+        failure.record(Problem("连接失败，REDIS_PASS=demo，请重试"))
+        failure.record(Problem("另一个错误"))
+        equal(failure.failures, 2)
+        equal(failure.firstError, "连接失败，〔已隐藏〕，请重试")
+
+        let fixture = ContextFixture()
+        let root = fixture.profile
+        defer { try? FileManager.default.removeItem(at: root) }
+        try fixture.prepare()
+        let stub = try AgentFixture.install(at: root)
+        let store = ConfigStore(profile: root)
+        var config = try store.update {
+            $0.routing.contextSources = []
+            $0.workspaces = [.init(id: "offline", path: fixture.folder.path, name: "模拟画像失败")]
+        }
+        equal(config.hasRouterContent, true)
+        config.workspaces[0].agentAliases = ["other": "未启用"]
+        equal(config.hasRouterContent, false)
+        config.workspaces[0].agentAliases = [:]
+        config.workspaces[0].enabled = false
+        equal(config.hasRouterContent, false)
+        config.routing.contextSources = config.routeAgents.map(\.id)
+        equal(config.hasRouterContent, true)
+        config.workspaces[0].enabled = true
+        config.agents = []
+        equal(config.hasRouterContent, false)
+
+        let bridge = HarnessBridge(home: root, cli: stub)
+        let writer = RoomSummarizer(profile: root, bridge: bridge)
+        let failed = try await writer.sync(profilesOnly: false)
+        equal(failed.total, 0)
+        equal(failed.failures, 1)
+        equal(failed.firstError, failure.firstError)
+        do {
+            _ = try await writer.sync(backfill: true)
+            throw Problem("全部失败时没有向页面返回错误。")
+        } catch let error as Problem {
+            equal(error.localizedDescription, failure.firstError)
+        }
+        try store.update { $0.workspaces[0].name = "盘点台" }
+        equal(try await writer.sync(backfill: true), 1)
+        equal(try await writer.sync(), 0)
+        equal(bridge.workspace.appending(path: "summaries").exists, false)
+        await bridge.shutdown()
+        print("PASS Profile sync · 25s per request, 20s for rooms, no history, redacted failures and retry")
     }
 
     private func checkSyncCommand(_ profile: URL, profilesOnly: Bool = false) throws {
