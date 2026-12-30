@@ -40,7 +40,7 @@ struct ActionButton: View {
         let hot = hover && enabled
         let foreground = tint ?? (kind == .remove && hot ? Theme.failed : kind == .outline || hot ? Theme.ink : Theme.control)
         let edge = kind == .outline ? Theme.line : hot ? Theme.failed : tint?.opacity(0.28) ?? Theme.lineSoft
-        let horizontal: CGFloat = kind == .icon ? 0 : kind == .ghost ? 7 : height >= 32 ? 14 : 10
+        let horizontal: CGFloat = kind == .icon ? 0 : kind == .ghost ? 7 : height >= 30 ? 13 : 10
         Button {
             if icon == "arrow.clockwise" && !spinning { spinTrigger += 1 }
             action()
@@ -54,7 +54,7 @@ struct ActionButton: View {
                     } else { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
                 }
                 if !title.isEmpty { Text(title) }
-            }.ui(height >= 32 ? 12.5 : 12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
+            }.ui(height >= 30 ? 12.5 : 12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
                 .padding(.horizontal, horizontal)
                 .frame(width: kind == .icon ? 26 : nil, height: kind == .icon ? 26 : height)
                 .insetWell(radius: corner, color: background)

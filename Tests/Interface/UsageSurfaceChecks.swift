@@ -184,21 +184,23 @@ struct UsageSurfaceChecks {
     }
 
     private func confirmDialog() throws {
-        // The overlay dims both the sidebar and the page. Its 396 pt pure-white sheet stays centered.
+        // The overlay dims both the sidebar and the page. Its 368 pt pure-white sheet stays centered with zero grey boxes.
         try flat(5..<16, 100..<(height - 100), 0xD9D9DC)
         try flat(424..<442, 12..<87, 0xE3E3E4)
-        for x in [width / 2 - 396, width / 2 + 395] { try flat(x..<(x + 1), 576..<904, 0xE3E3E8) }
-        let top = name == "02b-account-confirm" ? 519 : 518
-        let bottom = name == "02b-account-confirm" ? 961 : 962
-        for y in [top, bottom] { try flat(844..<1516, y..<(y + 1), 0xE3E3E8) }
-        try flat(828..<1532, (top + 2)..<(top + 34), 0xFFFFFF)
-        try flat(828..<1120, (bottom - 28)..<(bottom - 4), 0xFFFFFF)
-        try flat(840..<852, 646..<708, 0xF9F9FB)
-        try require(ink(824..<1260, 552..<604) > 650 && ink(848..<1360, 640..<716) > 500 &&
-                    ink(824..<1530, 754..<838) > 1000, "\(name) missing dialog title, target or notice")
+        let top = name == "02b-account-confirm" ? 553 : 573
+        let bottom = name == "02b-account-confirm" ? 927 : 907
+        for x in [width / 2 - 368, width / 2 + 367] { try flat(x..<(x + 1), (top + 42)..<(bottom - 42), 0xE3E3E8) }
+        for y in [top, bottom] { try flat(864..<1496, y..<(y + 1), 0xE3E3E8) }
+        try flat(854..<1506, (top + 2)..<(top + 32), 0xFFFFFF)
+        try flat(854..<1140, (bottom - 28)..<(bottom - 4), 0xFFFFFF)
+        for y in (top + 40)..<(bottom - 40) {
+            try require(color(844, y) == 0xFFFFFF && color(1516, y) == 0xFFFFFF, "\(name) unexpected grey inset at y=\(y)")
+        }
+        try require(ink(850..<1300, (top + 32)..<(top + 88)) > 600 &&
+                    ink(850..<1500, (top + 96)..<(bottom - 110)) > 900, "\(name) missing dialog title or body")
         let tone = name.contains("-remove-") ? 0xA9605A : 0x1C1C21
-        try flat(1400..<1500, 868..<874, tone)
-        print("PASS \(name) · full backdrop, 396 pt pure-white centered dialog, borderless inset and actions")
+        try flat(1390..<1475, (bottom - 86)..<(bottom - 80), tone)
+        print("PASS \(name) · full backdrop, 368 pt pure-white minimal dialog, zero grey boxes")
     }
 
     private func relayTable(top: Int) throws {

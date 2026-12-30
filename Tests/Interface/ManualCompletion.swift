@@ -50,7 +50,7 @@ extension InterfaceChecks {
             let dialog = Capture.frame(window, "finish-confirm-dialog")
             if open {
                 guard let dialog else { throw Problem("没有弹出收工确认框 · \(event.taskID) · 布局 \(state.layout)") }
-                try require(state.finishPrompt?.latest == event && dialog.width == 396 &&
+                try require(state.finishPrompt?.latest == event && dialog.width == 368 &&
                             abs(dialog.midX - window.frame.width / 2) <= 0.25 &&
                             abs(dialog.midY - window.frame.height / 2) <= 0.25, "收工对象不对或弹窗未居中")
             } else {
