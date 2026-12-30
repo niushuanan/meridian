@@ -95,6 +95,9 @@ import SwiftUI
         try unchanged()
         try require(tour.phase == .finale && tour.showcase == nil, "未进入收官页")
         for id in ["plan", "code", "review", "delivered"] { _ = try frame("settings-stage-" + id) }
+        let settings = try frame("tour-settings"), enter = try frame("tour-enter")
+        try require(settings.midY == enter.midY && settings.height == enter.height && settings.maxX < enter.minX,
+                    "收官页两个入口没有对齐")
         try snap("finale")
         try await click("tour-copy")
         let text = model.config.clipboard.string(forType: .string) ?? ""
@@ -107,6 +110,10 @@ import SwiftUI
         try await key(",", 43, command: true)
         try require(model.page == .settings && SelectSurface.current(in: window) == nil, "⌘, 未关闭菜单并进入设置")
         try await click("sidebar-toggle")
+        try await click("settings-anchor-5")
+        try await click("settings-replay")
+        try require(tour.phase == .welcome, "系统设置没有重新打开导览")
+        try await click("tour-skip")
         try await click("sidebar-tour-replay")
         let info = try frame("sidebar-tour-replay")
         let replay = try frame("sidebar-tour-start")
