@@ -6,8 +6,12 @@ import AppKit
 
 extension InterfaceChecks {
     func testManualCompletion(_ root: URL) async throws {
+        var config = Scenes.legacyConfig
+        config.monitor = MonitorConfig()
+        _ = try ConfigStore(profile: root, root: root).save(config)
         let ledger = FactoryLedger(root: root)
         let model = Workspace(profile: nil, root: root)
+        model.config.save { $0 = config }
         let state = model.delivery
         state.start()
         model.navigate(.pipeline)
@@ -165,10 +169,11 @@ extension InterfaceChecks {
                     try await Capture.click(window, x: rect.midX, y: rect.minY + 6 + SelectMetrics.row / 2)
                 }
             case "panel":
-                let direct = LaunchFeedback(before.source, result: .opened)
-                let terminal = LaunchFeedback(before.source, result: .terminal)
-                try require(direct.title == "已直达 Antigravity 对话" && !direct.permission &&
-                            terminal.title == "已在终端打开 agy" && !terminal.permission, "直达与终端反馈不明确")
+                let agent = state.agents.identity(before.source.client)
+                let direct = LaunchFeedback(before.source, agent: agent, result: .opened)
+                let terminal = LaunchFeedback(before.source, agent: agent, result: .terminal)
+                try require(direct.title == "已打开 \(agent.name) 对话" && !direct.permission &&
+                            terminal.title == "已在终端打开 \(agent.name)" && !terminal.permission, "直达与终端反馈不明确")
                 try menuButton("打开 Antigravity").performClick(nil)
                 try await Capture.settle(window)
                 try require(selected == .conversation(before.id) && state.launch?.permission == true &&
@@ -215,7 +220,7 @@ extension InterfaceChecks {
             }
             let events = try ledger.histories().first { $0.first?.taskID == id }
             try require(events?.count == 2 && events?.first == before && events?.last?.state == .done &&
-                        events?.last?.stage == .delivered && events?.last?.progress == 100 && events?.last?.note == "已标记收工" &&
+                        events?.last?.stage == state.workflow.terminal && events?.last?.progress == 100 && events?.last?.note == "已标记收工" &&
                         events?.last?.ask.isEmpty == true && events?.last?.source == before.source,
                         "收工未追加到原任务或丢失了历史提问 · " + id)
             if id != "panel" {

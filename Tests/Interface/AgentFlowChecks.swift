@@ -6,6 +6,8 @@ import AppKit
 extension InterfaceChecks {
     func testPresetPicker(_ work: URL) async throws {
         let model = Workspace(profile: nil, root: work.appending(path: "router-sample"), now: Scenes.now)
+        model.config.save { $0 = Scenes.legacyConfig }
+        model.agent.configure(model.config.value)
         model.navigate(.agent)
         let agent = model.agent
         let controller = DashboardWindow(model, size: Capture.wide)

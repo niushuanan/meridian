@@ -112,7 +112,14 @@ extension InterfaceChecks {
 
     private func testAgentDelivery(_ work: URL) async throws {
         let profile = work.appending(path: UUID().uuidString)
-        let model = Workspace(profile: profile, root: profile)
+        var config = Scenes.legacyConfig
+        config.monitor = MonitorConfig()
+        config.workspaces = ["/Preview/Meridian", "/Preview/Workspace", profile.path].enumerated().map {
+            WorkspaceEntry(id: "sample-\($0.offset)", path: $0.element)
+        }
+        let store = ConfigStore(profile: profile)
+        try store.save(config)
+        let model = Workspace(profile: profile, root: store.root)
         let state = model.agent
         defer {
             state.stop()

@@ -131,6 +131,8 @@ extension Capture {
                     frame(window, "stage-work-0") != nil, "从车间切回看板时没有显示匹配的拍板任务")
         try await shot("v8-stages-filtered-wide")
         try await click(window, ["focus-needs_you", "项目车间"])
+        // Let the spring finish blending the metrics before sampling their exact colors.
+        try await settle(window)
         try await shot("v8-factory-wide")
         try require(state.layout == 1 && frame(window, "近 7 天搞定") != nil, "项目车间缺少滚动 7 天交付数")
         try await click(window, "factory-work-0")

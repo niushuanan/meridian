@@ -59,7 +59,7 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-quiet-sprite")
         try require(state.tool == nil, "Quiet sprite should not trigger collection")
         try await Capture.click(window, "board-quiet-collect")
-        try await waitForBoard(window, "board-collector-card")
+        try await waitForControl(window, "board-collector-card")
         try require(state.tool == .collector, "Quiet day collection")
         try snap("board-02a-collect")
         try await boardKey(window, 53)
@@ -83,9 +83,10 @@ extension InterfaceChecks {
         guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing date menu") }
         try await Capture.click(window, x: list.midX, y: list.minY + 6 + 0.5 * SelectMetrics.row)
         try require(state.selectedDay == state.snapshot.today && state.briefOpen, "Today lost the brief")
-        try await waitForBoard(window, "board-brief-polling")
+        try await waitForControl(window, "board-brief-polling")
         try await Capture.click(window, "board-brief-polling")
         try require(state.current?.id == "polling" && state.mode == .carousel, "Brief selected \(state.current?.id ?? "none") in \(state.mode), key \(window.isKeyWindow)")
+        try await checkMonitorChanges(model, window)
         for size in [Capture.wide, DashboardWindow.compact] {
             window.setContentSize(size)
             try await Capture.settle(window)
@@ -144,6 +145,34 @@ extension InterfaceChecks {
         try require(Capture.frame(window, "board-image") == nil, "Off-page image was cached after its file disappeared")
         try await checkBoardFilters(state, window, date: date)
         try await checkManyCards(model, window, date: date)
+    }
+
+    private func checkMonitorChanges(_ model: Workspace, _ window: NSWindow) async throws {
+        let state = model.board
+        let position = state.position
+        let original = model.config.value
+        guard let pin = state.current?.pin else { throw Problem("Expected an active review") }
+        model.config.save { value in
+            value.monitor.targets[0].name = "线上站"
+            value.monitor.targets.append(.init(id: "sandbox", name: "联调站"))
+            value.monitor.defaultWorkspace = "/Preview/Storefront"
+            value.monitor.dispatchAgentID = "codex"
+            value.collaboration.loops.append(.init(id: "audit", name: "业务复核", steps: [
+                .init(id: "confirm", agentID: "codex", stageID: "ok", action: "复核结果")
+            ]))
+            value.monitor.defaultLoopID = "audit"
+        }
+        try await Capture.settle(window)
+        let plan = state.route(for: pin)
+        try require(state.current?.id == pin.id && state.position == position && state.collectEnvs.contains("线上站") &&
+                    state.collectEnvs.contains("联调站") && state.collaborationChoices.count == 3 &&
+                    state.receiver(plan)?.client == .codex && state.workspacePath == "/Preview/Storefront" &&
+                    state.loopName(.preferred(model.config.value)) == "业务复核",
+                    "Monitor changes lost the current review or retained stale targets")
+        model.config.save { $0 = original }
+        try await Capture.settle(window)
+        try require(state.current?.id == pin.id && state.position == position &&
+                    !state.collectEnvs.contains("联调站"), "Deleting a target restarted the review")
     }
 
     private func checkBoardHeader(_ window: NSWindow) throws {
@@ -227,14 +256,6 @@ extension InterfaceChecks {
         try require(Capture.frame(window, "board-uninspected") != nil, "Inspection status leaked across environments")
         state.environment = ""
         state.selectDay(BoardClock.dayKey(date))
-    }
-
-    func waitForBoard(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2)) async throws {
-        let deadline = ContinuousClock.now + timeout
-        while Capture.frame(window, name) == nil && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        _ = try headerFrame(window, name)
     }
 
     func boardKey(_ window: NSWindow, _ code: UInt16) async throws {

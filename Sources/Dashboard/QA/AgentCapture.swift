@@ -10,7 +10,7 @@ extension Scenes {
         let projects = [("Meridian", "桌面工作台", 12, 0), ("Storefront", "商品与库存管理", 16, 3),
                         ("考试平台", "教务考试端与题库系统", 8, 14), ("研发工具", "研发效能与工具链", 5, 28),
                         ("历史项目", "已归档", 0, 0), ("设计试验", "", 0, 0)]
-        for client in RouterScope.clients {
+        for client in legacyConfig.routeAgents.map(\.client) {
             for (name, alias, count, minutes) in projects {
                 let folder = RouterScope.Folder(client, path: "~/Projects/" + name,
                     alias: client == .codex && name == "Meridian" ? "桌面端验证" : alias, enabled: count > 0)

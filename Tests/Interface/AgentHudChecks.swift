@@ -15,12 +15,9 @@ extension InterfaceChecks {
         try await Capture.settle(panel)
         try await checkSendButton(panel, agent, work)
 
-        guard let file = agent.presetStore.file,
-              var presets = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]] else {
-            throw Problem("无法读取隔离窗口的预设配置")
-        }
-        presets[0]["folderMatch"] = ["acme-web"]
-        try JSONSerialization.data(withJSONObject: presets).write(to: file)
+        guard let model = agent.workspace else { throw Problem("未找到浮窗的工作台配置") }
+        model.config.save { $0.routing.presets[0].folderMatch = ["acme-web"] }
+        try await Capture.settle(panel)
         let scopedID = "agent-preset-standard-dev"
         try await Capture.click(panel, "agent-preset")
         try require(agent.presetMenuOpen, "未重新展开桌面预设")
@@ -55,7 +52,7 @@ extension InterfaceChecks {
                     agent.activePreset?.id == "turbo-direct", "附件失败后浮窗没有保留预设与提示")
         try await Capture.click(panel, ["agent-preset", "agent-preset-none"])
         try require(agent.activePreset == nil && agent.presetPinned && !agent.presetMenuOpen, "附件失败后浮窗无法取消预设")
-        try await checkPresetOverflow(panel, agent, file)
+        try await checkPresetOverflow(panel, agent, model)
         print("PASS Preset UI · scoped rows, disabled clicks, light drag, overflow, compact draft, dismissal and HUD errors")
     }
 
@@ -118,9 +115,11 @@ extension InterfaceChecks {
         return gap
     }
 
-    private func checkPresetOverflow(_ panel: AgentHudPanel, _ agent: AgentState, _ file: URL) async throws {
-        let presets = (1...7).map { ["id": "sample-\($0)", "name": "自定义预设 \($0)", "suffix": "给出验收步骤"] }
-        try JSONSerialization.data(withJSONObject: presets).write(to: file)
+    private func checkPresetOverflow(_ panel: AgentHudPanel, _ agent: AgentState, _ model: Workspace) async throws {
+        model.config.save { config in
+            config.routing.presets = (1...7).map { RouterPreset(id: "sample-\($0)", name: "自定义预设 \($0)", suffix: "给出验收步骤") }
+        }
+        try await Capture.settle(panel)
         try await Capture.click(panel, "agent-preset")
         try await Capture.scroll(panel, at: "agent-preset-sample-1", dy: 400)
         try await Capture.click(panel, "agent-preset-sample-7")

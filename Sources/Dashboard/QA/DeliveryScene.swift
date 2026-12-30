@@ -21,9 +21,42 @@ extension Scenes {
         return ConversationActions(profile: temp.appending(path: "preview"), temporary: temp, executor: PreviewExecutor())
     }
 
+    static func expandedConfig(_ count: Int) -> WorkbenchConfig {
+        var config = legacyConfig
+        var workflow = WorkflowConfig()
+        let extra = (0..<max(0, count - workflow.stages.count)).map { i in
+            StageDefinition(id: "step-\(i)", name: "处理步骤 \(i + 1)", progress: 55 + 29 * i / count)
+        }
+        workflow.stages.insert(contentsOf: extra, at: 2)
+        config.workflow = workflow
+        return config
+    }
+
+    static func dynamicFactory(_ config: WorkbenchConfig) -> FactorySnapshot {
+        let workflow = config.workflow
+        let clients = config.agents.filter(\.enabled).map(\.client)
+        var histories = [[WorkEvent]]()
+        for (index, stage) in workflow.all.enumerated() {
+            var update = WorkUpdate()
+            update.id = "demo-" + stage.id
+            update.title = "核对交付结果 \(index + 1)"
+            update.project = "Meridian"
+            update.client = clients.isEmpty ? WorkClient(rawValue: "sample") : clients[index % clients.count]
+            update.conversation = String(format: "019c6912-1d2b-7220-8888-%012d", index + 1)
+            update.stage = stage.stage
+            update.state = stage.role == .terminal ? .done : stage.role == .approval ? .needsYou : .working
+            update.note = stage.name + " · 已记录本次进展。"
+            var event = try! update.event(after: [], at: now.addingTimeInterval(-Double(index + 1) * 60),
+                                          names: .init(rules: config.projects), workflow: workflow)
+            event.id = Int64(index + 1)
+            histories.append([event])
+        }
+        return FactorySnapshot(histories, rules: config.projects)
+    }
+
     static func completedShift() throws -> FactorySnapshot {
         let start = Calendar.current.startOfDay(for: now)
-        let stages = WorkStage.allCases.filter { $0 != .delivered }
+        let stages = legacyConfig.workflow.all.filter { $0.role != .terminal }.map(\.stage)
         let histories = try factory().tasks.enumerated().map { index, item in
             var update = WorkUpdate()
             update.id = "shift-\(index)"
@@ -36,15 +69,16 @@ extension Scenes {
             let date = start.addingTimeInterval(Double(60 * (1 + index * 227 / 14)))
             let first = item.events[0]
             update.note = first.note
-            var opened = try update.event(after: [], at: date.addingTimeInterval(first.date.timeIntervalSince(item.latest.date)))
+            var opened = try update.event(after: [], at: date.addingTimeInterval(first.date.timeIntervalSince(item.latest.date)),
+                                          names: .init(rules: legacyConfig.projects), workflow: .v8)
             opened.id = Int64(index * 2 + 1)
             update.state = .done
             update.note = item.deliverable.isEmpty ? "已核对，结果收在交付记录里。" : item.deliverable
-            var closed = try update.event(after: [opened], at: date)
+            var closed = try update.event(after: [opened], at: date, names: .init(rules: legacyConfig.projects), workflow: .v8)
             closed.id = opened.id + 1
             return [opened, closed]
         }
-        return FactorySnapshot(histories)
+        return FactorySnapshot(histories, rules: legacyConfig.projects)
     }
 
     // Record the real controls before adding any attachments to the sample tasks.
@@ -76,6 +110,7 @@ extension Scenes {
     }
 
     static func factory(withHolds: Bool = false, media: [WorkMedia] = []) -> FactorySnapshot {
+        func label(_ stage: WorkStage) -> String { WorkflowConfig.v8.definition(stage)!.name }
         var histories = [[WorkEvent]]()
         var history = [WorkEvent]()
         var update = WorkUpdate()
@@ -104,7 +139,8 @@ extension Scenes {
             update.outcome = outcome
             update.deliverable = result
             update.rework = rework
-            var event = try! update.event(after: history, at: now.addingTimeInterval(-Double(minutes * 60)))
+            var event = try! update.event(after: history, at: now.addingTimeInterval(-Double(minutes * 60)),
+                                          names: .init(rules: legacyConfig.projects), workflow: .v8)
             serial += 1
             event.id = serial
             history.append(event)
@@ -114,7 +150,7 @@ extension Scenes {
         update.branch = media.isEmpty ? "feature/feishu-tenant" : "feature/delivery"
         update.mr = "!532"
         ping(82, .antigravity, "定方案", 5, "梳理授权和任务详情的操作顺序。", stage: .code)
-        ping(70, .codex, WorkStage.code.label, 25, "入口接好了，接着试试重连。")
+        ping(70, .codex, label(.code), 25, "入口接好了，接着试试重连。")
         ping(42, .codex, "复审", 55, "再走一遍首次授权和重连。", stage: .check)
         ping(36, .codex, "复审", 55, "详情里缺了来源，用户还得自己猜。", outcome: .rejected)
         ping(36, .codex, "二轮修复", 60, "这就把来源补上。", stage: .code)
@@ -145,13 +181,13 @@ extension Scenes {
         begin("Limix", "报表导出保留门店编号")
         update.mr = "!519"
         ping(140, .codex, "修复导出", 30, "补上门店编号前面的零。", stage: .code)
-        ping(114, .codex, WorkStage.check.label, 40, "给 001 号门店补了一条测试。")
-        ping(103, .codex, WorkStage.deploy.label, 50, "两台测试机都更新好了。")
-        ping(97, .codex, WorkStage.verify.label, 65, "正在比对表格和页面上的编号。")
-        ping(85, .codex, WorkStage.ok.label, 75, "编号都能对上了。", .needsYou, ask: "可以合入主干了吗？")
-        ping(65, .codex, WorkStage.tokyo.label, 85, "收到，开始跑五项检查。")
-        ping(58, .codex, WorkStage.ci.label, 95, "预检通过，等合入结果。")
-        ping(48, .codex, WorkStage.ci.label, 100, "重新导出试过了，编号一个零也没少。", .done, result: "门店编号按原样导出。")
+        ping(114, .codex, label(.check), 40, "给 001 号门店补了一条测试。")
+        ping(103, .codex, label(.deploy), 50, "两台测试机都更新好了。")
+        ping(97, .codex, label(.verify), 65, "正在比对表格和页面上的编号。")
+        ping(85, .codex, label(.ok), 75, "编号都能对上了。", .needsYou, ask: "可以合入主干了吗？")
+        ping(65, .codex, label(.tokyo), 85, "收到，开始跑五项检查。")
+        ping(58, .codex, label(.ci), 95, "预检通过，等合入结果。")
+        ping(48, .codex, label(.ci), 100, "重新导出试过了，编号一个零也没少。", .done, result: "门店编号按原样导出。")
 
         for (i, title) in ["把日报发送时间改到早上九点", "补齐巡店清单", "精简账号切换提示",
                            "复核周报渠道口径", "整理新品访谈提纲", "修复月末日期选择", "调整菜单栏行高",
@@ -174,24 +210,24 @@ extension Scenes {
 
             begin("Limix", "工作台切换门店后同步更新数据范围")
             update.mr = "!538"
-            ping(18, .codex, WorkStage.deploy.label, 54, "第一台已更新，接下来核对第二台的门店数据。")
+            ping(18, .codex, label(.deploy), 54, "第一台已更新，接下来核对第二台的门店数据。")
 
             begin("Meridian", "录下菜单栏切号和额度刷新全过程")
-            ping(30, .codex, WorkStage.check.label, 46, "切换账号的几条路径都走通了。")
-            ping(13, .antigravity, WorkStage.verify.label, 68, "切号前后都录下来了，再看看小窗口里的提示。")
+            ping(30, .codex, label(.check), 46, "切换账号的几条路径都走通了。")
+            ping(13, .antigravity, label(.verify), 68, "切号前后都录下来了，再看看小窗口里的提示。")
 
             begin("Limix", "修复跨月排班的日期偏移")
             update.branch = "fix/month"
-            ping(6, .codex, WorkStage.tokyo.label, 89, "五项检查已过四项，最后一项还在跑。")
+            ping(6, .codex, label(.tokyo), 89, "五项检查已过四项，最后一项还在跑。")
 
             begin("Limix", "合入知识库可见范围调整")
             update.mr = "!525"
-            ping(12, .antigravity, WorkStage.tokyo.label, 86, "五项都过啦，交给 Codex 合入。")
-            ping(7, .codex, WorkStage.ci.label, 96, "排在下一班，合入后我再确认一次权限。")
+            ping(12, .antigravity, label(.tokyo), 86, "五项都过啦，交给 Codex 合入。")
+            ping(7, .codex, label(.ci), 96, "排在下一班，合入后我再确认一次权限。")
 
             begin("茶店", "核对新店首周销售日报")
-            ping(21, .antigravity, WorkStage.check.label, 40, "还差两家新店的明细，拿到就能接着核对。", .blocked)
+            ping(21, .antigravity, label(.check), 40, "还差两家新店的明细，拿到就能接着核对。", .blocked)
         }
-        return FactorySnapshot(histories + [history])
+        return FactorySnapshot(histories + [history], rules: legacyConfig.projects)
     }
 }
