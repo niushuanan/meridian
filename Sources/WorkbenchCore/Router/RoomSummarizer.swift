@@ -30,8 +30,11 @@ package struct RoomSummarizer: Sendable {
         let map = RouterMap(profile: profile)
         let records = try map.read(scope).records
         let transcript = ContextTranscript(profile: profile)
-        let deadline = ContinuousClock.now + .seconds(60)
-        var changes = 0
+        var deadline = ContinuousClock.now + .seconds(60)
+        var changes = 0, failures = 0
+        defer {
+            if failures > 0 { NSLog("本轮有 %d 条对话摘要更新失败，已保留原进度。", failures) }
+        }
         let hits = catalog.hits.filter { !$0.candidate.isNew }.sorted {
             // Finish changed conversations before spending an automatic pass on the initial backlog.
             let known = records[$0.candidate.key] != nil, other = records[$1.candidate.key] != nil
@@ -47,7 +50,7 @@ package struct RoomSummarizer: Sendable {
                     if transcript.antigravityFile(item.conversationId).flatMap(FileStamp.init) == record.cursor.stamp { continue }
                 } else if record.cursor.stamp != nil {
                     if transcript.rolloutFile(hit.rollout).flatMap(FileStamp.init) == record.cursor.stamp { continue }
-                } else if !backfill { continue }
+                }
             }
             var updated = false
             repeat {
@@ -56,7 +59,17 @@ package struct RoomSummarizer: Sendable {
                 let delta = try transcript.delta(hit, after: previous?.cursor ?? SummaryCursor())
                 var summary = previous?.summary
                 if !delta.messages.isEmpty {
-                    summary = try await update(summary, messages: delta.messages)
+                    let started = ContinuousClock.now
+                    do {
+                        summary = try await update(summary, messages: delta.messages)
+                    } catch {
+                        if error is CancellationError { throw error }
+                        try Task.checkCancellation()
+                        failures += 1
+                        // A single 90 s timeout must not consume every automatic pass.
+                        if failures == 1 { deadline += started.duration(to: .now) }
+                        break
+                    }
                     try Task.checkCancellation()
                     guard FileStamp(file) == version else { return changes }
                     if !updated, summary != previous?.summary { changes += 1; updated = true }

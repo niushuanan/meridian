@@ -61,23 +61,44 @@ extension Core {
             INSERT INTO thread_items VALUES('\(fixture.codex)','userMessage',7,'{"content":[{"text":"追加检查"}]}','item-7');
             """)
         try fixture.database(".codex/state_5.sqlite", "UPDATE threads SET updated_at_ms=updated_at_ms+10")
-        equal(try await writer.sync(), 2)
+        // The first reply lacks required fields. Only that conversation should be retried.
+        equal(try await writer.sync(), 1)
+        let partial = try map.read(scope)
+        equal(partial.records["codex:" + fixture.codex]?.cursor, codex?.cursor)
+        equal(partial.records["codex:" + fixture.codex]?.summary, codex?.summary)
+        equal(partial.records["antigravity:" + fixture.ag]?.cursor.ordinal, 14)
         let changes = try prompts().dropFirst(2)
         equal(changes.count, 2)
         equal(changes.contains { $0.contains("盘点完成") }, true)
-        equal(changes.contains { $0.contains("追加检查") }, true)
+        equal(changes.first?.contains("追加检查"), true)
         equal(changes.contains { $0.contains("调低 延时") || $0.contains("重复步骤") || $0.contains("库存盘点") }, false)
+        equal(try await writer.sync(), 1)
+        equal(try prompts().last, changes.first)
         let next = try map.read(scope)
+        equal(next.records["codex:" + fixture.codex]?.cursor.ordinal, 7)
         equal(next.records["codex:" + fixture.codex]?.summary?.originAnchor, codex?.summary?.originAnchor)
         equal(next.records["codex:" + fixture.codex]?.summary?.milestones, ["确认范围", "完成复测"])
+        // No state_5 update accompanies this late final answer.
+        try fixture.database(".codex/thread_history_1.sqlite", """
+            INSERT INTO thread_items VALUES('\(fixture.codex)','agentMessage',8,'{"text":"延迟到达的最终回复"}','item-8');
+            INSERT INTO thread_turns VALUES('\(fixture.codex)','item-8');
+            """)
+        _ = try await writer.sync()
+        equal(try map.read(scope).records["codex:" + fixture.codex]?.cursor.ordinal, 8)
+        let late = try prompts()
+        equal(late.count, 6)
+        equal(late.last?.contains("延迟到达的最终回复"), true)
+        equal(late.last?.contains("追加检查"), false)
+        equal(try await writer.sync(), 0)
+        equal(try prompts(), late)
         try RouterScope(folders: []).save(profile: root)
         try append(#"{"step_index":15,"type":"PLANNER_RESPONSE","content":"不在范围"}"#, to: log)
         equal(try await writer.sync(backfill: true), 0)
-        equal(try prompts().count, 4)
+        equal(try prompts(), late)
         await bridge.shutdown()
         try RouterScope(folders: [.init(.antigravity, path: fixture.folder.path)]).save(profile: root)
         try checkSyncCommand(root)
-        equal(try prompts().count, 5)
+        equal(try prompts().count, late.count + 1)
 
         let path = root.appending(path: ".codex/rollout-example.jsonl")
         try Data("""
@@ -92,7 +113,7 @@ extension Core {
         equal(try source.delta(hit, after: fallback.cursor).messages.count, 0)
         try append(#"{"payload":{"type":"user_message","message":"追问"}}"#, to: path)
         equal(try source.delta(hit, after: fallback.cursor).messages.compactMap { $0["text"] }, ["追问"])
-        print("PASS Summaries · Helium xhigh, final answers, step and byte cursors, rollout fallback, no-op and scope")
+        print("PASS Summaries · Helium xhigh, per-thread retry, late finals, step and byte cursors, rollout fallback, no-op and scope")
     }
 
     private func checkSyncCommand(_ profile: URL) throws {

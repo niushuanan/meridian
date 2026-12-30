@@ -16,6 +16,7 @@ enum AgentFixture {
     assert sys.argv[1:] == ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
     sessions, prompts = {}, {}
     stopped = retry = peer = None
+    incomplete = True
     last = 0
 
     def emit(**fields):
@@ -85,7 +86,12 @@ enum AgentFixture {
                 prior, recent = text.split("\n新增问答\n")
                 old = json.loads(prior.split("\n")[1])
                 with open("summaries","a") as out:
-                    print(json.dumps(json.loads(recent),ensure_ascii=False),file=out)
+                    print(json.dumps(json.loads(recent),ensure_ascii=False,sort_keys=True),file=out)
+                if incomplete and "追加检查" in recent:
+                    incomplete = False
+                    chunk(sid, '{"current_focus":"缺少其余字段"}')
+                    answer(prompts.pop(sid),stopReason="end_turn")
+                    continue
                 chunk(sid, json.dumps(dict(origin_anchor="其他" if old else "追踪进展",
                                             milestones=["完成复测" if old else "确认范围"],
                                             current_focus="已完成" if old else "排查中", keywords=["Scanner"])))

@@ -33,6 +33,13 @@ extension ContextTranscript {
 
     private func projected(_ id: String, after cursor: SummaryCursor) throws -> TranscriptDelta? {
         try Database.readSQLite(.file(history)) { db in
+            // The final answer can arrive after the thread metadata has stopped changing.
+            if cursor.ordinal >= 0, !cursor.pending {
+                var latest: Int64 = -1
+                try db.query("SELECT rollout_ordinal FROM thread_items WHERE thread_id=? ORDER BY rollout_ordinal DESC LIMIT 1",
+                             binding: id) { latest = $0.number(0) }
+                guard latest > cursor.ordinal else { return TranscriptDelta(cursor: cursor) }
+            }
             var finalIDs = false, itemID = false, items = false
             try db.query("PRAGMA table_info(thread_turns)") { row in
                 if row.text(1) == "final_agent_item_id" { finalIDs = true }
