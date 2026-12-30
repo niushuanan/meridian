@@ -199,6 +199,16 @@ extension Core {
         try privateRow.write(to: targets)
         try Data(#"{"builtin":"schedule","args":["CRON_TZ=Asia/Shanghai 30 1 * * *","保持原文"],"extra":25}"#.utf8)
             .write(to: schedule.file)
+        let presetsOnly = ConfigStore(profile: profile.appending(path: "presets-only"))
+        let legacy = presetsOnly.root.appending(path: "Router")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try JSONEncoder().encode([preset]).write(to: legacy.appending(path: "presets.json"))
+        equal(try presetsOnly.initialize().routing.presets, [preset])
+        let jobOnly = ConfigStore(profile: profile.appending(path: "job-only"))
+        let job = BoardSchedule(profile: jobOnly.profile).file
+        try FileManager.default.createDirectory(at: job.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: schedule.file, to: job)
+        equal(try jobOnly.initialize().monitor.schedule?.minute, 30)
         let config = try store.initialize()
         equal(config.home, "token")
         equal(config.onboardingDismissed, true)
@@ -251,5 +261,10 @@ extension Core {
         let sidecar = object(try Data(contentsOf: schedule.file))!
         equal(sidecar.number("extra"), 25)
         equal((sidecar["args"] as? [String])?.last, "保持原文")
+        try store.apply(Data(#"{"monitor":{"schedule":null}}"#.utf8))
+        equal(schedule.file.exists, false)
+        try store.update { $0.monitor.schedule = config.monitor.schedule }
+        equal(try schedule.read().time, "01:30")
+        equal(object(try Data(contentsOf: schedule.file))?.number("extra"), 25)
     }
 }

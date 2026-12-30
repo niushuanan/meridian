@@ -67,13 +67,13 @@ package struct RouterScope: Codable, Equatable, Sendable {
             }
             let prior = previous.first { item in
                 item.path == folder.path && (item.agentAliases.isEmpty || item.agentAliases[id] != nil)
-                    && !entries.contains { $0.id == item.id }
             }
             let project = WorkProject(folder.name, rules: projects)
             let projectID = projects.first { $0.id == project.key }?.id ?? ""
             var number = entries.count + 1
             while (previous + entries).contains(where: { $0.id == "workspace-\(number)" }) { number += 1 }
-            entries.append(.init(id: prior?.id ?? "workspace-\(number)", path: folder.path,
+            let reuse = prior.flatMap { item in entries.contains { $0.id == item.id } ? nil : item.id }
+            entries.append(.init(id: reuse ?? "workspace-\(number)", path: folder.path,
                                  name: prior?.name ?? folder.name, projectID: prior?.projectID ?? projectID,
                                  enabled: folder.enabled, agentAliases: [id: folder.alias]))
         }
@@ -87,7 +87,7 @@ package struct RouterScope: Codable, Equatable, Sendable {
             // The scope editor only displays enabled dispatchers. Retain other agents' folder assignments.
             var previous = config.workspaces
             for i in previous.indices {
-                let path = ConfigDetect.expand(previous[i].path, profile: profile)
+                let path = (ConfigDetect.expand(previous[i].path, profile: profile) as NSString).standardizingPath
                 previous[i].path = path
                 for (id, alias) in previous[i].agentAliases where !agents.contains(id) {
                     scope.folders.append(Folder(WorkClient(rawValue: id), path: path, alias: alias, enabled: previous[i].enabled))

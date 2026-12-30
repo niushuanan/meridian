@@ -51,18 +51,7 @@ extension BoardState {
     }
 
     func route(for pin: BoardPin) -> BoardRoutePlan {
-        var plan = routes[pin.id] ?? pin.route
-        let client = config.dispatchAgent?.id
-        if let owner = plan.agentID, !owner.isEmpty, owner != client {
-            plan = BoardRoutePlan(collab: .preferred(config))
-        }
-        plan.agentID = client
-        if plan.workspace.isEmpty {
-            plan.workspace = workspacePath
-            if routes[pin.id] == nil && plan.isNewConversation { plan.collab = .preferred(config) }
-        }
-        if !collaborationChoices.contains(plan.collab) { plan.collab = .preferred(config) }
-        return plan
+        (routes[pin.id] ?? pin.route).targeting(config, defaultWorkspace: workspacePath)
     }
 
     func skip(_ pin: BoardPin) {
@@ -141,10 +130,12 @@ extension BoardState {
             } catch let pending as BoardPendingDispatch {
                 pendingDispatches[pin.id] = pending
                 editor = nil
-                flash(pending.localizedDescription, isError: true)
+                flash(pending.localizedDescription, isError: !pending.queued)
             } catch {
-                pendingDispatches[pin.id] = nil
-                if !note.isEmpty { editor = .note }
+                if pendingDispatches[pin.id]?.queued != true {
+                    pendingDispatches[pin.id] = nil
+                    if !note.isEmpty { editor = .note }
+                }
                 flash(error.localizedDescription, isError: true)
             }
         }

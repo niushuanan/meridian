@@ -1,6 +1,21 @@
 import Foundation
 import Instrument
 
+extension BoardRoutePlan {
+    package func targeting(_ config: WorkbenchConfig, defaultWorkspace: String) -> Self {
+        var next = self
+        let client = config.dispatchAgent?.id
+        if let agentID, !agentID.isEmpty, agentID != client {
+            next.conversationID = ""
+            next.conversationTitle = ""
+        }
+        next.agentID = client
+        if next.workspace.isEmpty { next.workspace = defaultWorkspace }
+        if next.collab.rawValue.isEmpty { next.collab = .preferred(config) }
+        return next
+    }
+}
+
 package struct BoardRouteOption: Identifiable, Equatable, Sendable {
     package let plan: BoardRoutePlan
     package let projectName, summary: String
@@ -16,7 +31,7 @@ package struct BoardRouteOption: Identifiable, Equatable, Sendable {
 }
 
 package struct BoardResolvedRoute: Equatable, Sendable {
-    package let plan: BoardRoutePlan
+    package var plan: BoardRoutePlan
     package let fellBackToNew: Bool
     package let error: String?
     var agent: AgentProfile?
@@ -66,10 +81,9 @@ package struct BoardRouting: Sendable {
         WorkProject.assigned(path, in: config, profile: profile) ?? WorkProject(path, rules: config.projects).displayName
     }
 
-    package func resolve(_ plan: BoardRoutePlan, defaultWorkspace: String) -> BoardResolvedRoute {
+    package func resolve(_ plan: BoardRoutePlan, defaultWorkspace: String, collect: Bool = false) -> BoardResolvedRoute {
         let raw = plan.workspace.isEmpty ? defaultWorkspace : plan.workspace
-        let absolute = raw.hasPrefix("~/") ? profile.path + raw.dropFirst() : raw
-        let path = (absolute as NSString).standardizingPath
+        let path = (ConfigDetect.expand(raw, profile: profile) as NSString).standardizingPath
         var target = BoardRoutePlan(workspace: path, collab: plan.collab)
         func unavailable(_ reason: String) -> BoardResolvedRoute {
             BoardResolvedRoute(plan: target, fellBackToNew: false, error: reason, projectName: WorkProject(path).displayName)
@@ -78,18 +92,17 @@ package struct BoardRouting: Sendable {
         let catalog: RouterCatalog
         let config: WorkbenchConfig
         do {
-            config = try ConfigStore(profile: profile).load()
+            if collect, let saved = try ConfigFile(profile: profile).read() { config = saved }
+            else { config = try ConfigStore(profile: profile).load() }
             catalog = try RouterCatalog(profile: profile)
         }
         catch { return unavailable(error.localizedDescription) }
-        guard let client = config.dispatchAgent?.client, plan.agentID == nil || plan.agentID == client.rawValue else {
+        guard let client = config.dispatchAgent?.client else {
             return unavailable("请重新选择接收任务的 Agent 和项目。")
         }
+        let plan = plan.targeting(config, defaultWorkspace: defaultWorkspace)
         target.agentID = client.rawValue
-        if plan.collab.rawValue.isEmpty { target.collab = .preferred(config) }
-        if !target.collab.rawValue.isEmpty && !config.collaboration.loops.contains(where: { $0.id == target.collab.rawValue }) {
-            return unavailable("该协作流程已移除，请重新选择。")
-        }
+        target.collab = collect ? .init(rawValue: "") : plan.collab
         guard catalog.scope.allows(client, path) else {
             return unavailable("该目录不在当前路由范围内，请重新选择。")
         }
@@ -105,10 +118,18 @@ package struct BoardRouting: Sendable {
             }
             target.projectID = project.projectId
         }
+        if collect {
+            return BoardResolvedRoute(plan: target, fellBackToNew: false, error: nil,
+                                      agent: config.dispatchAgent, projectName: projectName(path, config))
+        }
         let loop = config.collaboration.loops.first { $0.id == target.collab.rawValue }
+        if !target.collab.rawValue.isEmpty && loop == nil { return unavailable("该协作流程已移除，请重新选择。") }
         var instructions = [loop?.name ?? "按任务需要自由协作。"]
         for step in loop?.steps ?? [] {
-            guard let agent = config.agent(step.agentID), agent.enabled else { return unavailable("协作流程中的 Agent 已停用，请重新选择。") }
+            guard let agent = config.agent(step.agentID), agent.enabled else {
+                let name = config.agent(step.agentID)?.name ?? step.agentID
+                return unavailable("「\(loop?.name ?? "")」中的 \(name) 已停用或移除，请更换协作流程或启用该 Agent。")
+            }
             var line = "\(step.id) · \(agent.name) · --stage \(step.stageID) · \(step.action)"
             if step.freshSession { line += "，另开新对话" }
             if let back = step.onRejectStepID { line += "，驳回时返回 \(back)，最多返工 \(step.maxReworks) 次" }

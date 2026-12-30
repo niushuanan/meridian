@@ -66,11 +66,19 @@ struct MonitorFiles {
             changes.append((file, try patched(new, previous: old)))
         }
         let schedule = BoardSchedule(profile: profile)
-        if old.schedule != new.schedule, let time = new.schedule, schedule.file.exists {
-            changes.append((schedule.file, try schedule.updatedData(time)))
-        }
+        let paused = schedule.file.appendingPathExtension("paused")
+        var moved: (from: URL, to: URL)?
         var written = [(URL, Data?)]()
         do {
+            if old.schedule != new.schedule {
+                // Only sidecar.json runs. Keep the external job and its private arguments intact while paused.
+                if new.schedule == nil, schedule.file.exists { moved = (schedule.file, paused) }
+                if new.schedule != nil, !schedule.file.exists, paused.exists { moved = (paused, schedule.file) }
+                if let move = moved { try FileManager.default.moveItem(at: move.from, to: move.to) }
+                if let time = new.schedule, schedule.file.exists {
+                    changes.append((schedule.file, try schedule.updatedData(time)))
+                }
+            }
             for (path, bytes) in changes {
                 let prior = path.exists ? try Data(contentsOf: path) : nil
                 if prior == nil {
@@ -86,6 +94,7 @@ struct MonitorFiles {
                 if let prior { try PrivateFile.replace(path, with: prior) }
                 else { try FileManager.default.removeItem(at: path) }
             }
+            if let moved, !moved.from.exists { try FileManager.default.moveItem(at: moved.to, to: moved.from) }
             throw error
         }
     }

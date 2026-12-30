@@ -153,9 +153,9 @@ package struct BoardLedger: Sendable {
                     guard saved.environment == environment else {
                         throw Problem("该编号已用于其他环境，请换用新编号或省略 --id。")
                     }
-                    if saved.status == .active || saved.status == .verifying { previous = try reviewed([saved]).first }
+                    if saved.status == .active || saved.status == .verifying || saved.awaitingReceipt { previous = try reviewed([saved]).first }
                 }
-                if var waiting = previous, waiting.status == .verifying {
+                if var waiting = previous, waiting.status == .verifying || waiting.awaitingReceipt {
                     if !input.metrics.isEmpty { waiting.metrics = input.metrics }
                     if !input.evidence.isEmpty { waiting.evidence = input.evidence }
                     waiting.seenCount += 1

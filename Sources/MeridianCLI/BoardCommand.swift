@@ -99,6 +99,9 @@ extension Meridian {
                     pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
                 )
             } catch let pending as BoardPendingDispatch {
+                if pending.queued {
+                    throw Problem("\(pending.localizedDescription) 任务 \(pending.taskID) 已排队，再次执行仅查询原对话的回执。")
+                }
                 let id = pending.requestID.uuidString.lowercased()
                 throw Problem("\(pending.localizedDescription) 请核对回执 \(id) 和任务 \(pending.taskID)，不要重复派发。")
             }

@@ -126,16 +126,17 @@ package struct RouterDispatcher: Sendable {
         let row = try relay.deliver(profile: profile)
         let delivered = row.text("delivered")
         let method = row.text("via").isEmpty ? row.text("method") : row.text("via")
-        guard let thread = [row.text("thread_id"), row.text("threadId")].first(where: { !$0.isEmpty }),
-              target.isNew || thread == target.conversationId, row.text("code") != "QUEUED_MATCH_NOT_FOUND",
-              !["unverified_gui_submit", "queued_consumed"].contains(delivered)
+        let pending = row["queued_in_ui"] as? Bool == true
+        let thread = [row.text("thread_id"), row.text("threadId")].first { !$0.isEmpty } ?? (pending ? target.conversationId : "")
+        guard !thread.isEmpty, target.isNew || thread == target.conversationId, row.text("code") != "QUEUED_MATCH_NOT_FOUND"
         else { throw relay.uncertain(row) }
+        if pending { return Delivery(conversation: thread, project: target.projectId, method: method, queued: true) }
+        guard !["unverified_gui_submit", "queued_consumed"].contains(delivered) else { throw relay.uncertain(row) }
         let verified = row["verified_in_rollout"] as? Bool
         let started = !row.text("turn_id").isEmpty && ["inProgress", "completed"].contains(row.text("turn_status"))
         let accepted = verified == true || started || row["delivered"] as? Bool == true
         // On idle threads the desktop queue reports success before the new turn can be observed.
-        let queued = row["queued_in_ui"] as? Bool == true ||
-            (delivered == "started_immediately" && method == "desktop_queue" && verified == nil)
+        let queued = delivered == "started_immediately" && method == "desktop_queue" && verified == nil
         guard accepted || queued else { throw relay.uncertain(row) }
         return Delivery(conversation: thread, project: target.projectId, method: method, queued: !accepted)
     }

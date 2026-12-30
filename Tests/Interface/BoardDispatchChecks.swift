@@ -155,6 +155,18 @@ extension InterfaceChecks {
         try require(try schedule.read().time == "02:30" && state.schedule?.time == "02:30" &&
                     state.config.monitor.schedule?.minute == 30 &&
                     Capture.frame(window, "定时 02:30") != nil && state.tool == nil, "Schedule write or toolbar refresh failed")
+        let original = try Data(contentsOf: schedule.file)
+        let change = MonitorScheduleConfig(hour: 4, minute: 0, timeZone: "Asia/Shanghai")
+        try schedule.updatedData(change).write(to: schedule.file, options: .atomic)
+        state.refreshSchedule()
+        try require(state.schedule?.time == "04:00", "未回读外部排班变更")
+        try FileManager.default.removeItem(at: schedule.file)
+        state.refreshSchedule()
+        try require(state.schedule == nil && state.scheduleIssue.contains("未生效"), "没有本机调度仍显示自动巡检")
+        try original.write(to: schedule.file)
+        state.refreshSchedule()
+        state.workspace?.config.save { $0.monitor.schedule = nil }
+        try require(state.schedule == nil && !schedule.file.exists && !state.scheduleIssue.isEmpty, "清除排班后仍显示自动巡检")
     }
 
     private func checkRoute(_ state: BoardState, sample: ContextFixture, window: NSWindow,
@@ -214,12 +226,24 @@ extension InterfaceChecks {
                                  ledger: BoardLedger) async throws {
         var input = BoardPinInput()
         input.title = "新增巡检发现"
-        try ledger.add(input)
+        input.route = BoardRoutePlan(workspace: sample.folder.path, conversationID: sample.codex, collab: .agSolo, agentID: "codex")
+        let pin = try ledger.add(input)
+        try ledger.update(pin.id) {
+            $0.linkedTaskID = "queued"
+            $0.conversationID = sample.codex
+        }
         try await Capture.settle(window)
         let state = model.board
         try require(!state.visible && state.cards.count == 3, "Offscreen board loaded incoming rows")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try require(state.cards.count == 4 && !state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
+        state.openPin(pin.id)
+        try await Capture.settle(window)
+        try await Capture.click(window, "board-check-receipt")
+        let pending = state.pendingDispatches[pin.id]
+        try require(pending?.taskID == "queued" && pending?.target.plan == input.route &&
+                    Capture.frame(window, "board-carousel-start") == nil && Capture.frame(window, "board-abandon") == nil,
+                    "排队中的原会话或查收状态丢失")
         try await Capture.click(window, "board-collect-trigger")
         let selected = state.current?.id
         let saved = model.config.save { config in

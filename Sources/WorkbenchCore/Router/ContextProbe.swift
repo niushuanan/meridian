@@ -56,12 +56,7 @@ package struct ContextProbe: Sendable {
             default: break
             }
         }
-        guard let config else { return [] }
-        let workspaces = config.workspaces.compactMap { entry -> Project? in
-            guard entry.agentAliases.isEmpty || entry.agentAliases[agent.id] != nil else { return nil }
-            return Project(id: entry.projectID, path: ConfigDetect.expand(entry.path, profile: profile), name: entry.name)
-        }
-        return folders(client, workspaces, request, scope)
+        return folders(client, [], request, scope)
     }
 
     // An initialization prompt can remain the thread title even after the user starts real work.
@@ -160,11 +155,20 @@ private extension ContextProbe {
 
     func folders(_ client: WorkClient, _ projects: [Project], _ request: Request, _ scope: RouterScope?) -> [Hit] {
         if request.id != nil { return [] }
-        return projects.compactMap { item in
-            guard !item.sidecar, !item.path.isEmpty, scope?.allows(client, item.path) != false else { return nil }
+        // Native IDs address the desktop client. A manual name can find that same folder.
+        var native = [String: String](), seen = [String: Bool]()
+        let workspaces = (config?.workspaces ?? []).compactMap { entry -> Project? in
+            guard entry.agentAliases.isEmpty || entry.agentAliases[client.rawValue] != nil else { return nil }
+            return Project(id: entry.projectID, path: Self.path(ConfigDetect.expand(entry.path, profile: profile)), name: entry.name)
+        }
+        return (projects + workspaces).enumerated().compactMap { index, item in
+            guard !item.sidecar, !item.path.isEmpty, seen[item.path] == nil,
+                  scope?.allows(client, item.path) != false else { return nil }
+            if index < projects.count { native[item.path] = item.id }
             if let q = request.keyword, !item.path.localizedCaseInsensitiveContains(q),
                !item.name.localizedCaseInsensitiveContains(q) { return nil }
-            return Hit(candidate: RouterCandidate(client: client, folderPath: item.path, projectId: item.id,
+            seen[item.path] = true
+            return Hit(candidate: RouterCandidate(client: client, folderPath: item.path, projectId: native[item.path] ?? item.id,
                                                   title: ContextTranscript.excerpt(item.name)))
         }
     }
@@ -237,7 +241,7 @@ private extension ContextProbe {
 
     func codex(_ client: WorkClient, _ request: Request, _ scope: RouterScope?) -> [Hit] {
         let state = profile.appending(path: ".codex/state_5.sqlite")
-        guard state.exists else { return [] }
+        guard state.exists else { return folders(client, [], request, scope) }
         var projects = [Project](), result = [Hit]()
         try? Database.readSQLite(.file(state)) { db in
             try? db.query("""

@@ -19,8 +19,12 @@ struct ConfigMigration {
     func seed() throws -> WorkbenchConfig {
         let scopeFile = root.appending(path: "Router/scope.json")
         let scope: RouterScope? = (FileStamp(scopeFile)?.size ?? 0) > 0 ? try scopeFile.decode(RouterScope.self) : nil
+        let presetFile = root.appending(path: "Router/presets.json")
+        let presets = (FileStamp(presetFile)?.size ?? 0) > 0 ? try presetFile.decode([RouterPreset].self) : nil
+        let schedule = BoardSchedule(profile: profile)
+        let daily = (FileStamp(schedule.file)?.size ?? 0) > 0 ? try schedule.read() : nil
         let monitor = try MonitorFiles(profile: profile).read()
-        let existing = try scope != nil || monitor != nil ||
+        let existing = try scope != nil || presets != nil || daily != nil || monitor != nil ||
             populated(root.appending(path: "Factory/events.sqlite"), ["events"]) ||
             populated(root.appending(path: "Monitor/board.sqlite"), ["pins", "runs"])
         var config = WorkbenchConfig()
@@ -51,8 +55,7 @@ struct ConfigMigration {
             config.workspaces = RouterScope.discover(rows, profile: profile, saved: nil)
                 .entries(previous: [], projects: config.projects)
         }
-        let presets = root.appending(path: "Router/presets.json")
-        config.routing.presets = try presets.exists ? presets.decode([RouterPreset].self) : RouterPresetStore(root: nil).load()
+        config.routing.presets = try presets ?? RouterPresetStore(root: nil).load()
         config.collaboration.mode = .loop
         config.collaboration.defaultLoopID = "ag-codex"
         config.collaboration.loops = [
@@ -72,9 +75,7 @@ struct ConfigMigration {
         config.monitor.dispatchAgentID = "antigravity"
         config.monitor.defaultLoopID = config.collaboration.defaultLoopID
         config.monitor.timeZone = "Asia/Shanghai"
-        let schedule = BoardSchedule(profile: profile)
-        if schedule.file.exists {
-            let daily = try schedule.read()
+        if let daily {
             config.monitor.schedule = .init(hour: daily.hour, minute: daily.minute, timeZone: daily.timeZone)
         }
         return config

@@ -118,6 +118,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var status: BoardPinStatus
     package var declinedReason, userNote: String
     package var linkedTaskID, conversationID: String
+    package var awaitingReceipt: Bool { status == .unread && !linkedTaskID.isEmpty && !conversationID.isEmpty }
     package var severity: BoardSeverity
     package var issueKey, firstDay: String
     package var verifiedDay = ""

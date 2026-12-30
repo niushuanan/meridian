@@ -73,10 +73,10 @@ private struct BoardRouteList: View {
         let plan = state.route(for: pin)
         VStack(alignment: .leading, spacing: 12) {
             let choices = state.collaborationChoices
-            if choices.count > 1 {
+            if choices.count > 1 || !choices.contains(plan.collab) {
                 ScrollView(.horizontal) {
                     InsetSeg(items: choices.map(state.loopName), selected: Binding(
-                        get: { choices.firstIndex(of: plan.collab) ?? 0 },
+                        get: { choices.firstIndex(of: plan.collab) ?? -1 },
                         set: { index in
                             var next = plan
                             next.collab = choices[index]

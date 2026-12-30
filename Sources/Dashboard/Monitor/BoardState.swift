@@ -68,13 +68,11 @@ import WorkbenchCore
         let value = root.map { ConfigFile(root: $0).value } ?? WorkbenchConfig()
         config = value
         collectEnvs = value.monitor.environments
-        if let time = value.monitor.schedule {
-            schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone, slots: [])
-        }
         let day = BoardClock.dayKey(now, zone: value.monitor.zone)
         selectedDay = day
         snapshot = BoardSnapshot(pins: [], runs: [], configuredEnvironments: value.monitor.environments,
                                  now: BoardClock.date(from: day) ?? now)
+        refreshSchedule()
     }
 
     func configure(_ next: WorkbenchConfig) {
@@ -93,17 +91,7 @@ import WorkbenchCore
             // An archived pin keeps its recorded environment and its place in the review.
             if !environment.isEmpty, !snapshot.environments.contains(environment) { environment = "" }
         }
-        if previous.dispatchAgent?.id != next.dispatchAgent?.id { routes.removeAll() }
-        if previous.monitor.schedule != monitor.schedule {
-            if let time = monitor.schedule {
-                schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone,
-                                              slots: schedule?.slots ?? [])
-                scheduleIssue = ""
-            } else {
-                schedule = nil
-                scheduleIssue = "请先在系统设置中启用定时巡检。"
-            }
-        }
+        if previous.monitor.schedule != monitor.schedule { refreshSchedule(ifChanged: false) }
         if previous.monitor.timeZone != monitor.timeZone {
             badgeStamp = nil
             if visible { reload() }
@@ -195,6 +183,14 @@ import WorkbenchCore
                     resetReview()
                 }
                 initialBadge = nil
+                if let profile, !sending {
+                    for entry in loaded.entries {
+                        let pin = entry.pin
+                        if pin.awaitingReceipt, pendingDispatches[pin.id] == nil {
+                            pendingDispatches[pin.id] = BoardPendingDispatch.queued(pin, config: config, profile: profile)
+                        } else if pin.status != .unread { pendingDispatches[pin.id] = nil }
+                    }
+                }
                 if snapshot != loaded { snapshot = loaded }
                 if let requested {
                     requestedPin = nil
@@ -266,14 +262,13 @@ import WorkbenchCore
         let stamp = FileStamp(scheduler.file)
         if ifChanged && stamp == scheduleStamp, schedule != nil || !scheduleIssue.isEmpty { return }
         scheduleStamp = stamp
-        guard let time = config.monitor.schedule else {
+        guard stamp != nil else {
             schedule = nil
-            scheduleIssue = "请先在系统设置中启用定时巡检。"
+            scheduleIssue = config.monitor.schedule == nil ? "本机尚未启用自动巡检。" : "本机未找到巡检任务，排班尚未生效。"
             return
         }
         do {
-            let slots = stamp == nil ? [] : try scheduler.read().slots
-            schedule = BoardScheduleState(hour: time.hour, minute: time.minute, timeZone: time.timeZone, slots: slots)
+            schedule = try scheduler.read()
             scheduleIssue = ""
         } catch {
             schedule = nil
@@ -282,14 +277,15 @@ import WorkbenchCore
     }
 
     func saveSchedule(hour: Int, minute: Int) {
-        guard let workspace, let schedule else { return }
-        let saved = workspace.config.save {
-            $0.monitor.schedule = .init(hour: hour, minute: minute, timeZone: schedule.timeZone)
+        guard let scheduler else { return }
+        do {
+            schedule = try scheduler.updateTime(hour: hour, minute: minute)
+            workspace?.config.reload()
+            tool = nil
+        } catch {
+            refreshSchedule(ifChanged: false)
+            flash(error.localizedDescription, isError: true)
         }
-        guard saved else { flash(workspace.config.error, isError: true); return }
-        configure(workspace.config.value)
-        if let scheduler { scheduleStamp = FileStamp(scheduler.file) }
-        tool = nil
     }
 
     func selectDay(_ day: String?) {

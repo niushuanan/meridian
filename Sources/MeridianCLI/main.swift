@@ -37,7 +37,10 @@ import WorkbenchCore
 
     func run() async throws -> Record {
         if args.group == "config" { return try configCommand() }
-        if ["work", "board", "router", "digest", "skill", "ask", "run", "open", "mcp", "status"].contains(args.group) {
+        if args.command == "board.collect" || args.command == "board.act" {
+            // The dispatcher resolves a new action only after checking for a pending delivery.
+            WorkbenchConfig.present(try ConfigFile(root: root).read() ?? configStore.load())
+        } else if ["work", "board", "router", "digest", "skill", "ask", "run", "open", "mcp", "status"].contains(args.group) {
             let writing = ["work.update", "work.done", "board.add", "board.run-start", "skill.install"].contains(args.command)
             let config = try writing ? configStore.initialize() : configStore.load()
             WorkbenchConfig.present(config)

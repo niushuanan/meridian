@@ -115,7 +115,7 @@ struct BoardView: View {
             if let schedule = state.schedule {
                 BoardSchedulePanel(state: state, schedule: schedule)
             } else {
-                Text(state.scheduleIssue.isEmpty ? "请先在系统设置中启用定时巡检。" : state.scheduleIssue).ui(13, .regular, Theme.ink2)
+                Text(state.scheduleIssue).ui(13, .regular, Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(18).frame(width: 310).floatingPanel()
             }

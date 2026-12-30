@@ -9,7 +9,7 @@ extension BoardSchedule {
         }
         let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read().timeZone)
         let store = ConfigStore(profile: profile)
-        if store.file.exists {
+        if store.file.exists, try store.load().monitor.schedule != time {
             try store.update { $0.monitor.schedule = time }
         } else {
             try PrivateFile.replace(file, with: updatedData(time))
@@ -24,10 +24,11 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
     package let action: String
     package let fellBackToNew: Bool
     package var previewIssue: String?
+    var queued = false
     package var conversationID: String { mode == "dry-run" ? "" : route.conversationID }
 
     package func link(_ pin: inout BoardPin, note: String) {
-        pin.status = .active
+        pin.status = queued ? .unread : .active
         pin.linkedTaskID = taskID
         pin.conversationID = conversationID
         pin.route = route
@@ -35,6 +36,7 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
     }
 
     package var summary: String {
+        if queued { return "消息已在目标对话排队，等待接收端确认。" }
         if let previewIssue { return "仅预览，\(previewIssue)" }
         if mode == "dry-run" { return fellBackToNew ? "仅预览，原对话已失效，将在同一项目新建对话" : "仅预览，任务未发出" }
         return fellBackToNew ? "原对话已失效，已送达同一项目的新对话" : "已送达目标对话"
@@ -44,11 +46,26 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
 package struct BoardPendingDispatch: LocalizedError {
     package let requestID = UUID()
     package let taskID, note: String
-    package let target: BoardResolvedRoute
+    package fileprivate(set) var target: BoardResolvedRoute
     fileprivate let pinID, title, taskTitle: String
     fileprivate let media: [WorkMedia]
-    fileprivate var confirmed: BoardDispatchReceipt?
+    fileprivate var delivery: BoardDispatchReceipt?
+    package var queued: Bool { delivery?.queued == true }
     package fileprivate(set) var errorDescription: String?
+
+    // Keep the original target across process restarts and changes to the default agent.
+    package static func queued(_ pin: BoardPin, config: WorkbenchConfig, profile: URL) -> Self? {
+        guard pin.awaitingReceipt, let id = pin.route.agentID else { return nil }
+        let project = WorkProject.assigned(pin.route.workspace, in: config, profile: profile)
+            ?? WorkProject(pin.route.workspace, rules: config.projects).displayName
+        let target = BoardResolvedRoute(plan: pin.route, fellBackToNew: false, error: nil,
+                                        agent: config.agent(id), projectName: project)
+        let title = project + " · " + pin.title
+        let receipt = BoardDispatchReceipt(mode: "desktop_queue", title: title, taskID: pin.linkedTaskID, runID: "",
+                                           route: pin.route, action: "send", fellBackToNew: false, queued: true)
+        return Self(taskID: pin.linkedTaskID, note: pin.userNote, target: target, pinID: pin.id, title: title,
+                    taskTitle: String(pin.title.prefix(22)), media: pin.media, delivery: receipt, errorDescription: receipt.summary)
+    }
 }
 
 package struct BoardDispatcher: Sendable {
@@ -75,8 +92,8 @@ package struct BoardDispatcher: Sendable {
         monitor(profile)?.environments ?? []
     }
 
-    private func destination(_ plan: BoardRoutePlan, dryRun: Bool) throws -> BoardResolvedRoute {
-        let route = BoardRouting(profile: profile).resolve(plan, defaultWorkspace: workspacePath)
+    private func destination(_ plan: BoardRoutePlan, dryRun: Bool, collect: Bool = false) throws -> BoardResolvedRoute {
+        let route = BoardRouting(profile: profile).resolve(plan, defaultWorkspace: workspacePath, collect: collect)
         if !dryRun, let error = route.error { throw Problem(error) }
         if !dryRun, let agent = route.agent, agent.usesDesktopBridge, !bridge.active {
             throw Problem("任务未发出，请先启用桌面派发桥。")
@@ -87,6 +104,15 @@ package struct BoardDispatcher: Sendable {
     package func dispatchExecuteVerified(pin: BoardPin, userNote: String = "", routeOverride: BoardRoutePlan? = nil,
                                          codeOnly: Bool = true, receiptTimeout: Duration? = nil,
                                          dryRun: Bool = false) async throws -> BoardDispatchReceipt {
+        let board = BoardLedger(root: root)
+        if !dryRun {
+            guard let current = try board.pin(id: pin.id), current.status == .unread else {
+                throw Problem("这条发现已处理或已移除，请刷新画板。")
+            }
+            if let waiting = BoardPendingDispatch.queued(current, config: ConfigFile(profile: profile).value, profile: profile) {
+                return try await checkReceipt(for: waiting)
+            }
+        }
         let target = try destination(routeOverride ?? pin.route, dryRun: dryRun)
         let title = target.projectName + " · " + pin.title
         if dryRun {
@@ -94,25 +120,28 @@ package struct BoardDispatcher: Sendable {
                                         route: target.plan, action: target.action, fellBackToNew: target.fellBackToNew,
                                         previewIssue: target.error)
         }
-        let board = BoardLedger(root: root)
-        guard let current = try board.pin(id: pin.id), current.status == .unread else {
-            throw Problem("这条发现已处理或已移除，请刷新画板。")
-        }
         let note = userNote.trimmingCharacters(in: .whitespacesAndNewlines)
         let taskID = pin.linkedTaskID.isEmpty ? BoardLedger.shortID() : pin.linkedTaskID
         let prompt = executePrompt(pin: pin, userNote: note, target: target, taskID: taskID, codeOnly: codeOnly)
         var pending = BoardPendingDispatch(taskID: taskID, note: note, target: target, pinID: pin.id, title: title,
                                            taskTitle: String(pin.title.prefix(22)), media: pin.media)
-        pending.confirmed = try await submit(pending.requestID, target, title: title, prompt: prompt,
-                                             taskID: taskID, pinID: pin.id, media: pin.media)
+        pending.delivery = try await submit(pending.requestID, target, title: title, prompt: prompt,
+                                            taskID: taskID, pinID: pin.id, media: pin.media)
+        if let receipt = pending.delivery, receipt.queued {
+            pending.target.plan = receipt.route
+            pending.errorDescription = receipt.summary
+            do { try board.update(pin.id) { receipt.link(&$0, note: note) } }
+            catch { pending.errorDescription = receipt.summary + error.localizedDescription }
+            throw pending
+        }
         let timeout = receiptTimeout ?? .seconds(pin.media.isEmpty ? 10 : 20)
         return try await checkReceipt(for: pending, timeout: timeout)
     }
 
     // A late reply is authoritative even if the bridge has gone offline or the route has since changed.
     package func checkReceipt(for pending: BoardPendingDispatch, timeout: Duration = .zero) async throws -> BoardDispatchReceipt {
-        let receipt: BoardDispatchReceipt
-        if let confirmed = pending.confirmed { receipt = confirmed }
+        var receipt: BoardDispatchReceipt
+        if let delivery = pending.delivery { receipt = delivery }
         else {
             do {
                 receipt = try await verified(pending.requestID, pending.target, title: pending.title,
@@ -131,14 +160,12 @@ package struct BoardDispatcher: Sendable {
         update.id = pending.taskID
         update.project = pending.target.projectName
         update.title = pending.taskTitle
-        update.client = pending.target.agent?.client
+        update.client = receipt.route.agentID.map { WorkClient(rawValue: $0) }
         update.conversation = receipt.conversationID
         update.conversationTitle = receipt.route.conversationTitle
         update.workspace = receipt.route.workspace
-        update.stage = try ConfigFile(root: root).read()?.workflow.entry
         update.state = .working
         update.step = "监控画板立项"
-        update.note = note.isEmpty ? receipt.summary : "画板补充意见：\(note)"
         update.media = pending.media
         func link() throws {
             try board.update(pending.pinID) { receipt.link(&$0, note: note) }
@@ -147,20 +174,33 @@ package struct BoardDispatcher: Sendable {
             // The recipient may have checked in before the late reply. Never reset that task's progress.
             if let event = try factory.latest(for: [pending.taskID]).first,
                event.client == update.client, event.source.conversation == receipt.conversationID {
+                receipt.queued = false
                 let saved = try board.pin(id: pending.pinID)
-                if saved?.linkedTaskID != pending.taskID || saved?.conversationID != receipt.conversationID { try link() }
+                if saved?.awaitingReceipt == true || saved?.linkedTaskID != pending.taskID || saved?.conversationID != receipt.conversationID { try link() }
             } else {
+                if receipt.queued {
+                    let probe = ContextProbe(profile: profile)
+                    let marker = "Meridian 任务 ID：\(pending.taskID)。"
+                    let messages = try? probe.messages(client: update.client?.rawValue ?? "", conversationId: receipt.conversationID)
+                    guard messages?.contains(where: { $0["role"] == "user" && $0["text"]?.contains(marker) == true }) == true
+                    else { throw pending }
+                    receipt.queued = false
+                }
+                update.stage = try ConfigFile(root: root).read()?.workflow.entry
+                update.note = note.isEmpty ? receipt.summary : "画板补充意见：\(note)"
                 try factory.append(update) { _ in try link() }
             }
-        } catch {
+        } catch is BoardPendingDispatch { throw pending }
+        catch {
             var waiting = pending
-            waiting.errorDescription = "已送达对话，任务关联失败，请再查回执。\(error.localizedDescription)"
+            waiting.errorDescription = "未能关联任务，请再查回执。\(error.localizedDescription)"
             throw waiting
         }
         return receipt
     }
 
     package func abandon(_ pending: BoardPendingDispatch) throws {
+        guard !pending.queued else { throw pending }
         let request = bridge.queueFile(pending.requestID)
         if request.exists { try FileManager.default.removeItem(at: request) }
     }
@@ -171,7 +211,7 @@ package struct BoardDispatcher: Sendable {
         let envs = environments.isEmpty ? Self.configuredEnvironments(profile: profile) : environments
         guard !envs.isEmpty else { throw Problem("请先在监控配置中启用采集环境。") }
         let title = "监控画板采集 · " + envs.joined(separator: "、")
-        let target = try destination(BoardRoutePlan(workspace: workspacePath), dryRun: dryRun)
+        let target = try destination(BoardRoutePlan(workspace: workspacePath), dryRun: dryRun, collect: true)
         if dryRun {
             return BoardDispatchReceipt(mode: "dry-run", title: title, taskID: "", runID: "dryrun",
                                         route: target.plan, action: target.action, fellBackToNew: false, previewIssue: target.error)
@@ -219,12 +259,11 @@ package struct BoardDispatcher: Sendable {
                                   conversationId: plan.conversationID, meridianTaskId: taskID)
         let result = try await RouterDispatcher(profile: profile, root: root)
             .deliver(agent, row, prompt, attachments, title: title, mode: runID.isEmpty ? "execute" : "plan")
-        guard !result.queued else { throw Problem("消息已排队，暂未确认送达，请先查看目标对话。") }
         if plan.isNewConversation { plan.conversationTitle = title }
         plan.conversationID = result.conversation
         plan.projectID = result.project
         return BoardDispatchReceipt(mode: result.method, title: title, taskID: taskID, runID: runID, route: plan,
-                                    action: target.action, fellBackToNew: target.fellBackToNew)
+                                    action: target.action, fellBackToNew: target.fellBackToNew, queued: result.queued)
     }
 
     private func verified(_ requestID: UUID, _ target: BoardResolvedRoute, title: String, taskID: String = "",
