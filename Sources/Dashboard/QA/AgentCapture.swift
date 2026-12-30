@@ -179,13 +179,22 @@ extension Capture {
         agent.routeBusy = true
         agent.promptBusy = true
         try await hud("locating")
+        let routeFrame = frame(panel, "agent-route")
+        try require(agent.awaitingText && frame(panel, "agent-editor") == nil, "录音等待时显示了转写草稿")
         agent.candidates = [RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian",
             conversationId: "routing", lastUserQuestion: "继续", title: "语音路由 · 项目范围与增量摘要")]
         agent.routeBusy = true
         agent.streaming = true
         agent.prompt = "在桌面端加入「路由范围」，让两个客户端分别选择项目目录，并且每 5 分钟更新对话摘要"
         try await hud("streaming")
+        try require(routeFrame != nil && frame(panel, "agent-route") == routeFrame &&
+                    frame(panel, "agent-editor") != nil, "首字出现时弹窗移位或编辑区未就位")
         agent.streaming = false
+        agent.promptBusy = false
+        agent.prompt = "让 Antigravity 和 Codex 分别选择项目目录，每 5 分钟只更新有新问答的对话摘要。"
+        try await hud("rerouting")
+        try require(frame(panel, "agent-route") == routeFrame && agent.target?.conversationId == "routing",
+                    "复核时不应清空或移动原候选")
         Scenes.composed(agent)
         let prompt = agent.prompt
         agent.prompt = "把监控画板每日简报卡片的内部间距从 14pt 收紧到 10pt。"

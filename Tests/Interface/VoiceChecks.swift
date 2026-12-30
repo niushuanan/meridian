@@ -48,6 +48,9 @@ extension InterfaceChecks {
         let wave = try VoiceEncoder.wave(bytes: 16_000) { try $0(Data(count: 16_000)) }
         try require(wave.prefix(4) == Data("RIFF".utf8) && wave.count == 16_044, "WAV fallback")
         try decode(VoiceAudio(data: wave, format: .wav, duration: 0.5))
+        let quiet = try recording(rate: 16_000, level: 0.002).draft()
+        try require(quiet?.format == .m4a && quiet?.trimmedStart == 0 && quiet?.trimmedEnd == 0,
+                    "Quiet audio must go to both sessions untrimmed")
         let silent = try recording(rate: 48_000, level: 0).draft()
         try require(silent == nil, "Silence should not trigger a model request")
         print("PASS Voice · ring, 16/44.1/48 kHz, AAC-LC mono, duration, pause trimming, offline text and WAV fallback")

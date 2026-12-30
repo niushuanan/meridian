@@ -82,6 +82,7 @@ final class VoiceSamples {
     private var memory = Data()
     private var spill: FileHandle?
     private var bytes = 0
+    private var hasSignal = false
     private(set) var meter = VoiceMeter()
 
     func append(_ buffer: AVAudioPCMBuffer) throws {
@@ -94,6 +95,7 @@ final class VoiceSamples {
                 let value = max(-1, min(1, samples[i]))
                 meter.push(value)
                 pcm[i] = Int16(value * 32767).littleEndian
+                if !hasSignal && pcm[i] != 0 { hasSignal = true }
             }
         }
         bytes += chunk.count
@@ -122,10 +124,10 @@ final class VoiceSamples {
 
     func draft() throws -> VoiceAudio? {
         guard meter.frames > 0 else { throw VoiceError.input }
-        guard meter.voiced > 0 else { return nil }
-        // Trim only pauses longer than 300 ms and keep 160 ms on each side of the voice.
-        let start = meter.leading > 15 ? (meter.leading - 8) * 640 : 0
-        let end = meter.quiet > 15 ? (meter.quiet - 8) * 640 : 0
+        guard hasSignal else { return nil }
+        // Quiet speech still goes online. Only trim when a speech boundary is clear, keeping 160 ms on each side.
+        let start = meter.voiced > 0 && meter.leading > 15 ? (meter.leading - 8) * 640 : 0
+        let end = meter.voiced > 0 && meter.quiet > 15 ? (meter.quiet - 8) * 640 : 0
         let length = bytes - start - end
         func read(_ write: (Data) throws -> Void) throws {
             if let spill {
