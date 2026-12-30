@@ -85,7 +85,7 @@ import AppKit
         try await click("runtime-custom")
         try await edit("runtime-command", "/bin/cat")
         try await click("runtime-save")
-        try require(try store.load().runtime.defaultProvider == "custom", "未保存自定义基座")
+        try require(try store.load().runtime.defaultProvider == "custom", "未保存自定义引擎")
         try await click("runtime-probe")
         try await Capture.settle(window)
         try require(Capture.frame(window, "runtime-connected") != nil, "本机命令未实际回复")
@@ -269,8 +269,13 @@ import AppKit
         config.reset(section: "runtime")
         try await Capture.settle(window)
         try require(try store.load().runtime == RuntimeConfig() && config.value.workflow == saved.workflow, "分区重置误改其他配置")
-        try require(Capture.frame(window, "runtime-command") == nil, "恢复默认后仍保留旧基座编辑区")
+        try require(Capture.frame(window, "runtime-command") == nil, "恢复默认后仍保留旧引擎编辑区")
         try require(Capture.frame(window, "runtime-deepseek") == nil, "仍有旧 API 快捷入口")
+        model.commands.query = "如何生成周报"
+        let setup = model.choices.last
+        try require(setup?.action == .page(.settings) && setup?.title.contains("AI 引擎") == true,
+                    "未配置引擎时命令栏没有指向系统设置")
+        model.commands.query = ""
         try await click("runtime-dsh")
         try await click("API")
         _ = try frame("runtime-endpoint")
