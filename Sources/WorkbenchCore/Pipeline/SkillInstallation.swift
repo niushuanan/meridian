@@ -9,7 +9,7 @@ package struct SkillInstallation: Sendable {
 
     package init(profile: URL, executable: URL, agents: [AgentProfile]? = nil) {
         configured = agents
-        self.profile = profile
+        self.profile = profile.resolvingSymlinksInPath()
         self.executable = executable.resolvingSymlinksInPath()
     }
 
@@ -49,7 +49,7 @@ package struct SkillInstallation: Sendable {
         var removals = [URL]()
         var directories = [URL]()
         for client in clients {
-            guard let dir = directory(client), profile == home || dir.path.hasPrefix(profile.path + "/") else {
+            guard let dir = directory(client), profile == home.resolvingSymlinksInPath() || dir.path.hasPrefix(profile.path + "/") else {
                 throw Problem("请检查 Agent 的 Skill 目录。")
             }
             if directories.contains(dir) { continue }
