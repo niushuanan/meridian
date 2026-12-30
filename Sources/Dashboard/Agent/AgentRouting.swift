@@ -46,13 +46,17 @@ extension AgentState {
     }
 
     func reloadPresets() {
+        let loaded: [RouterPreset]
+        let issue: String
         do {
-            presets = try presetStore.load()
-            presetIssue = ""
+            loaded = try presetStore.load()
+            issue = ""
         } catch {
-            presets = []
-            presetIssue = "无法读取预设，请检查 presets.json"
+            loaded = []
+            issue = "无法读取预设，请检查 presets.json"
         }
+        if presets != loaded { presets = loaded }
+        if presetIssue != issue { presetIssue = issue }
         if locating == nil { reconcilePreset() }
     }
 

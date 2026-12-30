@@ -73,56 +73,12 @@ extension InterfaceChecks {
         try await Capture.click(window, "agent-preset-none")
         try require(agent.activePreset == nil && agent.presetPinned && !agent.presetMenuOpen, "不能明确取消后缀")
         agent.reset()
-        try await Capture.focusForGesture(window)
-        model.handle(Message(.voiceToggle))
-        guard let panel = agent.panel, let host = panel.contentView else { throw Problem("未打开桌面快捷路由") }
-        Capture.isolatePointer(in: panel)
+        agent.floating = true
         Scenes.composed(agent)
         agent.candidates = candidates
         agent.prompt = prompt
         agent.selectedPresetID = agent.presets.first?.id
-        try await Capture.settle(panel)
-        try await Capture.click(panel, "agent-preset")
-        guard let list = Capture.frame(panel, "agent-preset-list"),
-              let trigger = Capture.frame(panel, "agent-preset") else { throw Problem("桌面预设未展开") }
-        try require(list.width == 344 && list.minX == trigger.minX, "桌面预设菜单宽度或左缘对齐有误")
-        let hit = CGPoint(x: list.midX, y: panel.frame.height - list.midY)
-        try require(list.maxY <= panel.frame.height && panel.containsSurface(hit), "桌面预设菜单被裁切或不能点击")
-        try Capture.save(host, work, "hud-presets")
-        try await Capture.click(panel, "agent-preset-none")
-
-        guard let file = agent.presetStore.file,
-              var presets = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]] else {
-            throw Problem("无法读取隔离窗口的预设配置")
-        }
-        presets[0]["folderMatch"] = ["acme-web"]
-        try JSONSerialization.data(withJSONObject: presets).write(to: file)
-        let scopedID = "agent-preset-standard-dev"
-        try await Capture.click(panel, ["agent-preset", scopedID, "agent-preset"])
-        try require(agent.activePreset?.scopeLabel == "仅 acme-web" && agent.availablePresets == agent.presets,
-                    "命中目录时未能选择限定预设")
-        try Capture.save(host, work, "hud-presets-matched")
-        try await Capture.click(panel, ["agent-route", "agent-candidate-1", "agent-preset"])
-        guard let scoped = Capture.frame(panel, scopedID), let design = Capture.frame(panel, "agent-preset-ui-ux-first") else {
-            throw Problem("切换到其他目录后限定预设或通用预设消失")
-        }
-        try require(scoped.maxY <= design.minY && agent.availablePresets.count == 2 && agent.selectedPresetID == nil,
-                    "切换目录后预设顺序或可选范围不正确")
-        try await Capture.click(panel, scopedID)
-        try require(agent.presetMenuOpen && agent.selectedPresetID == nil && !agent.presetPinned, "点击灰色预设改变了选择")
-        try await Capture.click(panel, ["agent-preset-ui-ux-first", "agent-preset"])
-        try require(agent.activePreset?.id == "ui-ux-first", "未能选择通用预设")
-        try Capture.save(host, work, "hud-presets-scoped")
-        try await Capture.click(panel, "agent-preset-turbo-direct")
-        try require(agent.activePreset?.codexPersistent == true && !agent.presetMenuOpen, "桌面浮层未切换到狂暴预设")
-        agent.add([work])
-        await agent.importing?.value
-        try await Capture.settle(panel)
-        try require(!agent.issue.isEmpty && Capture.frame(panel, "agent-issue") != nil &&
-                    agent.activePreset?.id == "turbo-direct", "附件失败后浮窗没有保留预设与提示")
-        try await Capture.click(panel, ["agent-preset", "agent-preset-none"])
-        try require(agent.activePreset == nil && agent.presetPinned && !agent.presetMenuOpen, "附件失败后浮窗无法取消预设")
-        print("PASS Preset UI · stable composer, scoped rows, disabled clicks, turbo, compact draft, dismissal and HUD errors")
+        try await checkHudMenus(agent, work)
     }
 
     func testPanelFocus(_ model: Workspace) async throws {
@@ -144,8 +100,10 @@ extension InterfaceChecks {
         try require(model.commands.visible && !panel.acceptsKeys, "Command shortcut failed with the panel editor focused")
         model.commands.close()
         try await Capture.click(panel, "agent-editor")
+        state.togglePresets()
+        try require(state.presetMenuOpen, "切换应用前预设菜单未打开")
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
-        try require(!panel.acceptsKeys && !state.focusRequested, "Application switch left the panel listening to keys")
+        try require(!panel.acceptsKeys && !state.focusRequested && !state.presetMenuOpen, "切换应用后仍在接收按键或显示预设")
         try require(panel.firstResponder !== state.editor, "Application switch left the editor active")
         try require(state.prompt == draft && !state.sending, "Application switch changed the draft")
         try await Capture.click(panel, "agent-route")

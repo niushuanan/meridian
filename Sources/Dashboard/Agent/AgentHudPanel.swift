@@ -44,9 +44,7 @@ import SwiftUI
     func containsSurface(_ point: CGPoint) -> Bool {
         regions.contains { view in
             guard view.window === self, !view.isHiddenOrHasHiddenAncestor else { return false }
-            let p = view.convert(point, from: nil)
-            return CGPath(roundedRect: view.bounds, cornerWidth: view.radius, cornerHeight: view.radius,
-                          transform: nil).contains(p)
+            return view.hitArea.contains(view.convert(point, from: nil))
         }
     }
 
@@ -70,11 +68,16 @@ import SwiftUI
         if acceptsKeys { watchKeys() }
     }
 
+    func menuChanged() {
+        // A menu can appear or disappear under a stationary pointer. Read the new regions after layout.
+        guard local != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.mouse(nil) }
+    }
+
     private func mouse(_ event: NSEvent?) {
-        let hit = state.stage != .dispatched && containsSurface(mouseLocationOutsideOfEventStream)
-        ignoresMouseEvents = !hit
-        guard event?.type == .leftMouseDown || event?.type == .rightMouseDown else { return }
-        if !hit { pause() }
+        let outside = state.stage == .dispatched || !containsSurface(mouseLocationOutsideOfEventStream)
+        if ignoresMouseEvents != outside { ignoresMouseEvents = outside }
+        if outside, event?.type == .leftMouseDown || event?.type == .rightMouseDown { pause() }
     }
 
     @objc private func applicationChanged(_ notification: Notification) { pause() }

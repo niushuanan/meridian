@@ -134,7 +134,6 @@ private struct AttachmentChip: View {
                 }
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .hairline(radius: 10, color: Color.white.opacity(0.16))
                 .task {
                     let decoder = MediaDecoder()
                     if await decoder.open(WorkMedia(path: file.url.path), animated: false) != nil {
@@ -156,7 +155,7 @@ private struct AttachmentChip: View {
                     }
                 }
                 .padding(.horizontal, 9).frame(maxWidth: 168, minHeight: 32)
-                .insetWell(radius: 9, color: HudPalette.hover).hairline(radius: 9, color: Color.white.opacity(0.1))
+                .insetWell(radius: 9, color: HudPalette.hover)
             }
         }
         .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }

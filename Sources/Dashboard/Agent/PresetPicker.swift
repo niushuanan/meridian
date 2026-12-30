@@ -89,7 +89,6 @@ struct PresetTrigger: View {
             }
             .padding(.horizontal, 8).frame(height: 24)
             .insetWell(radius: 7, color: tint.opacity(active ? 0.23 : 0.13))
-            .hairline(radius: 7, color: tint.opacity(preset == nil ? 0 : active ? 0.42 : 0.28))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-preset")
@@ -104,25 +103,22 @@ struct PresetDropdown: View {
 
     var body: some View {
         let availablePresets = state.availablePresets
-        let count = CGFloat(state.presets.count + 1)
         let inset: CGFloat = 5
         let editHeight: CGFloat = 29
         let footer = state.presetStore.file == nil ? 0 : 2 + Theme.pixel + editHeight
         let available = min(270, limit) - inset * 2 - footer
-        let height = min(46, max(38, floor(available / count)))
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(state.presets) { item in
-                        PresetRow(item: item, state: state, enabled: availablePresets.contains(item))
-                            .frame(height: height)
-                    }
-                    PresetRow(item: nil, state: state, enabled: true).frame(height: height)
-                }
+        let rows = VStack(spacing: 0) {
+            ForEach(state.presets) { item in
+                PresetRow(item: item, state: state, enabled: availablePresets.contains(item))
             }
-            .scrollBounceBehavior(.basedOnSize).frame(height: min(available, count * height))
+            PresetRow(item: nil, state: state, enabled: true)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            if CGFloat(state.presets.count + 1) * PresetRow.height > available {
+                ScrollView { rows }.scrollBounceBehavior(.basedOnSize).frame(height: available)
+            } else { rows }
             if state.presetStore.file != nil {
-                Rectangle().fill(HudPalette.rim).frame(height: Theme.pixel).padding(.top, 2)
+                Hairline(color: Color.white.opacity(0.06)).padding(.top, 2)
                 Button(action: state.openPresetsFile) {
                     HStack(spacing: 6) {
                         Text(state.presetIssue.isEmpty ? "编辑预设配置 (presets.json)" : state.presetIssue)
@@ -136,12 +132,12 @@ struct PresetDropdown: View {
             }
         }
         .padding(inset).frame(width: state.floating ? 344 : 350)
-        .modifier(HudSurface(floating: state.floating, radius: 15, fill: HudPalette.elevated, edge: Color.white.opacity(0.14)))
         .controlID("agent-preset-list")
     }
 }
 
 private struct PresetRow: View {
+    static let height: CGFloat = 44
     let item: RouterPreset?
     let state: AgentState
     let enabled: Bool
@@ -154,7 +150,7 @@ private struct PresetRow: View {
             enabled ? preset.preview : "仅适用于 \(preset.folderMatch.joined(separator: " / ")) 目录，切换到对应目录后可选"
         } ?? summary
         Button { state.selectPreset(item?.id) } label: {
-            HStack(alignment: .top, spacing: 7) {
+            HStack(alignment: .center, spacing: 7) {
                 Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft)
                     .frame(width: 12, height: 17).opacity(selected ? 1 : 0)
                 VStack(alignment: .leading, spacing: 2) {
@@ -167,9 +163,7 @@ private struct PresetRow: View {
                             Text(speed ?? item.scopeLabel)
                                 .ui(10, .medium, fast ? HudPalette.warning : HudPalette.muted).lineLimit(1)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(fast ? HudPalette.warning.opacity(0.16) : Color.white.opacity(0.045), in: Capsule())
-                                .overlay { Capsule().strokeBorder(fast ? HudPalette.warning.opacity(0.34) : HudPalette.rim,
-                                                                  lineWidth: Theme.pixel) }
+                                .background(fast ? HudPalette.warning.opacity(0.16) : Color.white.opacity(0.07), in: Capsule())
                         }
                     }
                     if !summary.isEmpty {
@@ -178,24 +172,13 @@ private struct PresetRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .insetWell(radius: 9, color: enabled && hovered ? HudPalette.hover : selected ? HudPalette.selected : .clear)
-            .hairline(radius: 9, color: selected ? HudPalette.soft.opacity(0.22) : .clear)
+            .padding(.horizontal, 9).frame(maxWidth: .infinity).frame(height: Self.height)
+            .insetWell(radius: 9, color: selected ? HudPalette.selected : enabled && hovered ? HudPalette.hover : .clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowPress()).focusEffectDisabled().controlID("agent-preset-" + (item?.id ?? "none"))
-        .disabled(!enabled)
+        .buttonStyle(HudPress()).focusEffectDisabled().controlID("agent-preset-" + (item?.id ?? "none"))
+        .disabled(!enabled).opacity(enabled ? 1 : 0.46)
         .accessibilityValue(selected ? "已选" : "").help(hint)
         .onHover { hovered = $0 }
-    }
-
-    // PlainButtonStyle would dim the disabled label a second time.
-    private struct RowPress: ButtonStyle {
-        @Environment(\.isEnabled) private var enabled
-
-        func makeBody(configuration: Configuration) -> some View {
-            let opacity = configuration.isPressed ? 0.75 : 1
-            configuration.label.opacity(enabled ? opacity : 0.46)
-        }
     }
 }
