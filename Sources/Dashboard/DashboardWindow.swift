@@ -58,8 +58,9 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         window.contentMinSize = Self.compact
         window.setContentSize(size)
         window.center()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
+            if event.type == .scrollWheel { return event.window === window && model.tourActive ? nil : event }
             if let panel = model.agent.panel, event.window === panel, event.type == .keyDown,
                event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
                event.charactersIgnoringModifiers == "k", window.isVisible && !window.isMiniaturized {
@@ -68,11 +69,11 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                 return nil
             }
             guard event.window === window else { return event }
-            if model.agent.recorder.consume(event) { return nil }
+            if !model.tourActive && model.agent.recorder.consume(event) { return nil }
             if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {
                 // Commit the active field before a preset or reset button changes the same value.
-                if model.agentNameDraft != nil || SelectSurface.current(in: window) != nil,
+                if model.page == .settings || model.agentNameDraft != nil || SelectSurface.current(in: window) != nil,
                    let field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField,
                    !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {
                     window.makeFirstResponder(nil)
@@ -85,7 +86,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                     return nil
                 }
                 if !event.modifierFlags.contains(.command) { return event }
-                if ["\\", "k", "w", "q", "1", "2", "3", "4", "5", "6"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
+                if ["\\", "k", ",", "w", "q", "1", "2", "3", "4", "5", "6"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
             }
             if model.shortcut(event) { return nil }
             if event.modifierFlags.contains(.command) {
@@ -149,6 +150,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         model.setWindowVisible(false)
+        if model.tourActive { model.tour.dismiss(permanent: false) }
         model.commands.close()
         model.agent.detachWindow()
         if let closed { closed() }
@@ -161,11 +163,32 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 }
 
 extension DashboardApp {
+    // The bundled sample histories refer to the eight v8 stages by ID.
+    static func prepareSample() {
+        var demo = WorkbenchConfig()
+        demo.home = "token"
+        demo.onboardingDismissed = true
+        demo.workflow = .v8
+        demo.agents = WorkClient.builtins.filter { $0.canDispatch }
+        WorkbenchConfig.present(demo)
+    }
+
     static func makeWorkspace(arguments args: [String]) -> Workspace {
-        if args.contains("--sample") { return Scenes.make() }
+        if args.contains("--sample") {
+            prepareSample()
+            let model = Scenes.make()
+            model.config.save { $0 = .current }
+            return model
+        }
         if let i = args.firstIndex(of: "--measure-root"), args.indices.contains(i + 1) {
             return Workspace(profile: nil, root: URL(fileURLWithPath: args[i + 1]))
         }
-        return Workspace(profile: home, root: LedgerPulse.root, preferences: UserDefaults(suiteName: "app.bigbrother.mac"))
+        // In paired mode the first message distinguishes an ordinary launch from a deep link.
+        let link = args.first { $0.hasPrefix("meridian://") }.flatMap { URL(string: $0) }.flatMap(Message.destination)
+        let ordinary = link == nil && !args.contains("--paired") && !args.contains("--capture-qa") && !args.contains("--measure-root")
+        let model = Workspace(profile: home, root: LedgerPulse.root, preferences: UserDefaults(suiteName: "app.bigbrother.mac"),
+                              autoOnboarding: ordinary)
+        if let link { model.handle(link) }
+        return model
     }
 }

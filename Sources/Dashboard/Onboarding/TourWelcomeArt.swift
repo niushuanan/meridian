@@ -2,7 +2,7 @@ import SwiftUI
 import MenuPanel
 
 struct TourWelcomeArt: View {
-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    let reducedMotion: Bool
 
     var body: some View {
         GeometryReader { layout in

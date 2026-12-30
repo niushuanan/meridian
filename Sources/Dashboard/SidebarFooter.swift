@@ -13,7 +13,7 @@ struct SidebarFooter: View {
     var body: some View {
         let accounts = model.accounts
         VStack(spacing: 0) {
-            if !accounts.list.cards.isEmpty || accounts.list.activeRelayID != nil {
+            if model.visiblePrimaryPages.contains(.accounts), !accounts.list.cards.isEmpty || accounts.list.activeRelayID != nil {
                 SidebarAccount(model: model)
             }
             Hairline(color: Theme.line).padding(.horizontal, 10)
@@ -22,6 +22,7 @@ struct SidebarFooter: View {
                 replay
             }
             .tourAnchor(.toolbar)
+            .scrollTargetFrame("sidebar-tools")
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
     }

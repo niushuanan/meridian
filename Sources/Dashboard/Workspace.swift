@@ -5,6 +5,8 @@ import WorkbenchCore
 @Observable @MainActor final class Workspace {
     let sample: Bool
     let config: ConfigState
+    let tour = TourState()
+    var settingsSection: Int?
     let token: TokenState
     let accounts: AccountState
     let board: BoardState
@@ -19,7 +21,7 @@ import WorkbenchCore
     private(set) var agentName: String
     var agentNameDraft: String?
     var sidebarCollapsed: Bool {
-        didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
+        didSet { if !tourActive { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) } }
     }
     @ObservationIgnored private var clock: Task<Void, Never>?
     @ObservationIgnored private var accountRead: Task<Void, Never>?
@@ -28,14 +30,16 @@ import WorkbenchCore
     @ObservationIgnored private var lastPipelineTick = Date.distantPast
     // The mounted sprite only needs enter/leave events, even when other pages switch rapidly.
     private(set) var agentPageVisible = false
-    var tourActive = false
-    var visiblePrimaryPages: [Page] {
-        let configured = config.value.sidebar.compactMap { Page.fromConfigID($0) }
-        return configured.isEmpty ? Page.primaryCases : configured
+    var tourActive: Bool { tour.active }
+    var displayedPage: Page { tour.targetPage ?? page }
+    var visiblePrimaryPages: [Page] { config.value.sidebar.compactMap(Page.fromConfigID) }
+    var homePage: Page {
+        let visible = visiblePrimaryPages
+        return visible.first { $0.configID == config.value.home } ?? visible.first ?? .settings
     }
 
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil,
-         actions: ConversationActions? = nil) {
+         actions: ConversationActions? = nil, autoOnboarding: Bool = false) {
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
         config = ConfigState(profile: profile, root: root)
@@ -56,6 +60,20 @@ import WorkbenchCore
         memory = MemoryState(live: profile != nil)
         agent.flight.activeCount = { [weak delivery] in delivery?.activeCount }
         agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
+        tour.workspace = self
+        if autoOnboarding || config.store != nil { page = homePage }
+        config.onChange = { [weak self] _ in self?.applyVisibility() }
+        if autoOnboarding { startOnboarding(replay: false) }
+    }
+
+    private func applyVisibility() {
+        guard !tourActive, page != .settings, !visiblePrimaryPages.contains(page) else { return }
+        navigate(visiblePrimaryPages.first ?? .settings)
+    }
+
+    func restoreAfterTour() {
+        applyVisibility()
+        if page == .board && !board.visible && delivery.windowVisible { board.setVisible(true) }
     }
 
     func start() async {
@@ -99,7 +117,7 @@ import WorkbenchCore
         if agentPageVisible != showAgent { agentPageVisible = showAgent }
         let pipeline = shown && page == .pipeline
         if delivery.visible != pipeline { delivery.visible = pipeline }
-        board.setVisible(shown && page == .board)
+        board.setVisible(shown && page == .board && !tourActive)
         guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory

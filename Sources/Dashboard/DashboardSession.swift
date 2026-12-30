@@ -22,6 +22,7 @@ import WorkbenchCore
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--capture-qa") {
             try require(args.indices.contains(i + 1), "请指定截图目录")
+            Self.prepareSample()
             try await Capture.run(URL(fileURLWithPath: args[i + 1], isDirectory: true))
             exit(0)
         }
@@ -116,6 +117,9 @@ import WorkbenchCore
         // A modifier chord may abandon a cold start before a recording ever begins.
         if message.action == .voicePrepare, retire == nil { retireIfIdle(model, after: .seconds(5)) }
         model.handle(message)
+        if controller == nil, message.action == .open, message.id == "home", model.config.store != nil {
+            model.startOnboarding(replay: false)
+        }
         if [.open, .assistant, .account].contains(message.action) {
             let controller = controller ?? attach(model)
             let silent = message.action == .open && message.id.hasPrefix("conversation:")
