@@ -73,6 +73,10 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {
                 // Commit the active field before a preset or reset button changes the same value.
+                if model.page == .settings, let editor = window.firstResponder as? PromptText,
+                   !editor.visibleRect.contains(editor.convert(event.locationInWindow, from: nil)) {
+                    window.makeFirstResponder(nil)
+                }
                 if model.page == .settings || model.page == .board || model.agentNameDraft != nil || SelectSurface.current(in: window) != nil,
                    let field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField,
                    !field.bounds.contains(field.convert(event.locationInWindow, from: nil)) {

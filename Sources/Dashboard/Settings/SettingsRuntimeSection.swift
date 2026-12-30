@@ -16,7 +16,7 @@ struct SettingsRuntimeSection: View {
         .init(id: "codex", name: "Codex", driver: .cli, command: ["codex", "exec", "-"]),
         .init(id: "claude-code", name: "Claude Code", driver: .cli, command: ["claude", "-p"]),
         .init(id: "opencode", name: "OpenCode", driver: .cli, command: ["opencode", "run"]),
-        .init(id: "deepseek", name: "DeepSeek", driver: .api, endpoint: "https://api.deepseek.com/v1", apiKeyEnv: "DEEPSEEK_API_KEY"),
+        .init(id: "dsh", name: "DeepSeek Harness", driver: .acp, command: ["dsh", "--profile", "acp"]),
         .init(id: "custom", name: "自定义", driver: .cli)
     ]
 
@@ -28,8 +28,8 @@ struct SettingsRuntimeSection: View {
     var body: some View {
         VStack(spacing: 16) {
             RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) },
-                                 agentName: config.value.agentDisplayName ?? Page.agent.title)
-                .padding(.vertical, 14).frame(maxWidth: .infinity).insetWell()
+                                 engine: editing?.name ?? "选择引擎", agentName: config.value.agentDisplayName ?? Page.agent.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 8) {
                 ForEach(providers) { provider in
                     choice(provider)
@@ -61,13 +61,12 @@ struct SettingsRuntimeSection: View {
             HStack(spacing: 10) {
                 if let logo = BrandLogos.resolve(provider.id) {
                     BrandSymbol(brand: logo).frame(width: 27, height: 27).accessibilityHidden(true)
-                } else { Image(systemName: "plus").ui(18).frame(width: 27) }
-                Text(provider.name).ui(14, .medium).lineLimit(1)
+                } else { Color.clear.frame(width: 27, height: 27) }
+                Text(provider.name).ui(13.5, selected ? .semibold : .medium, selected ? Theme.ink : Theme.ink2).lineLimit(1)
                 Spacer(minLength: 0)
-                if selected { Image(systemName: "checkmark").ui(13, .semibold) }
             }
-            .padding(.horizontal, 14).frame(height: 60)
-            .insetWell(color: selected ? Theme.selection : Theme.inset)
+            .padding(.horizontal, 6).frame(height: 49)
+            .overlay(alignment: .bottom) { Hairline(color: selected ? Theme.ink : Theme.lineSoft) }
             .contentShape(Rectangle())
         }
         .controlID("runtime-\(provider.id)").accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -76,22 +75,35 @@ struct SettingsRuntimeSection: View {
     private func editor(_ draft: Binding<RuntimeProvider>) -> some View {
         let provider = draft.wrappedValue
         var configured = provider
-        configured.command = (try? SettingsCommand.parse(command)) ?? []
+        var issue: String?
+        if provider.driver != .api {
+            do { configured.command = try SettingsCommand.parse(command) }
+            catch { issue = error.localizedDescription }
+        }
         let drivers: [RuntimeProvider.Driver] = [.acp, .cli, .api]
         let saved = runtime.providers.contains(provider) && SettingsCommand.format(provider.command) == command
         return VStack(spacing: 10) {
             HStack(spacing: 12) {
                 InsetSeg(items: ["ACP", "CLI", "API"], selected: Binding(
                     get: { drivers.firstIndex(of: provider.driver) ?? 0 },
-                    set: { draft.driver.wrappedValue = drivers[$0] }))
+                    set: { i in
+                        let driver = drivers[i]
+                        guard driver != provider.driver else { return }
+                        draft.driver.wrappedValue = driver
+                        if provider.id == "dsh", driver != .api {
+                            command = driver == .acp ? "dsh --profile acp" : "dsh --profile headless -"
+                        }
+                    }))
                 if provider.id == "custom" {
-                    WorkbenchTextField("基座名称", text: draft.name, icon: nil)
+                    WorkbenchTextField("引擎名称", text: draft.name, icon: nil)
                 }
                 if configured.supportsModel {
                     Text("默认模型").ui(13)
                     WorkbenchTextField("模型名称", text: draft.model, icon: nil).controlID("runtime-model")
                 } else { Spacer() }
             }
+            Text(explanation(provider.driver)).ui(12, .regular, Theme.control)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if provider.driver == .api {
                 HStack {
                     Text("接口地址").ui(13)
@@ -107,22 +119,24 @@ struct SettingsRuntimeSection: View {
             } else {
                 HStack {
                     Text("启动命令").ui(13)
-                    WorkbenchTextField("可执行文件路径与参数", text: $command, icon: "terminal").controlID("runtime-command")
+                    WorkbenchTextField("可执行文件路径与参数", text: $command, icon: nil).controlID("runtime-command")
                 }
             }
             HStack {
-                if !result.isEmpty {
+                if let issue {
+                    Text(issue).ui(12.5, .regular, Theme.failed)
+                } else if !result.isEmpty {
                     Text(result).ui(13, .medium)
-                        .scrollTargetFrame(result == "已收到基座回复" ? "runtime-connected" : "runtime-failed")
+                        .scrollTargetFrame(result == "已收到引擎回复" ? "runtime-connected" : "runtime-failed")
                 }
                 Spacer()
-                ActionButton(testing ? "检测中" : "检测连通性", kind: .outline) { testing = true }
+                ActionButton(testing ? "检测中" : "测试连接") { testing = true }
                     .disabled(!saved || testing || config.store == nil).controlID("runtime-probe")
-                    .help("向此基座发送一条简短测试消息")
+                    .help("向此引擎发送一条简短测试消息")
                 if !saved || runtime.defaultProvider != provider.id {
                     ActionButton(saved ? "设为默认" : "保存并设为默认", kind: .primary) { save(provider) }
                         .controlID("runtime-save")
-                } else { Text("默认基座").ui(13, .medium, Theme.done) }
+                } else { Text("当前默认引擎").ui(13, .medium, Theme.done) }
             }
             .task(id: testing) {
                 guard testing, let store = config.store else { return }
@@ -131,7 +145,7 @@ struct SettingsRuntimeSection: View {
                 do {
                     let session = try await bridge.open()
                     let reply = try await bridge.prompt(session.id, "只回复 OK，不调用工具。", access: .noTools, timeout: .seconds(20))
-                    message = reply.isEmpty ? "未收到回复" : "已收到基座回复"
+                    message = reply.isEmpty ? "未收到回复" : "已收到引擎回复"
                 } catch { message = error.localizedDescription }
                 await bridge.shutdown()
                 if !Task.isCancelled {
@@ -139,6 +153,14 @@ struct SettingsRuntimeSection: View {
                     testing = false
                 }
             }
+        }
+    }
+
+    private func explanation(_ driver: RuntimeProvider.Driver) -> String {
+        switch driver {
+        case .acp: "通过本机工具持续对话，支持流式回复。"
+        case .cli: "每次请求都运行一次本机命令，读取命令的输出。"
+        case .api: "直接连接模型服务，密钥可以通过环境变量提供。"
         }
     }
 
@@ -156,18 +178,20 @@ struct SettingsRuntimeSection: View {
 
     private var overrides: some View {
         let keys: [WritableKeyPath<RuntimeBindings, String?>] = [\.interactive, \.route, \.polish, \.summarize]
-        let titles = ["问答", "派发", "润色", "摘要"]
+        let titles = ["⌘K 智能问答", "智能路由与匹配", "口述内容整理", "对话与工作摘要"]
         let options = [SelectOption("", "跟随默认")] + runtime.providers.map {
             SelectOption($0.id, $0.name, brand: BrandLogos.resolve($0.id))
         }
         return VStack(alignment: .leading, spacing: 8) {
-            ActionButton("按用途覆盖", icon: overridesOpen ? "chevron.down" : "chevron.right") { overridesOpen.toggle() }
-            if overridesOpen {
-                LazyVGrid(columns: [GridItem(), GridItem()]) {
+            FoldHeader(title: "分场景指定引擎（高级）", expanded: overridesOpen, fullWidth: true) {
+                overridesOpen.toggle()
+            }.controlID("runtime-overrides")
+            SectionFold(expanded: overridesOpen) {
+                VStack(spacing: 4) {
                     ForEach(keys.indices, id: \.self) { index in
                         let key = keys[index]
                         HStack {
-                            Text(titles[index])
+                            Text(titles[index]).ui(13)
                             Spacer()
                             SelectMenu(value: runtime.bindings[keyPath: key] ?? "", options: options) { id in
                                 config.save { $0.runtime.bindings[keyPath: key] = id.isEmpty ? nil : id }

@@ -26,51 +26,79 @@ struct SettingsStagesSection: View {
     }
 
     var body: some View {
-        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
-                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+        let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 32))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
         layout {
             VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("顺序").frame(width: 32)
+                    Text("阶段名称").padding(.leading, 10).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("进度").frame(width: 58)
+                    Text("操作").frame(width: 102, alignment: .trailing).padding(.trailing, 8)
+                }.ui(12, .medium, Theme.control)
                 ForEach(Array(workflow.stages.enumerated()), id: \.element.id) { index, stage in
                     row(stage, index)
                 }
-                Hairline()
+                ActionButton("新增阶段", tint: Theme.ink, action: add).controlID("settings-add-stage")
+                Hairline().padding(.vertical, 6)
                 HStack {
-                    ActionButton("新增环节", icon: "plus", kind: .outline, action: add)
-                        .controlID("settings-add-stage")
+                    Text("等待我确认时归入").ui(13, .medium)
                     Spacer()
-                    ToggleSwitch(title: "外轨", value: Binding(get: { workflow.outside != nil }, set: { toggleOutside($0) }))
-                        .frame(width: 78).controlID("settings-outside")
+                    SelectMenu(value: workflow.stages.first { $0.role == .approval }?.id ?? "",
+                               options: approvalOptions, choose: selectApproval)
+                        .controlID("stage-approval")
                 }
+                Text("AI 等你确认方案或验收时，任务会移到这个阶段并高亮提醒。").ui(12, .regular, Theme.control)
+                ToggleSwitch(title: "独立日常通道", value: Binding(get: { workflow.outside != nil }, set: { toggleOutside($0) }))
+                    .padding(.top, 10).controlID("settings-outside")
+                Text("临时沟通和日常杂项会单独列在一栏，省去完整的开发流程。").ui(12, .regular, Theme.control)
                 if let outside = workflow.outside {
                     HStack {
-                        Text("外轨名称").ui(13)
-                        SettingField(title: "外轨名称", value: outside.name, preview: previewName(outside)) { name in
+                        Text("栏位名称").ui(13)
+                        SettingField(title: "栏位名称", value: outside.name, preview: previewName(outside)) { name in
                             config.save { $0.workflow.outside?.name = name }
-                        }
+                        }.controlID("stage-outside-name")
                     }
                 }
             }
-            .frame(width: columns ? 386 : nil)
-            VStack(alignment: .leading, spacing: 14) {
+            .frame(width: columns ? 438 : nil)
+            VStack(alignment: .leading, spacing: 16) {
                 Text("流水线预览").ui(14, .semibold)
                 StageMiniPreview(preview)
-                if let outside = preview.outside { Text("外轨 · \(outside.name)").ui(13, .medium) }
+                if let outside = preview.outside {
+                    Hairline()
+                    Text(outside.name).ui(13, .medium)
+                }
+            }.controlID("settings-preview")
+        }
+    }
+
+    private var approvalOptions: [SelectOption<String>] {
+        [.init("", "无")] + workflow.stages.dropFirst().filter { $0.role != .terminal }.map { .init($0.id, $0.name) }
+    }
+
+    private func selectApproval(_ id: String) {
+        config.save { draft in
+            for i in draft.workflow.stages.indices where draft.workflow.stages[i].role != .terminal {
+                draft.workflow.stages[i].role = draft.workflow.stages[i].id == id ? .approval : .normal
             }
-            .padding(14).surfaceCard().controlID("settings-preview")
         }
     }
 
     private func row(_ stage: StageDefinition, _ index: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(String(format: "%02d", index + 1)).ui(13, .medium, Theme.ink2).frame(width: 20)
-            SettingField(title: "环节名称", value: stage.name, preview: previewName(stage)) { name in
+        HStack(spacing: 8) {
+            Text(String(format: "%02d", index + 1)).ui(13, .medium, Theme.ink2).monospacedDigit().frame(width: 32)
+            SettingField(title: "阶段名称", value: stage.name, preview: previewName(stage)) { name in
                 edit(stage.id) { $0.name = name }
-            }
-            .controlID("stage-name-\(stage.id)")
+            }.controlID("stage-name-\(stage.id)")
+            Group {
+                if stage.role == .approval { Text("需我确认").ui(12, .medium, Theme.waiting) }
+                else if stage.role == .terminal { Text("终点").ui(12, .medium, Theme.done) }
+                else { Color.clear.frame(height: 1) }
+            }.frame(width: 52, alignment: .trailing)
             if stage.role == .terminal {
-                Text("100%").ui(13, .medium).frame(width: 56)
-                Text("终态").ui(13, .semibold, Theme.done).frame(width: 58)
-                Spacer().frame(width: 90)
+                Text("100%").ui(13, .medium).frame(width: 58)
+                Spacer().frame(width: 110)
             } else {
                 HStack(spacing: 3) {
                     SettingField(title: "进度", value: String(stage.progress), preview: { text in
@@ -88,32 +116,18 @@ struct SettingsStagesSection: View {
                     }.controlID("stage-progress-\(stage.id)")
                     Text("%").ui(12)
                 }.frame(width: 58)
-                Button {
-                    config.save { draft in
-                        for i in draft.workflow.stages.indices {
-                            if draft.workflow.stages[i].role == .approval { draft.workflow.stages[i].role = .normal }
-                            else if draft.workflow.stages[i].id == stage.id { draft.workflow.stages[i].role = .approval }
+                HStack(spacing: 0) {
+                    SettingsOrder(index: index, count: workflow.stages.count - 1) { offset in
+                        config.save { draft in
+                            guard let i = draft.workflow.stages.firstIndex(where: { $0.id == stage.id }),
+                                  draft.workflow.stages.indices.contains(i + offset) else { return }
+                            draft.workflow.stages.swapAt(i, i + offset)
                         }
                     }
-                } label: {
-                    let chosen = stage.role == .approval
-                    Text(chosen ? "✓ 拍板" : "拍板").ui(13, .medium, chosen ? Theme.waiting : Theme.ink2)
-                        .frame(width: 58, height: 28)
-                        .insetWell(radius: 7, color: chosen ? Theme.waiting.opacity(0.10) : .clear)
-                        .contentShape(Rectangle())
-                }
-                .disabled(index == 0).help(index == 0 ? "首个环节需为普通环节" : "设置或取消确认拍板")
-                .controlID("stage-approval-\(stage.id)")
-                SettingsOrder(index: index, count: workflow.stages.count - 1) { offset in
-                    config.save { draft in
-                        guard let i = draft.workflow.stages.firstIndex(where: { $0.id == stage.id }),
-                              draft.workflow.stages.indices.contains(i + offset) else { return }
-                        draft.workflow.stages.swapAt(i, i + offset)
-                    }
-                }
-                ActionButton("", icon: "trash") { remove(stage.id) }
-                    .disabled(workflow.stages.count <= 2).help("删除环节").accessibilityLabel("删除环节")
-                    .controlID("stage-delete-\(stage.id)")
+                    ActionButton("删除") { remove(stage.id) }
+                        .disabled(workflow.stages.count <= 2).accessibilityLabel("删除阶段")
+                        .controlID("stage-delete-\(stage.id)")
+                }.frame(width: 110, alignment: .trailing)
             }
         }
     }
@@ -129,9 +143,9 @@ struct SettingsStagesSection: View {
         config.save { draft in
             let index = draft.workflow.stages.count - 1
             var number = index + 1
-            while draft.workflow.resolve("环节 \(number)") != nil { number += 1 }
+            while draft.workflow.resolve("阶段 \(number)") != nil { number += 1 }
             let previous = draft.workflow.stages[index - 1].progress
-            draft.workflow.stages.insert(.init(id: "stage-" + UUID().uuidString.lowercased(), name: "环节 \(number)",
+            draft.workflow.stages.insert(.init(id: "stage-" + UUID().uuidString.lowercased(), name: "阶段 \(number)",
                                                 progress: (previous + 100) / 2), at: index)
         }
     }
@@ -146,7 +160,7 @@ struct SettingsStagesSection: View {
         config.save { draft in
             let steps = draft.collaboration.loops.flatMap(\.steps)
             guard !steps.contains(where: { $0.stageID == id }) else {
-                throw Problem("协作步骤仍在使用这个环节，请先在第 2 步更换。")
+                throw Problem("协作步骤仍在使用这个阶段，请先在第 2 步更换。")
             }
             draft.workflow.rules.removeAll { $0.to == id }
             if draft.workflow.outside?.id == id { draft.workflow.outside = nil }

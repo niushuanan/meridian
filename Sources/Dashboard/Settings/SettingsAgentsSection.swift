@@ -5,6 +5,7 @@ import MenuPanel
 struct SettingsAgentsSection: View {
     let config: ConfigState
     @State private var selected: String?
+    @State private var advanced = false
     private var agents: [AgentProfile] { config.value.agents }
     private var collaboration: CollaborationConfig { config.value.collaboration }
     private var looping: Bool { collaboration.mode == .loop }
@@ -16,7 +17,7 @@ struct SettingsAgentsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                InsetSeg(items: ["自由打卡", "循环接力"], selected: Binding(get: { looping ? 1 : 0 }, set: { setMode($0) }))
+                InsetSeg(items: ["独立协作", "多 Agent 接力"], selected: Binding(get: { looping ? 1 : 0 }, set: { setMode($0) }))
                 if looping, collaboration.loops.count > 1 {
                     SelectMenu(value: collaboration.defaultLoopID, options: collaboration.loops.map { SelectOption($0.id, $0.name) }) { id in
                         config.save {
@@ -28,34 +29,38 @@ struct SettingsAgentsSection: View {
                 }
                 Spacer()
                 if looping {
-                    SelectMenu(value: "", options: agentOptions, triggerTitle: "+ 加入步骤") { id in
+                    SelectMenu(value: "", options: agentOptions, triggerTitle: "加入步骤") { id in
                         if let agent = config.value.agent(id) { add(agent, new: false) }
                     }
                 }
-                SelectMenu(value: "", options: additions, triggerTitle: "+ 添加 Agent", choose: addAgent)
+                SelectMenu(value: "", options: additions, triggerTitle: "添加 Agent", choose: addAgent)
                     .controlID("settings-add-agent")
             }
+            Text(looping ? "按步骤依次派发任务，可以指定在哪一步复查或退回修改。" : "每个工具独立接收任务，进度会同步到交付流水线。")
+                .ui(12.5, .regular, Theme.control)
             if agents.isEmpty {
-                Text("添加一个 Agent 开始协作").ui(14, .medium).frame(maxWidth: .infinity).padding(22).insetWell()
+                Text("添加一个 Agent 开始协作").ui(14, .medium).frame(maxWidth: .infinity).padding(22)
             } else {
                 diagram
                 if let step = selectedStep { stepEditor(step).id(step.id) }
                 if let id = selectedStep?.agentID ?? selected, let agent = config.value.agent(id) {
                     agentEditor(agent).id(agent.id)
                 }
+                Hairline()
                 ForEach(agents) { agent in
-                    HStack(spacing: 8) {
-                        if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 16, height: 16) }
-                        else { Image(systemName: "terminal").ui(13, .medium, Theme.control).frame(width: 16, height: 16) }
-                        Text(agent.name).ui(13, .medium)
-                        Spacer()
-                        Text(capabilities(agent)).ui(13)
-                        Text(skillStatus(agent)).ui(13, .medium, config.health?.skills[agent.id] == true ? Theme.done : Theme.ink2)
-                            .frame(minWidth: 108, alignment: .trailing)
-                    }.controlID("agent-status-\(agent.id)")
+                    Button { selected = selected == agent.id ? nil : agent.id } label: {
+                        HStack(spacing: 8) {
+                            if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 18, height: 18) }
+                            Text(agent.name).ui(13, .medium).lineLimit(1)
+                            Spacer()
+                            Text(capabilities(agent)).ui(12.5, .regular, Theme.control)
+                            Text(skillStatus(agent)).ui(12.5, .medium, config.health?.skills[agent.id] == true ? Theme.done : Theme.ink2)
+                                .frame(minWidth: 108, alignment: .trailing)
+                        }.frame(height: 26).contentShape(Rectangle())
+                    }.buttonStyle(.plain).controlID("agent-status-\(agent.id)").help("编辑工具")
                 }
             }
-        }
+        }.onChange(of: selected) { advanced = false }
     }
 
     private var agentOptions: [SelectOption<String>] {
@@ -81,17 +86,17 @@ struct SettingsAgentsSection: View {
         let target = steps.firstIndex { $0.id == source?.onRejectStepID }
         return AgentLoopDiagram(nodes: nodes, isLoop: looping, returnTo: target, returnFrom: steps.firstIndex { $0.id == source?.id },
                                 selectedID: selected) { id in selected = selected == id ? nil : id }
-            .padding(10).insetWell()
+            .padding(.vertical, 4)
     }
 
     private func capabilities(_ agent: AgentProfile) -> String {
         guard agent.enabled else { return "已停用" }
-        var list = ["打卡"]
+        var list = ["进度同步"]
         if agent.canDispatch {
-            if agent.usesDesktopBridge && config.health?.bridge != true { list.append("派发桥待连接") }
-            else { list.append("派发") }
+            if agent.usesDesktopBridge && config.health?.bridge != true { list.append("派发待连接") }
+            else { list.append("支持派发") }
         }
-        if agent.adapter == .codex || agent.adapter == .antigravity || !agent.launchCommand.isEmpty { list.append("打开会话") }
+        if agent.adapter == .codex || agent.adapter == .antigravity || !agent.launchCommand.isEmpty { list.append("直达对话") }
         return list.joined(separator: " · ")
     }
 
@@ -175,18 +180,23 @@ struct SettingsAgentsSection: View {
                 Text("标志")
                 SelectMenu(value: logo(agent)?.rawValue ?? "", options: icons) { key in changeAgent(agent.id) { $0.logoKey = key } }
                 Spacer()
-                Text("适配器")
+                Text("接入方式")
                 SelectMenu(value: agent.adapter.rawValue, options: types) { key in
                     if let adapter = AgentProfile.Adapter(rawValue: key) { changeAgent(agent.id) { $0.adapter = adapter } }
                 }
             }
-            HStack {
-                Text("Skill 目录").frame(width: 72, alignment: .leading)
-                SettingField(title: "目录路径", value: agent.skillDir) { path in changeAgent(agent.id) { $0.skillDir = path } }
+            FoldHeader(title: "高级路径与命令", expanded: advanced, fullWidth: true) { advanced.toggle() }
+                .controlID("settings-agent-advanced")
+            if advanced {
+                HStack {
+                    Text("Skill 目录").frame(width: 72, alignment: .leading)
+                    SettingField(title: "目录路径", value: agent.skillDir) { path in changeAgent(agent.id) { $0.skillDir = path } }
+                        .controlID("settings-skill-path")
+                }
+                command("派发命令", agent, \.dispatchCommand)
+                command("启动命令", agent, \.launchCommand)
             }
-            command("派发命令", agent, \.dispatchCommand)
-            command("启动命令", agent, \.launchCommand)
-        }.padding(14).surfaceCard().controlID("settings-agent-editor")
+        }.padding(.vertical, 6).controlID("settings-agent-editor")
     }
 
     private func command(_ title: String, _ agent: AgentProfile, _ key: WritableKeyPath<AgentProfile, [String]>) -> some View {
@@ -222,7 +232,7 @@ struct SettingsAgentsSection: View {
                         }
                     }
                 }
-                ActionButton("", icon: "trash") {
+                ActionButton("移除") {
                     changeSteps { list in
                         list.removeAll { $0.id == step.id }
                         for i in list.indices where list[i].onRejectStepID == step.id { list[i].onRejectStepID = nil }
@@ -251,6 +261,6 @@ struct SettingsAgentsSection: View {
                 }.frame(width: 52).disabled(step.onRejectStepID == nil).controlID("step-reworks")
                 Text("次")
             }
-        }.padding(14).insetWell()
+        }.padding(.vertical, 6)
     }
 }

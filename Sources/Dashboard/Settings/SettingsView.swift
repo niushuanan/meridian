@@ -7,17 +7,24 @@ struct SettingsView: View {
     @State private var atEnd = false
     @State private var confirmReset = false
     private var config: ConfigState { model.config }
-    private let labels = ["AI 基座", "协作 Agent", "交付环节", "工作区与预设", "CLI 与自检"]
-    private let headings = ["AI 核心底座", "协作 Agent 与多 Agent 循环", "交付环节与实时预览",
-                            "工作区、预设与侧栏", "CLI 与健康自检"]
+    private let labels = ["AI 引擎", "协作工具", "交付阶段", "工作区与预设", "体检与备份"]
+    private let headings = ["AI 驱动引擎", "协作 Agent 与接力方式", "任务交付阶段",
+                            "工作区、指令预设与侧栏", "系统体检与高级工具"]
+    private let descriptions = [
+        "选择默认引擎，负责 ⌘K 问答、语音路由和巡检分析。",
+        "管理接入的 AI 编程工具，让它们各自独立工作，或按顺序分工接力。",
+        "设置交付流水线中的阶段和进度，修改时可以实时预览。",
+        "管理常用指令、本机代码目录和项目分组，调整左侧导航栏。",
+        "检查本机连接和工具配置，导入或备份你的工作台设置。"
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(page: .settings) { _ in
                 Spacer()
-                SettingsCopyButton(config: config, title: "导出", kind: .outline) { exportConfig() }
+                SettingsCopyButton(config: config, title: "导出", kind: .ghost) { exportConfig() }
                     .help("将 JSON 配置复制到剪贴板")
-                ActionButton("恢复默认", kind: .outline) { confirmReset = true }
+                ActionButton("恢复默认") { confirmReset = true }
             }
             if !config.error.isEmpty {
                 Text(config.error).ui(13, .medium, Theme.failed).padding(12).textSelection(.enabled)
@@ -40,7 +47,7 @@ struct SettingsView: View {
                                         } action: { if $0 { current = number } }
                                 }
                             }
-                            .padding(.top, 24).padding(.bottom, 32)
+                            .padding(.top, 10).padding(.bottom, 32)
                         }
                         .onScrollGeometryChange(for: Bool.self) { geometry in
                             geometry.visibleRect.maxY >= geometry.contentSize.height - 1
@@ -71,29 +78,24 @@ struct SettingsView: View {
     }
 
     private var setup: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 10) {
-                SpriteView(size: 30, poster: 0)
-                Text("把配置 Skill 发给你的 Agent，自动完成配置").ui(15, .semibold)
-                Spacer(minLength: 6)
-                SettingsCopyButton(config: config, action: config.copySetupPrompt).controlID("settings-copy")
-            }
-            Hairline()
-            AutoSetupFlowDiagram()
+        HStack(spacing: 12) {
+            SpriteView(size: 26, poster: 0)
+            Text("不想手动填？让你的 AI 帮你自动配好").ui(14, .medium)
+            Spacer(minLength: 6)
+            SettingsCopyButton(config: config, action: config.copySetupPrompt).controlID("settings-copy")
         }
-        .padding(20)
-        .background(LinearGradient(colors: [Theme.inset, Theme.merged.opacity(0.06)],
-                                   startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 14))
-        .hairline(radius: 14).controlID("settings-setup")
+        .frame(height: 54).ruled().controlID("settings-setup")
     }
 
     private func section(_ number: Int, columns: Bool) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Text("STEP 0\(number)").ui(12, .semibold, Theme.canvas)
-                    .padding(.horizontal, 9).padding(.vertical, 4).background(Theme.graphite, in: Capsule())
-                Text(headings[number - 1]).ui(17, .semibold)
-            }.scrollTargetFrame("settings-step-\(number)")
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("0\(number)").ui(13, .medium, Theme.muted).monospacedDigit()
+                    Text(headings[number - 1]).ui(17, .semibold)
+                }.scrollTargetFrame("settings-step-\(number)")
+                Text(descriptions[number - 1]).ui(13, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
+            }
             switch number {
             case 1: SettingsRuntimeSection(config: config)
             case 2: SettingsAgentsSection(config: config)

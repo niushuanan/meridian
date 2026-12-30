@@ -3,7 +3,7 @@ import Instrument
 
 struct SettingsCopyButton: View {
     let config: ConfigState
-    var title = "复制配置 Skill"
+    var title = "复制配置提示词"
     var kind: ActionButton.Kind = .primary
     let action: () -> Void
     @State private var copied = false
@@ -38,6 +38,29 @@ struct SettingField: View {
             draft = nil
             preview?(nil)
         }, cancel: { draft = nil; preview?(nil) })
+    }
+}
+
+struct SettingMultilineField: View {
+    let title: String
+    let value: String
+    let heights: ClosedRange<CGFloat>
+    let save: (String) -> Void
+    @State private var draft: String?
+
+    var body: some View {
+        let text = draft ?? value
+        let content = (heights.lowerBound - 10)...(heights.upperBound - 10)
+        PromptEditor(setting: .init(title: title, value: text, heights: content, change: { draft = $0 }) { result in
+            draft = nil
+            if let result, result != value { save(result) }
+        })
+        .overlay(alignment: .topLeading) {
+            if text.isEmpty { Text(title).ui(13, .regular, Theme.muted).allowsHitTesting(false) }
+        }
+        .clipped().padding(.horizontal, 10).padding(.vertical, 5)
+        .overlay(alignment: .bottom) { Hairline(color: draft == nil ? Theme.lineSoft : Theme.control) }
+        .focusEffectDisabled()
     }
 }
 

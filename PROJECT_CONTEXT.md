@@ -93,6 +93,8 @@ meridian digest --hours 1 --project 门店体验 --json
 - 点「排查详情」查看原始证据和日志，点缩略图看大图。「跳过」将当前项放到待审队尾。「忽略」立即移除当前项，6 秒内可撤销或补充原因。后续巡检仍可用 CLI 查阅忽略记录。
 - 在卡内选择派发目标和协作方式。涉及线上操作时，确认范围后才能派发，也可以只改代码。取消或派发失败会保留补充意见。收到桌面对话回执后，可直接打开对话或查看交付流水线。
 - 从环境菜单或「补采」就地添加和管理监控环境。可按天回看历史或汇总近 7 天，补采时可从月历选择起止日期和时间。「定时」可暂停、恢复原任务，或按 5 分钟调整。巡检与其他任务的时间窗口重叠时会提示冲突，点「建议空闲时段」预览，保存后生效。
+- 系统设置分为 AI 驱动引擎、协作工具、交付阶段、工作区与预设、体检与备份。DeepSeek Harness 默认使用 `dsh --profile acp`，切换到 CLI 时使用 `dsh --profile headless -`。已有 DeepSeek API 配置可以继续使用。
+- 在「等待我确认时归入」选择唯一的确认阶段或「无」。独立日常通道仍使用 `workflow.outside`。在工作区展开要修改的目录，停用目录默认折叠。指令预设的选用条件和附加内容支持换行，移开焦点保存，Esc 放弃本次编辑。
 - 轻敲右 Shift 开始说话，再敲一次结束。按住说话则松手结束。可在 Commander 页点击右上角键帽改键，或直接点击精灵。点击路由或按 Tab 选择对话，在下方微调提示词、粘贴截图或拖入文件。回车派发，⇧↩ 换行，Esc 收起候选或取消。
 - 直接打字或拖入附件后输入指令也能定位对话。输入至少 6 个字、停顿约 600 毫秒后，助手会重新推荐目标。手动选过的对话保持不变。改写或追加口述会清除旧的执行建议。
 - 路由胶囊和候选列表统一显示「客户端 / 文件夹 / 主题」。路由模型为每条候选概括 6–14 字中文主题，新对话同时显示「新对话」。候选列表同时显示对话摘要，悬停查看完整摘要和原话。缺少有效主题时，优先使用摘要主线，再用已有对话的短标题。
@@ -157,7 +159,7 @@ meridian digest --hours 1 --project 门店体验 --json
 - `meridian status --json` 查看概况，`meridian token summary --range 7d --json` 看近 7 天，`meridian token models --range 30d --top 5 --json` 看排行。`meridian memory --top 8 --json` 查看占用最高的应用。
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
 - ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
-- 在助手顶栏的「路由范围」里为 Antigravity 和 Codex 分别选择项目、编辑备注。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
+- 在 Commander 的「路由范围」里添加本机目录，按接收任务的工具分别启停目录、编辑项目备注和别名。打开浮层时精灵保持居中，点外部或按 Esc 关闭。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
 - 常驻进程每 5 分钟通知工作台检查更新。工作台未运行时调用 `meridian router sync`，完成后退出。只将新增的明确问答交给 Gemini Helium（xhigh）整理。每条摘要保留初始目标、里程碑、当前进展和关键词，展示文本最多 200 字。`Router/map.sqlite` 存放摘要、读取进度、全文索引和确认后的改选计数。
 - 工作台的命令栏、路由、转写和摘要共用一个 ACP 进程，空闲 5 分钟退出。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
 - 转写默认使用 Gemini Helium（low）。目录名、项目备注、活跃对话的关键词和本地术语会帮助识别专有名词。确认发送后，口述中被手动替换的短词可保存在 `Router/vocabulary.json`，供后续转写使用。匹配失败时仍可从本机候选中选择。

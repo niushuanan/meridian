@@ -4,20 +4,6 @@ import Instrument
 
 private let connectorStroke = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
 
-struct AutoSetupFlowDiagram: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            Label("复制配置 Skill", systemImage: "doc.on.doc")
-            FlowArrow().layoutPriority(-1)
-            Label("发给任意 Agent", systemImage: "paperplane")
-            FlowArrow().layoutPriority(-1)
-            Label("自动写入工作台", systemImage: "terminal")
-        }
-        .labelStyle(.titleAndIcon).ui(13, .medium)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 private struct FlowArrow: View {
     var body: some View {
         Canvas { context, size in
@@ -37,35 +23,21 @@ private struct FlowArrow: View {
 
 struct RuntimeBranchDiagram: View {
     let logo: BrandLogos?
+    let engine: String
     let agentName: String
 
     var body: some View {
-        VStack(spacing: 6) {
-            if let logo { BrandSymbol(brand: logo).frame(width: 32, height: 32) }
-            else { Image(systemName: "cpu").font(.system(size: 26)).frame(height: 32) }
-            Canvas { context, size in
-                let middle = size.width / 2, end = size.height - 1
-                var path = Path()
-                for x in [size.width / 6, middle, size.width * 5 / 6] {
-                    path.move(to: CGPoint(x: middle, y: 0))
-                    path.addCurve(to: CGPoint(x: x, y: end - 7),
-                                  control1: CGPoint(x: middle, y: end * 0.72),
-                                  control2: CGPoint(x: x, y: end * 0.10))
-                    path.addLine(to: CGPoint(x: x, y: end))
-                    path.move(to: CGPoint(x: x - 3.5, y: end - 3.5))
-                    path.addLine(to: CGPoint(x: x, y: end))
-                    path.addLine(to: CGPoint(x: x + 3.5, y: end - 3.5))
-                }
-                context.stroke(path, with: .color(Theme.faint), style: connectorStroke)
-            }
-            .frame(height: 26).accessibilityHidden(true)
-            HStack(spacing: 0) {
-                Text("⌘K 问答").frame(maxWidth: .infinity)
-                Text(agentName).lineLimit(1).frame(maxWidth: .infinity)
-                Text("监控看板").frame(maxWidth: .infinity)
-            }.ui(13, .medium)
+        HStack(spacing: 15) {
+            if let logo { BrandSymbol(brand: logo).frame(width: 24, height: 24) }
+            Text(engine).ui(13, .semibold).lineLimit(1)
+            FlowArrow().layoutPriority(-1)
+            Text("⌘K 问答")
+            Hairline(axis: .vertical).frame(height: 14)
+            Text(agentName).lineLimit(1)
+            Hairline(axis: .vertical).frame(height: 14)
+            Text("监控看板")
         }
-        .frame(maxWidth: 520)
+        .ui(13, .medium, Theme.control).frame(height: 36)
         .accessibilityElement(children: .combine)
     }
 }
@@ -110,17 +82,18 @@ struct AgentLoopDiagram: View {
 
     private func editorButton(_ node: Node) -> some View {
         let selected = selectedID == node.id
-        let fill = selected ? Theme.selection : hoveredID == node.id ? Theme.pillHover : .clear
         return Button { onSelect(node.id) } label: {
             VStack(spacing: 5) {
                 if let logo = node.logo { BrandSymbol(brand: logo).frame(width: 32, height: 32).accessibilityHidden(true) }
-                else { Image(systemName: "terminal").font(.system(size: 24)).frame(height: 32) }
+                else { Text(String(node.name.prefix(1))).ui(23, .semibold).frame(height: 32) }
                 Text(node.name).ui(13, .semibold)
                 if !node.role.isEmpty { Text(node.role).ui(12.5, .regular, Theme.ink2) }
             }
             .lineLimit(1).padding(.horizontal, 6)
             .frame(width: nodeWidth, height: 94)
-            .insetWell(radius: Theme.popRadius, color: fill)
+            .overlay(alignment: .bottom) {
+                if selected || hoveredID == node.id { Hairline(color: selected ? Theme.ink : Theme.faint) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled()
@@ -176,7 +149,6 @@ struct StageMiniPreview: View {
 
     private func column(_ stage: Stage) -> some View {
         let tone = stage.isTerminal ? Theme.done : stage.isApproval ? Theme.waiting : Theme.ink2
-        let fill = stage.isTerminal || stage.isApproval ? tone.opacity(0.10) : Theme.inset
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(stage.number)
@@ -188,7 +160,7 @@ struct StageMiniPreview: View {
                 .scrollTargetFrame("preview-\(stage.name)")
             ShareBar(fraction: Double(stage.progress) / 100, color: tone)
         }
-        .padding(9).insetWell(radius: Theme.rowRadius, color: fill)
+        .padding(.vertical, 6).padding(.trailing, 8)
         .accessibilityElement(children: .combine)
         .controlID("settings-stage-\(stage.id)")
     }
