@@ -43,7 +43,7 @@ extension InterfaceChecks {
                 guard let brief = Capture.target(window, "board-brief-covers")?.enclosingScrollView else {
                     throw Problem("Missing board brief scroll view")
                 }
-                try await verifyScroll(brief, in: window, dy: 200, label: "board brief")
+                try await verifyScroll(brief.contentView, in: window, dy: 200, label: "board brief")
             } else if page == .agent {
                 guard let editor = model.agent.editor?.enclosingScrollView else {
                     throw Problem("Missing PromptEditor scroll view")
@@ -51,7 +51,9 @@ extension InterfaceChecks {
                 editor.contentView.scroll(to: .zero)
                 editor.reflectScrolledClipView(editor.contentView)
                 try await Capture.settle(window)
-                try await verifyScroll(editor, in: window, dy: 160, label: "PromptEditor")
+                try await verifyScroll(editor.contentView, in: window, dy: 160, label: "PromptEditor")
+            } else if page == .settings {
+                try await verifyScroll(pageScrolls[0], in: window, dy: 240, label: "settings")
             }
         }
 
@@ -64,7 +66,7 @@ extension InterfaceChecks {
         let addedPalette = afterPalette.filter { candidate in !beforePalette.contains { $0 === candidate } }
         try require(!addedPalette.isEmpty, "CommandPalette mounted zero new scroll views")
         guard let answerScroll = addedPalette.first(where: {
-            ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height
+            ($0.documentView?.bounds.height ?? 0) > $0.bounds.height
         }) else {
             throw Problem("CommandPalette mounted zero overflowing scroll views")
         }
@@ -93,14 +95,11 @@ extension InterfaceChecks {
         try await Capture.settle(window)
 
         // AgentHudPanel root: AppKit PromptEditor + overflowing SwiftUI PresetDropdown.
-        let hudDir = work.appending(path: "scroll-hud-sample")
-        defer { try? FileManager.default.removeItem(at: hudDir) }
-        let hudModel = Workspace(profile: nil, root: hudDir, now: Scenes.now)
+        var config = Scenes.legacyConfig
+        config.routing.presets = (1...7).map { RouterPreset(id: "scroll-\($0)", name: "滚动预设 \($0)", suffix: "输出验收结果") }
+        let hudModel = Scenes.make(config: config)
         let agent = hudModel.agent
         defer { agent.stop() }
-        guard let presetFile = agent.presetStore.file else { throw Problem("Missing HUD preset store file") }
-        let presets = (1...7).map { ["id": "scroll-\($0)", "name": "滚动预设 \($0)", "suffix": "输出验收结果"] }
-        try JSONSerialization.data(withJSONObject: presets).write(to: presetFile)
         agent.stage = .composing
         agent.pose = .readyToConfirm
         agent.poster = 0.4
@@ -117,8 +116,8 @@ extension InterfaceChecks {
         guard let presetScroll = Capture.target(panel, "agent-preset-scroll-1")?.enclosingScrollView else {
             throw Problem("Missing HUD preset scroll view")
         }
-        try await verifyScroll(presetScroll, in: panel, dy: 240, label: "AgentHudPanel presets")
-        print("PASS Scrollbars · all 4 hosting roots + PromptEditor hide scrollers and scroll natively")
+        try await verifyScroll(presetScroll.contentView, in: panel, dy: 240, label: "AgentHudPanel presets")
+        print("PASS Scrollbars · \(Page.allCases.count) pages without scrollers · native scrolling in brief, editor, answer, options and presets")
     }
 
     private func mountedStack(in view: NSView) -> MountedPages.Stack? {
@@ -129,17 +128,18 @@ extension InterfaceChecks {
         return nil
     }
 
-    private func requireHiddenScrollers(in root: NSView, label: String) throws -> [NSScrollView] {
-        var scrolls = [NSScrollView]()
+    private func requireHiddenScrollers(in root: NSView, label: String) throws -> [NSClipView] {
+        var scrolls = [NSClipView]()
         var scrollers = 0
         func walk(_ view: NSView) {
             if view is NSScroller { scrollers += 1 }
-            if let scroll = view as? NSScrollView { scrolls.append(scroll) }
+            if let clip = view as? NSClipView, clip.enclosingScrollView?.contentView === clip { scrolls.append(clip) }
             for child in view.subviews { walk(child) }
         }
         walk(root)
         try require(scrollers == 0, "\(label) mounted \(scrollers) NSScroller view(s)")
-        for scroll in scrolls {
+        for clip in scrolls {
+            guard let scroll = clip.enclosingScrollView else { throw Problem("Missing native scroll container") }
             try require(!scroll.hasVerticalScroller && !scroll.hasHorizontalScroller &&
                         scroll.verticalScroller == nil && scroll.horizontalScroller == nil,
                         "\(label) exposed a scroller on \(type(of: scroll))")
@@ -147,8 +147,9 @@ extension InterfaceChecks {
         return scrolls
     }
 
-    private func verifyScroll(_ scroll: NSScrollView, in window: NSWindow, dy: CGFloat, label: String) async throws {
-        let before = scroll.contentView.bounds.origin.y
+    private func verifyScroll(_ clip: NSClipView, in window: NSWindow, dy: CGFloat, label: String) async throws {
+        guard let scroll = clip.enclosingScrollView else { throw Problem("Missing scroll container for \(label)") }
+        let before = clip.bounds.origin.y
         guard let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                                   wheel1: -Int32(dy), wheel2: 0, wheel3: 0),
               let event = NSEvent(cgEvent: wheel) else {

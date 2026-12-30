@@ -19,9 +19,18 @@ extension ResidentApp {
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Meridian"])
     }
 
-    @objc private func openMain() {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last, url.scheme == "meridian", let name = url.host,
+              let message = Message.destination(url) else { return }
+        if name == "accounts" { link.request(.check) }
+        link.open(message)
+    }
+
+    @objc func openMain() {
         guard control == nil, !terminating else { return }
-        link.open(Message(.open))
+        menuWindow?.close()
+        let page = Message.destination(WorkbenchConfig.current.home)?.page
+        link.open(Message(.open, page, id: "home"))
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -52,7 +61,7 @@ extension ResidentApp {
     func openConversation(_ id: Int64, fallback: Message?) {
         menuWindow?.close()
         if control == nil && !sampled,
-           let event = data.tasks.first(where: { $0.id == id }), event.client == .codex,
+           let event = data.tasks.first(where: { $0.id == id }), event.client.profile?.adapter == .codex, event.client.profile?.enabled == true,
            let link = CodexLink(event.source.conversation) {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true

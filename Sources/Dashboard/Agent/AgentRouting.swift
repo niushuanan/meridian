@@ -45,19 +45,54 @@ extension AgentState {
         if !presetPinned { selectedPresetID = nil }
     }
 
-    func reloadPresets() {
-        let loaded: [RouterPreset]
-        let issue: String
-        do {
-            loaded = try presetStore.load()
-            issue = ""
-        } catch {
-            loaded = []
-            issue = "无法读取预设，请检查 presets.json"
+    func configure(_ config: WorkbenchConfig) {
+        let agents = config.routeAgents
+        let old = routing.agents
+        let refreshScope = old.map(\.id) != agents.map(\.id) || old.map(\.adapter) != agents.map(\.adapter)
+            || workspaces != config.workspaces || routingConfig.contextSources != config.routing.contextSources
+        let reroute = refreshScope || routingConfig.defaultAgentID != config.routing.defaultAgentID ||
+            runtime.provider(for: .route) != config.runtime.provider(for: .route)
+        workspaces = config.workspaces
+        routingConfig = config.routing
+        runtime = config.runtime
+        routing.configure(config, refresh: refreshScope)
+        if presets != config.routing.presets {
+            presets = config.routing.presets
+            reconcilePreset()
         }
-        if presets != loaded { presets = loaded }
-        if presetIssue != issue { presetIssue = issue }
-        if locating == nil { reconcilePreset() }
+        guard reroute else { return }
+        snapshot?.cancel()
+        snapshot = nil
+        guard !locked else { return }
+        stopLocating()
+        plan = nil
+        let previous = target
+        candidates.removeAll { row in !agents.contains { $0.client == row.client } }
+        if let previous, let index = candidates.firstIndex(of: previous) { selected = index }
+        else { selected = 0; pinned = false }
+        highlighted = nil
+        if candidates.isEmpty { expanded = false }
+        reconcilePreset()
+        guard stage == .composing, profile != nil else { return }
+        let request = beginSnapshot()
+        locating = Task {
+            let refreshed = await request.value
+            guard !Task.isCancelled else { return }
+            locating = nil
+            let prior = target
+            let kept = refreshed.candidates.first {
+                $0.client == prior?.client && $0.folderPath == prior?.folderPath && $0.conversationId == prior?.conversationId
+            }
+            var matches = refreshed.fallback(for: prompt)
+            if pinned, let kept {
+                matches.removeAll { $0 == kept }
+                matches.insert(kept, at: 0)
+            } else { pinned = false }
+            candidates = matches
+            selected = 0
+            reconcilePreset()
+            if !pinned, !prompt.isEmpty { locate(prompt, .edit) }
+        }
     }
 
     func reconcilePreset() {
@@ -121,7 +156,9 @@ extension AgentState {
                 reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets)
+            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets) { [weak self] reason in
+                if case .request(nil) = input, !Task.isCancelled { self?.issue = "路由失败，请手动选择目标。\(reason)" }
+            }
             guard !Task.isCancelled, !pinned else { return }
             if case .edit = input, expanded { return }
             guard audio != nil else { suggest(plan); return }

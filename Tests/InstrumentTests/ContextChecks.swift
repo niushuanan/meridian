@@ -44,6 +44,31 @@ extension Core {
             """)
         let refreshed = await ContextSnapshot.capture(profile: sample.profile)
         equal(refreshed.candidates.first { $0.conversationId == "init" }?.summaryText, "核对周报口径")
+        try await checkManualFolders(sample)
         print("PASS Router · desktop snapshots, active handoff, reverse transcripts, indexed search and local target checks")
+    }
+
+    private func checkManualFolders(_ sample: ContextFixture) async throws {
+        let store = ConfigStore(profile: sample.profile)
+        let manual = sample.profile.appending(path: "Manual")
+        try FileManager.default.createDirectory(at: manual, withIntermediateDirectories: true)
+        try store.update {
+            $0.workspaces = [.init(id: "shared", path: sample.folder.path + "/.", name: "共用目录", projectID: "meridian"),
+                             .init(id: "added", path: "~/Manual", name: "手动添加", agentAliases: ["codex": ""])]
+            $0.monitor.dispatchAgentID = "codex"
+        }
+        let rows = await ContextSnapshot.capture(profile: sample.profile).candidates.filter(\.isNew)
+        equal(rows.count, 3)
+        equal(rows.filter { $0.folderPath == sample.folder.path }.map(\.projectId).sorted(), ["alpha", "beta"])
+        equal(rows.filter { $0.folderPath == manual.path }.map(\.client), [.codex])
+        let routing = BoardRouting(profile: sample.profile)
+        equal(try routing.options().contains { $0.plan.workspace == manual.path }, true)
+        var scope = try RouterScope.read(sample.profile)!
+        scope.folders[0].enabled = false
+        try scope.save(profile: sample.profile)
+        let split = try store.load().workspaces.filter { $0.path == sample.folder.path }
+        equal(split.map(\.name), ["共用目录", "共用目录"])
+        equal(split.map(\.projectID), ["meridian", "meridian"])
+        equal(split[0].id == split[1].id, false)
     }
 }

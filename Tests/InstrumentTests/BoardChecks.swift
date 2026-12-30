@@ -25,6 +25,7 @@ extension Core {
 
         var be = BoardPinInput()
         be.title = "并发导出连接池阻塞"
+        be.environment = "线上主站"
         be.kind = .perf
         be.day = "2026-12-27"
         let savedBE = try ledger.add(be, now: now)
@@ -60,6 +61,9 @@ extension Core {
         try checkVerifiedDays(BoardLedger(root: dir.appending(path: "verified")), now: now)
         try fixture.prepare()
         try fixture.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET last_modified_time=datetime('now')")
+        let monitor = DesktopBridge(profile: dir).directory
+        try FileManager.default.createDirectory(at: monitor, withIntermediateDirectories: true)
+        try Data(#"{"targets":[{"name":"示例"}]}"#.utf8).write(to: monitor.appending(path: "targets.json"))
         try await checkBoardCLI(fixture)
         try await checkBoardDelivery(fixture, root: dir.appending(path: "delivery"))
 

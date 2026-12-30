@@ -13,6 +13,9 @@ extension InterfaceChecks {
         defer { try? FileManager.default.removeItem(at: profile) }
         try sample.prepare()
         try prepareBoard(sample, bridge: bridge, ledger: ledger)
+        let config = try ConfigStore(profile: profile).initialize()
+        try require(config.monitor.defaultWorkspace.hasSuffix("limix-mono") &&
+                    config.monitor.environments == ["Limix 主站"], "Migration missed the board targets")
         let spy = ConversationSpy()
         spy.accessibilityTrusted = true
         let model = Workspace(profile: profile, root: root,
@@ -20,6 +23,15 @@ extension InterfaceChecks {
         await model.accounts.load()
         model.accounts.list = Scenes.accounts()
         let state = model.board
+        state.setVisible(true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !state.briefOpen && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try require(state.visible && state.briefOpen && state.snapshot.shouldShowWelcome,
+                    "The isolated board did not show an unread brief")
+        state.markBriefSeen(duringTour: true)
+        try require(try ledger.meta("welcomeSeenDay") == nil && state.snapshot.shouldShowWelcome,
+                    "An onboarding preview marked the daily brief as read")
+        state.setVisible(false)
         let controller = DashboardWindow(model)
         let window = controller.window
         defer { model.stop(); window.close() }
@@ -36,6 +48,7 @@ extension InterfaceChecks {
             try FileManager.default.contentsOfDirectory(atPath: bridge.appending(path: "queue").path).isEmpty
         }
         try require(state.briefOpen && state.cards.count == 3 && state.schedule?.time == "02:00", "Live board initial read")
+        try require(try ledger.meta("welcomeSeenDay") == state.snapshot.today, "A normal visit failed to mark the brief as read")
         try await checkBoardSchedule(state, window, profile: profile, snap: snap)
         try await Capture.click(window, "board-brief-enter")
         try require(state.current?.id == "covers" && !state.dossierOpen, "Unexpected first review")
@@ -94,7 +107,7 @@ extension InterfaceChecks {
                     delivered.userNote == draft && delivered.conversationID == sample.ag && state.notes["covers"] == nil &&
                     state.current?.id == "storage", "Bad code-only handoff")
         try await Capture.click(window, ["board-carousel-start", "board-prod-confirm"])
-        try await waitForBoard(window, "board-check-receipt", timeout: .seconds(13))
+        try await waitForControl(window, "board-check-receipt", timeout: .seconds(13))
         guard let pending = state.pendingDispatches["storage"] else { throw Problem("Timeout lost the request") }
         try require(try ledger.pin(id: "storage")?.status == .unread && !state.sending &&
                     Capture.frame(window, "board-route") == nil, "Timeout changed the card or allowed changing the sent route")
@@ -140,7 +153,20 @@ extension InterfaceChecks {
         try await select("board-schedule-minute", value: "30分")
         try await Capture.click(window, "board-schedule-save")
         try require(try schedule.read().time == "02:30" && state.schedule?.time == "02:30" &&
+                    state.config.monitor.schedule?.minute == 30 &&
                     Capture.frame(window, "定时 02:30") != nil && state.tool == nil, "Schedule write or toolbar refresh failed")
+        let original = try Data(contentsOf: schedule.file)
+        let change = MonitorScheduleConfig(hour: 4, minute: 0, timeZone: "Asia/Shanghai")
+        try schedule.updatedData(change).write(to: schedule.file, options: .atomic)
+        state.refreshSchedule()
+        try require(state.schedule?.time == "04:00", "未回读外部排班变更")
+        try FileManager.default.removeItem(at: schedule.file)
+        state.refreshSchedule()
+        try require(state.schedule == nil && state.scheduleIssue.contains("未生效"), "没有本机调度仍显示自动巡检")
+        try original.write(to: schedule.file)
+        state.refreshSchedule()
+        state.workspace?.config.save { $0.monitor.schedule = nil }
+        try require(state.schedule == nil && !schedule.file.exists && !state.scheduleIssue.isEmpty, "清除排班后仍显示自动巡检")
     }
 
     private func checkRoute(_ state: BoardState, sample: ContextFixture, window: NSWindow,
@@ -148,7 +174,10 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-route")
         try require(Capture.frame(window, "board-route-list") != nil, "No route choices")
         try await wheel(window, dy: -55, expected: false)
-        try await Capture.click(window, "Antigravity 独立执行")
+        guard let flow = state.collaborationChoices.first(where: { $0 == .agSolo }) else {
+            throw Problem("Missing migrated solo workflow")
+        }
+        try await Capture.click(window, state.loopName(flow))
         try snap("board-09-route")
         try await Capture.click(window, "board-target-" + sample.ag)
         guard let plan = state.routes["covers"] else { throw Problem("Missing selected route") }
@@ -197,16 +226,34 @@ extension InterfaceChecks {
                                  ledger: BoardLedger) async throws {
         var input = BoardPinInput()
         input.title = "新增巡检发现"
-        try ledger.add(input)
+        input.route = BoardRoutePlan(workspace: sample.folder.path, conversationID: sample.codex, collab: .agSolo, agentID: "codex")
+        let pin = try ledger.add(input)
+        try ledger.update(pin.id) {
+            $0.linkedTaskID = "queued"
+            $0.conversationID = sample.codex
+        }
         try await Capture.settle(window)
         let state = model.board
         try require(!state.visible && state.cards.count == 3, "Offscreen board loaded incoming rows")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try require(state.cards.count == 4 && !state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
+        state.openPin(pin.id)
+        try await Capture.settle(window)
+        try await Capture.click(window, "board-check-receipt")
+        let pending = state.pendingDispatches[pin.id]
+        try require(pending?.taskID == "queued" && pending?.target.plan == input.route &&
+                    Capture.frame(window, "board-carousel-start") == nil && Capture.frame(window, "board-abandon") == nil,
+                    "排队中的原会话或查收状态丢失")
         try await Capture.click(window, "board-collect-trigger")
-        let targets = bridge.appending(path: "targets.json")
-        let json = #"{"workspace":"\#(sample.folder.path)","targets":[{"name":"原站","enabled":false},{"name":"新站"}]}"#
-        try Data(json.utf8).write(to: targets)
+        let selected = state.current?.id
+        let saved = model.config.save { config in
+            config.monitor.defaultWorkspace = sample.folder.path
+            config.monitor.targets = [.init(id: "previous", name: "原站", enabled: false), .init(id: "new", name: "新站")]
+        }
+        try require(saved, "Board config save failed · \(model.config.error)")
+        try await Capture.settle(window)
+        try require(state.current?.id == selected && state.collectEnvs == ["新站"] && state.tool == .collector &&
+                    state.workspacePath == sample.folder.path, "Target change moved the review or closed the collection form")
         try await Capture.click(window, "board-collect-submit")
         _ = try await boardReply(bridge, conversation: sample.ag)
         try await Capture.settle(window)

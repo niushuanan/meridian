@@ -110,9 +110,20 @@ package struct History {
     package let details:Range<Int>
     private let file:URL?
 
+    package static func empty() -> Data {
+        var bytes = Bytes()
+        bytes.put("1970-01-01")
+        bytes.put(UInt32(0))
+        bytes.put(UInt32(0))
+        return bytes.frame(1, 0, 0)
+    }
+
     static func build() throws -> Data {
-        let locked = try home.appending(path:".codex/tokscale-token-report/locked-history.json").decode(Locked.self)
-        let old = try home.appending(path:".dsh/token-overview/hourly-history.json").decode(Hourly.self)
+        let report = home.appending(path: ".codex/tokscale-token-report/locked-history.json")
+        let hours = home.appending(path: ".dsh/token-overview/hourly-history.json")
+        guard report.exists, hours.exists, Input.receipts.url.exists else { return empty() }
+        let locked = try report.decode(Locked.self)
+        let old = try hours.decode(Hourly.self)
         try require(old.timeZone == "Asia/Shanghai", "Expected Asia/Shanghai")
         let baseline = locked.contributions.sorted { $0.date < $1.date }
         let estimated = locked.builtinRecoveries?.flatMap { $0.estimatedDates ?? [] } ?? []

@@ -65,9 +65,9 @@ enum FactoryStyle {
 
 struct StageCaption: View {
     let stage: WorkStage
+    let workflow: WorkflowConfig
     var body: some View {
-        Text(stage == .other ? stage.label : stage.number + " " + stage.label)
-            .ui(11.5, .medium, Theme.muted).fixedSize()
+        Text(workflow.caption(stage)).ui(11.5, .medium, Theme.control).lineLimit(1).help(workflow.caption(stage))
     }
 }
 
@@ -103,12 +103,12 @@ private struct LiveHalo: NSViewRepresentable {
 }
 
 struct ClientEmblem: View {
-    let client: WorkClient
+    let agent: AgentProfile
     var size: CGFloat = 17
     var live = false
     @Environment(\.factoryAnimating) private var animate
     var body: some View {
-        BrandSymbol(brand: client.brand).frame(width: size, height: size)
+        AgentLogo(agent: agent, size: size)
             .background {
                 if live && animate {
                     let diameter = size * 1.56
@@ -121,27 +121,22 @@ struct ClientEmblem: View {
 }
 
 struct LaunchEmblem: View {
-    let client: WorkClient
+    let agent: AgentProfile
     let rotating: Bool
 
     var body: some View {
-        ClientEmblem(client: client, size: 25, live: true)
-            .frame(width: 38, height: 38)
-            .overlay {
-                Capsule().strokeBorder(Theme.line, lineWidth: 0.5)
-                if rotating {
-                    Capsule().trim(from: 0.05, to: 0.47)
-                        .stroke(Theme.series[1].opacity(0.72), style: .init(lineWidth: 1.5, lineCap: .round))
-                        .phaseAnimator([false, true]) { arc, phase in
-                            arc.rotationEffect(.degrees(phase ? 270 : -90))
-                        } animation: { _ in .easeInOut(duration: 1.5) }
-                }
-            }
+        let emblem = ClientEmblem(agent: agent, size: 25, live: true).frame(width: 38, height: 38)
+        if rotating {
+            emblem.phaseAnimator([false, true]) { logo, phase in
+                logo.scaleEffect(phase ? 1.08 : 1)
+            } animation: { _ in .easeInOut(duration: 1.5) }
+        } else { emblem }
     }
 }
 
 struct ClientLine: View {
     let sources: [WorkSource]
+    let agents: [AgentProfile]
     var size: CGFloat = 17
     var live = false
     var aligned = false
@@ -149,26 +144,37 @@ struct ClientLine: View {
     var body: some View {
         Group {
             switch aligned ? sources.count : 0 {
-            case 0: row(sources.prefix(4), size: size, gap: 5)
+            case 0:
+                HStack(spacing: 4) {
+                    row(sources.prefix(4), size: size, gap: 5)
+                    if sources.count > 4 { overflow }
+                }
             case 1: row(sources[...], size: 20, gap: 0)
             case 2: row(sources[...], size: 15, gap: 4)
             case 3: row(sources[...], size: 11, gap: 1.5)
             default:
-                VStack(spacing: 2) {
-                    row(sources.prefix(2), size: 9, gap: 2)
-                    row(sources[2..<4], size: 9, gap: 2)
+                HStack(spacing: 2) {
+                    VStack(spacing: 2) {
+                        row(sources.prefix(2), size: 9, gap: 2)
+                        row(sources[2..<4], size: 9, gap: 2)
+                    }
+                    if sources.count > 4 { overflow }
                 }
             }
         }
         .fixedSize()
         .frame(width: aligned ? 36 : nil, height: aligned ? 20 : nil)
-        .help(sources.map(\.client.name).joined(separator: "、"))
+        .help(sources.map { agents.identity($0.client).name + " " + $0.searchText }.joined(separator: "\n"))
+    }
+
+    private var overflow: some View {
+        Text("+\(sources.count - 4)").ui(aligned ? 9 : 11, .medium, Theme.control)
     }
 
     private func row(_ clients: ArraySlice<WorkSource>, size: CGFloat, gap: CGFloat) -> some View {
         HStack(spacing: gap) {
-            ForEach(clients, id: \.client.rawValue) { source in
-                ClientEmblem(client: source.client, size: size, live: live)
+            ForEach(clients, id: \.windowID) { source in
+                ClientEmblem(agent: agents.identity(source.client), size: size, live: live)
             }
         }
     }

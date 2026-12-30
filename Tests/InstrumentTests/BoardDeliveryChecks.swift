@@ -65,7 +65,7 @@ extension Core {
         update.id = sent.taskID
         update.progress = 65
         for (state, label) in [(WorkState.needsYou, "等你拍板"), (.blocked, "卡住了"), (.paused, "已暂停"),
-                               (.working, "处理中 65%"), (.done, "已合入 · 待复检")] {
+                               (.working, "处理中 65%"), (.done, "已交付 · 待复检")] {
             update.state = state
             try factory.append(update)
             let events = try factory.latest(for: [sent.taskID])
@@ -129,8 +129,70 @@ extension Core {
         let run = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [])
         equal(object(try await collection)?.text("runId"), run.runID)
         equal(try board.runs().first?.conversationID, "inspection")
+        try await checkQueuedDispatch(sample, dispatch: dispatch, board: board)
         try RouterScope(folders: []).save(profile: profile)
         equal(try routing.options(), [])
         try require(routing.resolve(plan, defaultWorkspace: "").error != nil, "Disabled directory accepted")
+    }
+
+    private func checkQueuedDispatch(_ sample: ContextFixture, dispatch: BoardDispatcher, board: BoardLedger) async throws {
+        let store = ConfigStore(profile: sample.profile)
+        let routing = BoardRouting(profile: sample.profile)
+        let folder = sample.folder.path
+        let solo = BoardRoutePlan(workspace: folder, conversationID: sample.ag, collab: .agSolo, agentID: "antigravity")
+        try store.update {
+            $0.monitor.dispatchAgentID = "codex"
+            $0.routing.defaultAgentID = "codex"
+            for i in $0.agents.indices where $0.agents[i].adapter == .antigravity { $0.agents[i].enabled = false }
+        }
+        let switched = routing.resolve(solo, defaultWorkspace: sample.profile.path)
+        equal(switched.plan.workspace, folder)
+        equal(switched.plan.conversationID, "")
+        equal(switched.plan.collab, .agSolo)
+        equal(switched.error?.contains("Antigravity"), true)
+        var removed = solo
+        removed.workspace = sample.profile.path
+        equal(routing.resolve(removed, defaultWorkspace: folder).error?.contains("重新选择"), true)
+        let collect = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [], dryRun: true)
+        equal(collect.previewIssue, nil)
+        try store.update {
+            for i in $0.agents.indices { $0.agents[i].enabled = true }
+        }
+        let script = sample.profile.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
+        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+        import json, sys
+        with open(__file__ + ".calls", "a") as log:
+            log.write(sys.stdin.read().splitlines()[0] + "\\n")
+        print(json.dumps({"ok":True, "thread_id":"\(sample.codex)", "queued_in_ui":True, "delivered":True, "via":"desktop_queue"}))
+        """.utf8).write(to: script)
+        var input = BoardPinInput()
+        input.title = "只派一次"
+        input.route = solo
+        let pin = try board.add(input)
+        let pending: BoardPendingDispatch
+        do {
+            _ = try await dispatch.dispatchExecuteVerified(pin: pin, userNote: "保留意见")
+            preconditionFailure("Queued message treated as delivered")
+        } catch let waiting as BoardPendingDispatch { pending = waiting }
+        equal(pending.target.plan.conversationID, sample.codex)
+        equal(try board.pin(id: pin.id)?.awaitingReceipt, true)
+        try store.update { $0.monitor.dispatchAgentID = "antigravity" }
+        do {
+            _ = try await dispatch.dispatchExecuteVerified(pin: pin)
+            preconditionFailure("Queued task was resent")
+        } catch let waiting as BoardPendingDispatch {
+            equal(waiting.taskID, pending.taskID)
+            equal(waiting.target.plan, pending.target.plan)
+        }
+        try sample.database(".codex/thread_history_1.sqlite", """
+            INSERT INTO thread_items VALUES('\(sample.codex)','userMessage',7,'{"content":[{"text":"Meridian 任务 ID：\(pending.taskID)。"}]}');
+            """)
+        let result = try await dispatch.dispatchExecuteVerified(pin: pin)
+        equal([result.taskID, result.conversationID], [pending.taskID, sample.codex])
+        equal(try board.pin(id: pin.id)?.userNote, "保留意见")
+        equal(try board.pin(id: pin.id)?.status, .active)
+        let calls = try String(contentsOf: script.appendingPathExtension("calls"), encoding: .utf8)
+        equal(calls.split(separator: "\n").count, 1)
     }
 }

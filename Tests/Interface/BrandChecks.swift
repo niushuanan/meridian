@@ -122,6 +122,12 @@ import SwiftUI
         try geometry()
         try emblem()
         try require(BrandLogos.allCases.count == 20, "Expected all 20 brand marks")
+        try require(Page.allCases.count == 7, "Missing navigation artwork")
+        let mappings: [(String, BrandLogos)] = [("OpenCode", .openCode), ("DeepSeek", .deepSeek),
+                                                ("Claude Code", .claudeCode), ("DSH", .fish)]
+        for (key, expected) in mappings {
+            try require(BrandLogos.resolve(key) == expected, "Missing official logo for \(key)")
+        }
         for page in Page.allCases {
             func navigation(_ selected: Bool) throws -> [Pixel] {
                 let icon = NavIcon(page: page, selected: selected).frame(width: 16, height: 16)
@@ -139,7 +145,7 @@ import SwiftUI
             let plain = try navigation(false), active = try navigation(true)
             try require(zip(plain, active).filter { $0 != $1 }.count > 50, "No selected state for \(page)")
         }
-        print("PASS NavIcon · six vector glyphs × two states at 32×32 pixels")
+        print("PASS NavIcon · \(Page.allCases.count) vector glyphs × two states at 32×32 pixels")
         let orb = BrandArt.image("ai-orb").representations.first
         try require(orb?.pixelsWide == 128 && orb?.pixelsHigh == 128, "Missing ai-orb")
         try require(TokenSource.clients.compactMap(BrandLogos.client).count == 8 &&

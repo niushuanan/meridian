@@ -14,7 +14,7 @@ package struct HarnessModel: Equatable, Identifiable, Sendable {
 }
 
 package struct HarnessSession: Sendable {
-    package let id: String
+    package internal(set) var id: String
     package var models = [HarnessModel]()
     package var model: HarnessModel = .neon
     package var efforts = [String]()
@@ -30,7 +30,7 @@ package struct HarnessSession: Sendable {
             case "model":
                 for value in choices {
                     let key = value.text("value"), name = value.text("name")
-                    let provider = key.hasPrefix("claude") ? "Claude" : "Gemini"
+                    let provider = value["provider"] as? String ?? (key.hasPrefix("claude") ? "Claude" : key.hasPrefix("gemini") ? "Gemini" : "")
                     let entry = HarnessModel(id: key, provider: provider, model: name.isEmpty ? key : name)
                     models.append(entry)
                     if key == current { model = entry }

@@ -1,6 +1,21 @@
 import Foundation
 import Instrument
 
+extension BoardRoutePlan {
+    package func targeting(_ config: WorkbenchConfig, defaultWorkspace: String) -> Self {
+        var next = self
+        let client = config.dispatchAgent?.id
+        if let agentID, !agentID.isEmpty, agentID != client {
+            next.conversationID = ""
+            next.conversationTitle = ""
+        }
+        next.agentID = client
+        if next.workspace.isEmpty { next.workspace = defaultWorkspace }
+        if next.collab.rawValue.isEmpty { next.collab = .preferred(config) }
+        return next
+    }
+}
+
 package struct BoardRouteOption: Identifiable, Equatable, Sendable {
     package let plan: BoardRoutePlan
     package let projectName, summary: String
@@ -16,9 +31,12 @@ package struct BoardRouteOption: Identifiable, Equatable, Sendable {
 }
 
 package struct BoardResolvedRoute: Equatable, Sendable {
-    package let plan: BoardRoutePlan
+    package var plan: BoardRoutePlan
     package let fellBackToNew: Bool
     package let error: String?
+    var agent: AgentProfile?
+    var instructions = ""
+    var projectName = ""
     package var action: String { plan.isNewConversation ? "new" : "send" }
 }
 
@@ -34,55 +52,91 @@ package struct BoardRouting: Sendable {
 
     package func options() throws -> [BoardRouteOption] {
         // RouterCatalog already reads RouterScope.read(profile) before exposing any conversations.
+        let config = try ConfigStore(profile: profile).load()
+        guard let client = config.dispatchAgent?.client else { return [] }
         let catalog = try RouterCatalog(profile: profile)
-        let folders = catalog.scope.folders.filter { $0.client == .antigravity && $0.enabled && available($0.path) }
+        let folders = catalog.scope.folders.filter { $0.client == client && $0.enabled && available($0.path) }
         guard !folders.isEmpty else { return [] }
         let scope = RouterScope(folders: folders)
         let map = try RouterMap(profile: profile).read(scope)
         let factory = FactoryLedger(root: profile.appending(path: "Library/Application Support/BigBrother"))
-        let active = try factory.active().filter { $0.client == .antigravity }
+        let active = try factory.active().filter { $0.client == client }
         var options = [BoardRouteOption]()
         for hit in catalog.hits {
             let row = hit.candidate
-            guard row.client == .antigravity, scope.allows(.antigravity, row.folderPath) else { continue }
+            guard row.client == client, scope.allows(client, row.folderPath) else { continue }
             if !row.isNew, !row.active, !active.contains(where: { $0.source.conversation == row.conversationId }) { continue }
             let alias = scope.alias(row)
             let plan = BoardRoutePlan(workspace: row.folderPath, projectID: row.projectId, conversationID: row.conversationId,
-                                      conversationTitle: row.isNew ? "" : row.summaryText)
+                                      conversationTitle: row.isNew ? "" : row.summaryText, collab: .preferred(config), agentID: client.rawValue)
             let record = map.records[row.key]
             let summary = record?.path == row.folderPath ? record?.summary?.headline : nil
-            options.append(BoardRouteOption(plan: plan, projectName: alias.isEmpty ? WorkProject(row.folderName).displayName : alias, summary: summary ?? ""))
+            let name = alias.isEmpty ? projectName(row.folderPath, config) : alias
+            options.append(BoardRouteOption(plan: plan, projectName: name, summary: summary ?? ""))
         }
         return options
     }
 
-    package func resolve(_ plan: BoardRoutePlan, defaultWorkspace: String) -> BoardResolvedRoute {
+    private func projectName(_ path: String, _ config: WorkbenchConfig) -> String {
+        WorkProject.assigned(path, in: config, profile: profile) ?? WorkProject(path, rules: config.projects).displayName
+    }
+
+    package func resolve(_ plan: BoardRoutePlan, defaultWorkspace: String, collect: Bool = false) -> BoardResolvedRoute {
         let raw = plan.workspace.isEmpty ? defaultWorkspace : plan.workspace
-        let absolute = raw.hasPrefix("~/") ? profile.path + raw.dropFirst() : raw
-        let path = (absolute as NSString).standardizingPath
+        let path = (ConfigDetect.expand(raw, profile: profile) as NSString).standardizingPath
         var target = BoardRoutePlan(workspace: path, collab: plan.collab)
         func unavailable(_ reason: String) -> BoardResolvedRoute {
-            BoardResolvedRoute(plan: target, fellBackToNew: false, error: reason)
+            BoardResolvedRoute(plan: target, fellBackToNew: false, error: reason, projectName: WorkProject(path).displayName)
         }
         guard available(path) else { return unavailable("找不到项目目录，请重新选择。") }
         let catalog: RouterCatalog
-        do { catalog = try RouterCatalog(profile: profile) }
+        let config: WorkbenchConfig
+        do {
+            if collect, let saved = try ConfigFile(profile: profile).read() { config = saved }
+            else { config = try ConfigStore(profile: profile).load() }
+            catalog = try RouterCatalog(profile: profile)
+        }
         catch { return unavailable(error.localizedDescription) }
-        guard catalog.scope.allows(.antigravity, path) else {
-            return unavailable("该目录不在 Antigravity 路由范围内，请重新选择。")
+        guard let client = config.dispatchAgent?.client else {
+            return unavailable("请重新选择接收任务的 Agent 和项目。")
+        }
+        let plan = plan.targeting(config, defaultWorkspace: defaultWorkspace)
+        target.agentID = client.rawValue
+        target.collab = collect ? .init(rawValue: "") : plan.collab
+        guard catalog.scope.allows(client, path) else {
+            return unavailable("该目录不在当前路由范围内，请重新选择。")
         }
         // A stored summary is never proof that the conversation still exists.
-        let matches = catalog.hits.lazy.map(\.candidate).filter { $0.client == .antigravity && $0.folderPath == path }
+        let matches = catalog.hits.lazy.map(\.candidate).filter { $0.client == client && $0.folderPath == path }
         if !plan.isNewConversation, let conversation = matches.first(where: { $0.conversationId == plan.conversationID }) {
             target.projectID = conversation.projectId
             target.conversationID = conversation.conversationId
             target.conversationTitle = conversation.summaryText
         } else {
             guard let project = matches.first(where: { $0.isNew }) else {
-                return unavailable("找不到该目录对应的 Antigravity 项目，请先在桌面端打开项目。")
+                return unavailable("找不到该目录对应的项目，请检查路由设置。")
             }
             target.projectID = project.projectId
         }
-        return BoardResolvedRoute(plan: target, fellBackToNew: !plan.isNewConversation && target.isNewConversation, error: nil)
+        if collect {
+            return BoardResolvedRoute(plan: target, fellBackToNew: false, error: nil,
+                                      agent: config.dispatchAgent, projectName: projectName(path, config))
+        }
+        let loop = config.collaboration.loops.first { $0.id == target.collab.rawValue }
+        if !target.collab.rawValue.isEmpty && loop == nil { return unavailable("该协作流程已移除，请重新选择。") }
+        var instructions = [loop?.name ?? "按任务需要自由协作。"]
+        for step in loop?.steps ?? [] {
+            guard let agent = config.agent(step.agentID), agent.enabled else {
+                let name = config.agent(step.agentID)?.name ?? step.agentID
+                return unavailable("「\(loop?.name ?? "")」中的 \(name) 已停用或移除，请更换协作流程或启用该 Agent。")
+            }
+            var line = "\(step.id) · \(agent.name) · --stage \(step.stageID) · \(step.action)"
+            if step.freshSession { line += "，另开新对话" }
+            if let back = step.onRejectStepID { line += "，驳回时返回 \(back)，最多返工 \(step.maxReworks) 次" }
+            instructions.append(line)
+        }
+        return BoardResolvedRoute(plan: target, fellBackToNew: !plan.isNewConversation && target.isNewConversation,
+                                  error: nil, agent: config.dispatchAgent, instructions: instructions.joined(separator: "\n"),
+                                  projectName: projectName(path, config))
     }
 }

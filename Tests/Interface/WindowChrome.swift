@@ -43,7 +43,7 @@ extension InterfaceChecks {
             try await Capture.settle(window)
             try require(window.frame.size == size && window.minSize == DashboardWindow.compact,
                         "Toolbar changed window size \(window.frame.size) or minimum \(window.minSize)")
-            for page in Page.allCases {
+            for page in model.visiblePrimaryPages {
                 try await Capture.click(window, "page-\(page.rawValue)")
                 try require(model.page == page && !model.sidebarCollapsed, "Sidebar missed \(page)")
                 try checkHeader(window, collapsed: false)
@@ -54,9 +54,17 @@ extension InterfaceChecks {
                     try require(model.token.range == 2 && model.token.filtersOpen, "Title bar intercepted token controls")
                     model.token.reset()
                 }
+                if page == .accounts && size == DashboardWindow.standard {
+                    try Screens.accountMarks(Capture.raster(root), "02-codex-accounts")
+                }
                 if page == .board { try await shot("02a-board-expanded") }
                 if page == .pipeline { try await shot("02-pipeline-expanded") }
             }
+            try await Capture.click(window, "sidebar-settings")
+            try require(model.page == .settings && !model.sidebarCollapsed, "Footer settings control missed settings")
+            try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+            try await shortcut(",", 43)
+            try require(model.page == .settings, "⌘, did not open settings")
             try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
             try await clickTop("sidebar-toggle")
             try require(model.sidebarCollapsed && Capture.frame(window, "sidebar-name") == nil,
@@ -70,22 +78,27 @@ extension InterfaceChecks {
             try await clickTop("交付总览")
             try require(model.delivery.tab == .factory, "Overview missed the upper half of the tab")
             try await shot("03-overview-collapsed")
-            for next in [Page.memory, .accounts, .token, .pipeline] {
+            let pages = model.visiblePrimaryPages + [.settings]
+            for next in [Page.memory, .accounts, .token, .pipeline, .settings] {
+                guard let index = pages.firstIndex(of: next) else { throw Problem("Missing page in the switcher") }
                 let title = try headerFrame(window, "page-switcher")
                 try await clickTop("page-switcher")
                 guard let list = SelectSurface.current(in: window)?.optionsRect else {
                     throw Problem("No page list on \(model.page) at \(size), key=\(window.isKeyWindow)")
                 }
                 try require(list.minX == title.minX && list.minY >= Theme.headerHeight && list.maxX <= size.width &&
-                            list.height == CGFloat(Page.allCases.count) * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
+                            list.height == CGFloat(pages.count) * SelectMetrics.row + 12, "\(model.page) switcher detached or clipped · \(list) from \(title)")
                 if next == .memory { try await shot("05-page-switcher") }
-                let y = list.minY + 6 + (CGFloat(next.shortcut - 1) + 0.5) * SelectMetrics.row
+                let y = list.minY + 6 + (CGFloat(index) + 0.5) * SelectMetrics.row
                 try await Capture.click(window, x: list.midX, y: y)
                 try require(model.page == next && model.sidebarCollapsed && SelectSurface.current(in: window) == nil,
                             "Selecting \(next) changed the sidebar or left the list open")
-                try checkHeader(window, collapsed: true)
+                if next != .settings { try checkHeader(window, collapsed: true) }
                 if next == .memory { try await shot("04-memory-collapsed") }
             }
+            guard let pipeline = model.visiblePrimaryPages.firstIndex(of: .pipeline) else { throw Problem("Pipeline is hidden") }
+            try await shortcut(String(pipeline + 1), 18)
+            try require(model.page == .pipeline, "A business shortcut could not leave settings")
             try await clickTop("搜索或提问")
             try require(model.commands.visible && window.firstResponder is NSTextView, "Search did not focus the command bar")
             try await shortcut("\u{1B}", 53, command: false)
@@ -99,7 +112,7 @@ extension InterfaceChecks {
             try await clickTop("sidebar-toggle")
             try require(!model.sidebarCollapsed && model.delivery.tab == .factory, "Handle did not restore the overview")
             try checkHeader(window, collapsed: false)
-            print("PASS Chrome · \(size) · 44pt / 22pt · six pages, search, switcher, both toggle paths, full timeline")
+            print("PASS Chrome · \(size) · 44pt / 22pt · \(pages.count) pages, search, switcher, both toggle paths, full timeline")
         }
 
         // Keep the decision card and today's completed row in view together at 960×640.
@@ -154,16 +167,25 @@ extension InterfaceChecks {
     private func checkSidebarPreference() throws {
         let suite = UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
-        defer { prefs.removePersistentDomain(forName: suite) }
+        let store = ConfigStore(profile: URL.currentDirectory().appending(path: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: store.profile) }
         func reopen() -> Workspace {
-            Workspace(profile: nil, root: FileManager.default.temporaryDirectory, preferences: prefs)
+            Workspace(profile: store.profile, root: store.root, preferences: prefs)
         }
+        try store.update { $0.home = "settings" }
+        prefs.set("旧助手", forKey: "agentDisplayName")
         reopen().sidebarCollapsed = true
+        try require(try store.load().agentDisplayName == "旧助手" && prefs.object(forKey: "agentDisplayName") == nil,
+                    "未将旧名称一次性迁入配置")
         let sample = Workspace(profile: nil, root: nil, preferences: prefs)
         try require(!sample.sidebarCollapsed && reopen().sidebarCollapsed, "Preferences missing or leaking into sample")
         reopen().sidebarCollapsed = false
         try require(!reopen().sidebarCollapsed, "Expanded state did not persist")
         let live = reopen()
+        try require(live.page == .settings && !live.visiblePrimaryPages.isEmpty, "设置首页被侧栏覆盖")
+        try store.apply(Data(#"{"agentDisplayName":"我的助手"}"#.utf8))
+        live.config.reload()
+        try require(live.title(for: .agent) == "我的助手", "CLI 改名未同步")
         live.agentNameDraft = "  小助手  "
         live.saveAgentName()
         sample.agentNameDraft = String(repeating: "云", count: 24)

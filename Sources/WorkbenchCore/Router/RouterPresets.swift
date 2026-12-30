@@ -1,29 +1,9 @@
 import Foundation
 import Instrument
 
-package struct RouterPreset: Decodable, Equatable, Sendable, Identifiable {
-    package let id: String
-    package let name: String
-    package let icon: String
-    package let summary: String
-    package let routingHint: String
-    package let folderMatch: [String]
-    package let preferredClient: String?
-    package let suffix: String
-    package let codexSpeedTier: String?
-    package let codexPersistent: Bool
+package typealias RouterPreset = RoutingConfig.Preset
 
-    package var speedLabel: String? {
-        let fast = codexSpeedTier == "fast" || codexSpeedTier == "priority"
-        if fast && codexPersistent { return "Fast + Persistent" }
-        if fast { return "Fast" }
-        return codexPersistent ? "Persistent" : nil
-    }
-
-    package var scopeLabel: String {
-        folderMatch.isEmpty ? "全部目录" : "仅 " + folderMatch.joined(separator: " / ")
-    }
-
+extension RouterPreset {
     package func matches(_ candidate: RouterCandidate?) -> Bool {
         if folderMatch.isEmpty { return true }
         guard let candidate else { return false }
@@ -32,24 +12,6 @@ package struct RouterPreset: Decodable, Equatable, Sendable, Identifiable {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return !token.isEmpty && (path.hasSuffix("/" + token) || path == token)
         }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, name, icon, summary, routingHint, folderMatch, preferredClient, suffix, codexSpeedTier, codexPersistent
-    }
-
-    package init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
-        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "workflow"
-        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
-        routingHint = try c.decodeIfPresent(String.self, forKey: .routingHint) ?? ""
-        folderMatch = try c.decodeIfPresent([String].self, forKey: .folderMatch) ?? []
-        preferredClient = try c.decodeIfPresent(String.self, forKey: .preferredClient)
-        suffix = try c.decode(String.self, forKey: .suffix)
-        codexSpeedTier = try c.decodeIfPresent(String.self, forKey: .codexSpeedTier)
-        codexPersistent = try c.decodeIfPresent(Bool.self, forKey: .codexPersistent) ?? false
     }
 }
 
@@ -61,26 +23,14 @@ package struct RouterPresetStore: Sendable {
         file = root?.appending(path: Self.relative)
     }
 
-    // Previews read the seed directly. An empty or invalid user file never restores a workflow.
+    // The packaged v8 presets are for migration and previews only.
     package func load() throws -> [RouterPreset] {
-        let data: Data
         if let file {
-            if !file.exists {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                    withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try packagedData(Self.relative).write(to: file, options: .withoutOverwriting)
-                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-            }
-            data = try Data(contentsOf: file)
-        } else {
-            data = try packagedData(Self.relative)
+            let root = file.deletingLastPathComponent().deletingLastPathComponent()
+            if let config = try ConfigFile(root: root).read() { return config.routing.presets }
+            return file.exists ? try file.decode([RouterPreset].self) : []
         }
-        let presets = try JSONDecoder().decode([RouterPreset].self, from: data)
-        for (index, item) in presets.enumerated() {
-            guard !item.id.isEmpty, !item.name.isEmpty, !presets[..<index].contains(where: { $0.id == item.id })
-            else { throw Problem("请检查预设名称和编号，每个编号只能用一次。") }
-        }
-        return presets
+        return try JSONDecoder().decode([RouterPreset].self, from: packagedData(Self.relative))
     }
 
     package static func compose(prompt: String, preset: RouterPreset?) -> String {

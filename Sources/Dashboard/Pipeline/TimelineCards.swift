@@ -16,10 +16,10 @@ struct DecisionCard: View {
             Button { state.selected = item.id } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 10) {
-                        ClientLine(sources: item.sources, aligned: true)
+                        ClientLine(sources: item.sources, agents: state.agents, aligned: true)
                         WorkListTitle(item: item)
                         Spacer(minLength: 0)
-                        StageCaption(stage: event.stage)
+                        StageCaption(stage: event.stage, workflow: state.workflow)
                         Text("\(event.progress)%").ui(13, .semibold, item.state.ink).fixedSize()
                             .contentTransition(reduced ? .identity : .numericText())
                             .animation(reduced ? nil : FactoryStyle.motion, value: event.progress)
@@ -77,7 +77,7 @@ struct WorkRow: View {
         return HStack(spacing: 13) {
             Button { state.selected = item.id } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    ClientLine(sources: item.sources, live: item.state == .working, aligned: true)
+                    ClientLine(sources: item.sources, agents: state.agents, live: item.state == .working, aligned: true)
                     VStack(alignment: .leading, spacing: 6) {
                         WorkListTitle(item: item).frame(minHeight: 20)
                         Text(event.note).ui(12, .regular, Theme.control).lineLimit(2).lineSpacing(2).help(event.note)
@@ -91,7 +91,7 @@ struct WorkRow: View {
                 ConversationButtons(state: state, sources: item.sources,
                                     style: item.sources.count > 1 ? .compact : .standard, key: "queue-" + item.id)
                 HStack(spacing: 7) {
-                    StageCaption(stage: event.stage)
+                    StageCaption(stage: event.stage, workflow: state.workflow)
                     if done { Text(FactoryStyle.ago(event.date, now: state.now)).ui(11, .regular, Theme.muted) }
                     else { FinishButton(state: state, item: item) }
                 }

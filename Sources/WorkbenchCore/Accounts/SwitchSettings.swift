@@ -38,7 +38,7 @@ package struct SwitchSettings: Codable, Equatable, Sendable {
 
     package func preferredRelay(in routes: [RelayCard], excluding active: String? = nil) -> RelayCard? {
         let direct = routes.filter { !$0.needsProxy && $0.id != active }
-        return direct.first { $0.id == preferredRelayID } ?? direct.first { $0.name == "Limix" } ?? direct.first
+        return direct.first { $0.id == preferredRelayID } ?? direct.first
     }
 }
 

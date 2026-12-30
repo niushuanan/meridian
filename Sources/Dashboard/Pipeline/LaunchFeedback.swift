@@ -11,30 +11,30 @@ struct LaunchFeedback: Identifiable {
     let failed: Bool
     var permission = false
 
-    init(_ source: WorkSource, result: ConversationResult) {
+    init(_ source: WorkSource, agent: AgentProfile, result: ConversationResult) {
         client = source.client
         failed = false
         switch result {
         case .opened:
-            title = client == .antigravity ? "已直达 Antigravity 对话" : "已在 Codex 打开线程"
+            title = "已打开 \(agent.name) 对话"
             detail = source.searchText
         case .needsAccessibility:
             permission = true
             title = AntigravityTarget(source).copiesID ? "已复制会话 ID" : "已复制对话标题"
-            detail = "在 Antigravity 按 ⌘K 粘贴即可。开启辅助功能权限后，可一步直达具体对话。"
+            detail = "在 \(agent.name) 按 ⌘K 粘贴即可。开启辅助功能权限后，可一步直达具体对话。"
         case .terminal:
-            title = "已在终端打开 agy"
+            title = "已在终端打开 \(agent.name)"
             detail = "已带上这次的会话 ID。"
         case .copied:
             title = "已复制会话 ID"
-            detail = client.name
+            detail = agent.name
         }
     }
 
-    init(_ source: WorkSource, failure: String) {
+    init(_ source: WorkSource, agent: AgentProfile, failure: String) {
         client = source.client
         failed = true
-        title = "未能打开 \(client.name) 对话"
+        title = "未能打开 \(agent.name) 对话"
         detail = failure
     }
 
@@ -59,7 +59,7 @@ struct LaunchToast: View {
     var body: some View {
         HStack(spacing: 14) {
             Button(action: close) {
-                LaunchEmblem(client: feedback.client, rotating: animating)
+                LaunchEmblem(agent: state.agents.identity(feedback.client), rotating: animating)
             }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭提示")
             VStack(alignment: .leading, spacing: 5) {
                 Button(action: close) {

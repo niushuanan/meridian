@@ -19,7 +19,7 @@ package struct RouterScope: Codable, Equatable, Sendable {
         }
     }
 
-    package static let clients: [WorkClient] = [.antigravity, .codex]
+    package static var clients: [WorkClient] { WorkbenchConfig.current.routeAgents.map(\.client) }
     package var folders: [Folder]
 
     package init(folders: [Folder] = []) { self.folders = folders }
@@ -43,17 +43,58 @@ package struct RouterScope: Codable, Equatable, Sendable {
     }
 
     static func read(_ profile: URL) throws -> Self? {
+        if let config = try ConfigFile(profile: profile).read() {
+            return Self(folders: config.workspaces.flatMap { entry in
+                let path = ConfigDetect.expand(entry.path, profile: profile)
+                return config.routeAgents.compactMap { agent -> Folder? in
+                    if !entry.agentAliases.isEmpty && entry.agentAliases[agent.id] == nil { return nil }
+                    return Folder(agent.client, path: path, alias: entry.agentAliases[agent.id] ?? "", enabled: entry.enabled)
+                }
+            })
+        }
         let file = directory(profile).appending(path: "scope.json")
-        guard file.exists else { return nil }
-        do { return try JSONDecoder().decode(Self.self, from: Data(contentsOf: file)) }
-        catch { throw Problem("无法读取路由范围，请检查本地配置。") }
+        return file.exists ? try file.decode(Self.self) : nil
+    }
+
+    // Store independent enablement for clients sharing the same path.
+    func entries(previous: [WorkspaceEntry], projects: [ProjectRule]) -> [WorkspaceEntry] {
+        var entries = [WorkspaceEntry]()
+        for folder in folders {
+            let id = folder.client.rawValue
+            if let i = entries.firstIndex(where: { $0.path == folder.path && $0.enabled == folder.enabled }) {
+                entries[i].agentAliases[id] = folder.alias
+                continue
+            }
+            let prior = previous.first { item in
+                item.path == folder.path && (item.agentAliases.isEmpty || item.agentAliases[id] != nil)
+            }
+            let project = WorkProject(folder.name, rules: projects)
+            let projectID = projects.first { $0.id == project.key }?.id ?? ""
+            var number = entries.count + 1
+            while (previous + entries).contains(where: { $0.id == "workspace-\(number)" }) { number += 1 }
+            let reuse = prior.flatMap { item in entries.contains { $0.id == item.id } ? nil : item.id }
+            entries.append(.init(id: reuse ?? "workspace-\(number)", path: folder.path,
+                                 name: prior?.name ?? folder.name, projectID: prior?.projectID ?? projectID,
+                                 enabled: folder.enabled, agentAliases: [id: folder.alias]))
+        }
+        return entries
     }
 
     package func save(profile: URL) throws {
-        let directory = Self.directory(profile)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try PrivateFile.replace(directory.appending(path: "scope.json"), with: JSONEncoder().encode(self))
+        try ConfigStore(profile: profile).update { config in
+            let agents = config.routeAgents.map(\.id)
+            var scope = self
+            // The scope editor only displays enabled dispatchers. Retain other agents' folder assignments.
+            var previous = config.workspaces
+            for i in previous.indices {
+                let path = (ConfigDetect.expand(previous[i].path, profile: profile) as NSString).standardizingPath
+                previous[i].path = path
+                for (id, alias) in previous[i].agentAliases where !agents.contains(id) {
+                    scope.folders.append(Folder(WorkClient(rawValue: id), path: path, alias: alias, enabled: previous[i].enabled))
+                }
+            }
+            config.workspaces = scope.entries(previous: previous, projects: config.projects)
+        }
     }
 
     static func discover(_ rows: [RouterCandidate], profile: URL, saved: Self?) -> Self {
@@ -99,7 +140,7 @@ struct RouterCatalog: Sendable {
 
     init(profile: URL) throws {
         let source = ContextProbe(profile: profile)
-        let all = RouterScope.clients.flatMap { source.rows($0, .index) }
+        let all = source.agents.flatMap { source.rows($0.client, .index) }
         let scope = RouterScope.discover(all.map(\.candidate), profile: profile, saved: try RouterScope.read(profile))
         self.scope = scope
         hits = source.labeled(all.filter { scope.allows($0.candidate.client, $0.candidate.folderPath) })

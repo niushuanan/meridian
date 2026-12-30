@@ -8,6 +8,9 @@ extension Core {
         let root = Self.scratch.appending(path: UUID().uuidString)
         let ledger = FactoryLedger(root: root)
         defer { try? FileManager.default.removeItem(at: root) }
+        let initial = WorkbenchConfig.current
+        WorkbenchConfig.present(try legacyConfig(root, root: root))
+        defer { WorkbenchConfig.present(initial) }
         equal(try ledger.histories().count, 0)
         precondition(!ledger.directory.exists)
         let failed = FactoryLedger(root: root.appending(path: "first-write"))
@@ -164,12 +167,12 @@ extension Core {
         equal(WorkStage.allCases.map(\.hint), ["调研、UI 与代码", "单测与独立复审", "测试站、装包与主站", "录屏、实拍与核验",
                                             "等你确认", "东京 5 项", "串行合入与发布", "今日已收工", "汇报与日常事务"])
         for (index, stage) in WorkStage.allCases.enumerated() {
-            equal(WorkStage(input: stage.rawValue), stage)
-            equal(WorkStage(input: stage == .other ? "外轨" : "0\(index + 1)"), stage)
-            equal(WorkStage(input: labels[index]), stage)
-            equal(WorkStage(input: old[index]), stage)
+            equal(WorkflowConfig.v8.resolve(stage.rawValue), stage)
+            equal(WorkflowConfig.v8.resolve(stage == .other ? "外轨" : "0\(index + 1)"), stage)
+            equal(WorkflowConfig.v8.resolve(labels[index]), stage)
+            equal(WorkflowConfig.v8.resolve(old[index]), stage)
         }
-        equal(WorkStage(input: "CI合入"), .ci)
+        equal(WorkflowConfig.v8.resolve("CI合入"), .ci)
         equal(WorkStage.delivered.defaultProgress, 100)
         let now = Date()
         func event(_ history: [WorkEvent], _ minute: Int, _ step: String? = nil,
@@ -263,6 +266,7 @@ extension Core {
 
     private func testLegacyStages(_ request: WorkUpdate, root: URL) throws {
         let ledger = FactoryLedger(root: root)
+        try legacyConfig(root, root: root)
         var start = request
         start.id = "a"
         start.step = "改代码"
@@ -283,6 +287,7 @@ extension Core {
         equal(sqlite3_exec(db, legacy, nil, nil, nil), SQLITE_OK)
         let histories = try ledger.histories()
         equal(histories.map { $0.map(\.stage) }, [[.code, .code], [.other]])
+        equal(try ledger.latest(for: ["a"]).first?.stage, .code)
         equal(try ledger.active(), histories.compactMap(\.last).sorted(by: WorkEvent.attention))
         edit.step = nil
         edit.note = "留白已经调好了。"

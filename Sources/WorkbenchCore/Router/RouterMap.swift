@@ -18,7 +18,7 @@ struct RouterMap: Sendable {
             var contents = Contents()
             let decoder = JSONDecoder()
             try db.query("SELECT version, client, folder, data FROM rooms") { row in
-                guard let client = WorkClient(rawValue: row.text(1)), scope.allows(client, row.text(2)) else { return }
+                guard scope.allows(WorkClient(rawValue: row.text(1)), row.text(2)) else { return }
                 let record = try decoder.decode(SummaryRecord.self, from: Data(row.text(3).utf8))
                 contents.records[record.key] = record
                 contents.version = max(contents.version, row.number(0))

@@ -11,10 +11,10 @@ extension BoardState {
 
     private var dispatcher: BoardDispatcher? {
         guard let profile, let ledger else { return nil }
-        return BoardDispatcher(profile: profile, root: ledger.directory.deletingLastPathComponent())
+        return BoardDispatcher(profile: profile, root: ledger.directory.deletingLastPathComponent(), workspace: workspacePath)
     }
 
-    var inputBlocked: Bool { tool != nil || production != nil || preview != nil || editor != nil || sending }
+    var inputBlocked: Bool { workspace?.tourActive == true || tool != nil || production != nil || preview != nil || editor != nil || sending }
 
     func escape() -> Bool {
         if production != nil { production = nil }
@@ -35,10 +35,23 @@ extension BoardState {
         position += delta
     }
 
+    var collaborationChoices: [BoardCollabMode] {
+        var choices = config.collaboration.loops.map { BoardCollabMode(rawValue: $0.id) }
+        if BoardCollabMode.preferred(config).rawValue.isEmpty { choices.insert(.init(rawValue: ""), at: 0) }
+        return choices
+    }
+
+    func loopName(_ mode: BoardCollabMode) -> String {
+        config.collaboration.loops.first { $0.id == mode.rawValue }?.name ?? (mode.rawValue.isEmpty ? "自由协作" : mode.rawValue)
+    }
+
+    func receiver(_ plan: BoardRoutePlan) -> AgentProfile? {
+        if let id = plan.agentID, !id.isEmpty { return config.agents.identity(WorkClient(rawValue: id)) }
+        return config.dispatchAgent
+    }
+
     func route(for pin: BoardPin) -> BoardRoutePlan {
-        var plan = routes[pin.id] ?? pin.route
-        if plan.workspace.isEmpty { plan.workspace = workspacePath }
-        return plan
+        (routes[pin.id] ?? pin.route).targeting(config, defaultWorkspace: workspacePath)
     }
 
     func skip(_ pin: BoardPin) {
@@ -117,10 +130,12 @@ extension BoardState {
             } catch let pending as BoardPendingDispatch {
                 pendingDispatches[pin.id] = pending
                 editor = nil
-                flash(pending.localizedDescription, isError: true)
+                flash(pending.localizedDescription, isError: !pending.queued)
             } catch {
-                pendingDispatches[pin.id] = nil
-                if !note.isEmpty { editor = .note }
+                if pendingDispatches[pin.id]?.queued != true {
+                    pendingDispatches[pin.id] = nil
+                    if !note.isEmpty { editor = .note }
+                }
                 flash(error.localizedDescription, isError: true)
             }
         }
@@ -176,7 +191,6 @@ extension BoardState {
 
     func triggerCollect() {
         guard !collecting else { return }
-        refreshTargets()
         var windows = collectWindows
         let custom = customWindow.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { windows.append(custom) }

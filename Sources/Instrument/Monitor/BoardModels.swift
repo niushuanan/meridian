@@ -33,41 +33,48 @@ package enum BoardSeverity: String, Codable, Sendable, CaseIterable {
     }
 }
 
-package enum BoardCollabMode: String, Codable, Sendable, CaseIterable {
-    case agCodex = "ag-codex", agSolo = "ag-solo"
+package struct BoardCollabMode: RawRepresentable, Codable, Equatable, Sendable {
+    package let rawValue: String
+    package static let agCodex = Self(rawValue: "ag-codex")
+    package static let agSolo = Self(rawValue: "ag-solo")
 
-    package init?(rawValue: String) {
-        switch rawValue {
-        case "ag-codex", "agCodex": self = .agCodex
-        case "ag-solo", "agSolo": self = .agSolo
-        default: return nil
-        }
+    package init(rawValue: String) {
+        self.rawValue = rawValue == "agCodex" ? "ag-codex" : rawValue == "agSolo" ? "ag-solo" : rawValue
+    }
+
+    package static func preferred(_ config: WorkbenchConfig) -> Self {
+        let id = config.monitor.defaultLoopID
+        return Self(rawValue: !id.isEmpty ? id : config.collaboration.mode == .loop ? config.collaboration.defaultLoopID : "")
+    }
+
+    package static var allCases: [Self] {
+        let loops = WorkbenchConfig.current.collaboration.loops
+        return loops.isEmpty ? [Self(rawValue: "")] : loops.map { Self(rawValue: $0.id) }
     }
 
     package var label: String {
-        switch self {
-        case .agCodex: "AG + Codex 规范研发流"
-        case .agSolo: "Antigravity 独立执行"
-        }
+        WorkbenchConfig.current.collaboration.loops.first { $0.id == rawValue }?.name ?? (rawValue.isEmpty ? "自由协作" : rawValue)
     }
 }
 
 package struct BoardRoutePlan: Codable, Equatable, Sendable {
     package var workspace, projectID, conversationID, conversationTitle: String
+    package var agentID: String?
     package var collab: BoardCollabMode
     package var isNewConversation: Bool { conversationID.isEmpty }
 
     package init(workspace: String = "", projectID: String = "", conversationID: String = "",
-                 conversationTitle: String = "", collab: BoardCollabMode = .agCodex) {
+                 conversationTitle: String = "", collab: BoardCollabMode = .preferred(.current), agentID: String? = nil) {
         self.workspace = workspace
         self.projectID = projectID
         self.conversationID = conversationID
         self.conversationTitle = conversationTitle
         self.collab = collab
+        self.agentID = agentID
     }
 
     package var record: [String: Any] {
-        ["workspace": workspace, "projectID": projectID, "conversationID": conversationID,
+        ["agentID": agentID ?? "", "workspace": workspace, "projectID": projectID, "conversationID": conversationID,
          "conversationTitle": conversationTitle, "collab": collab.rawValue, "isNewConversation": isNewConversation]
     }
 }
@@ -111,6 +118,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var status: BoardPinStatus
     package var declinedReason, userNote: String
     package var linkedTaskID, conversationID: String
+    package var awaitingReceipt: Bool { status == .unread && !linkedTaskID.isEmpty && !conversationID.isEmpty }
     package var severity: BoardSeverity
     package var issueKey, firstDay: String
     package var verifiedDay = ""
@@ -270,9 +278,9 @@ package struct BoardPinInput: Sendable {
 }
 
 package enum BoardClock {
-    package static let zone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+    package static var zone: TimeZone { WorkbenchConfig.current.monitor.zone }
 
-    package static func dayKey(_ date: Date = Date()) -> String {
+    package static func dayKey(_ date: Date = Date(), zone: TimeZone = zone) -> String {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = zone
         let c = cal.dateComponents([.year, .month, .day], from: date)

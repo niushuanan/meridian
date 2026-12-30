@@ -53,6 +53,11 @@ struct BoardView: View {
             }
         }
         .background(Theme.canvas)
+        .onChange(of: workspace.config.value, initial: true) {
+            state.workspace = workspace
+            state.configure(workspace.config.value)
+            workspace.delivery.configure(workspace.config.value)
+        }
     }
 
     @ViewBuilder private func content(_ entries: [BoardPinEntry], finished: Bool, width: CGFloat) -> some View {
@@ -94,7 +99,7 @@ struct BoardView: View {
         var parts = [state.selectedDay.map { BoardClock.shortLabel($0, today: "") } ?? "近 7 天"]
         if let run, run.status == "done", state.selectedDay != nil {
             var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = BoardClock.zone
+            calendar.timeZone = state.config.monitor.zone
             let time = calendar.dateComponents([.hour, .minute], from: run.finishedAt ?? run.startedAt)
             parts.append(String(format: "%02d:%02d 巡检完成", time.hour ?? 0, time.minute ?? 0))
         }

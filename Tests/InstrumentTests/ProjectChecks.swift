@@ -23,6 +23,7 @@ extension Core {
         equal(website.key, "limix官网")
         precondition(website.matches("limix-官网") && !website.matches("Limix"))
 
+        try legacyConfig(root, root: root)
         let ledger = FactoryLedger(root: root)
         var first = request
         for name in [" \t", "/", ".git", "---"] {

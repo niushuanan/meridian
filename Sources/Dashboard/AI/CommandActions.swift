@@ -23,14 +23,15 @@ extension Workspace {
     }
 
     var choices: [Command] {
-        let standby = accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty }
+        let pages = visiblePrimaryPages
+        let standby = pages.contains(.accounts) ? accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty } : []
         let today = Command(action: .today, title: "打开今日 Token 预测明细")
         let digest = Command(action: .digest, title: "查看工作总结")
         if commands.answer != nil {
             var list = [Command]()
             let action = commands.recommendation
             if let card = standby.first(where: { "account:" + $0.id == action }) { list.append(switchCommand(card)) }
-            if action.hasPrefix("work:") {
+            if pages.contains(.pipeline), action.hasPrefix("work:") {
                 let id = action.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !id.isEmpty {
                     let title = delivery.activeEntries.first { $0.taskID == id }?.title ??
@@ -49,28 +50,41 @@ extension Workspace {
                     next = .init(action: .page(.pipeline), title: "查看交付流水线")
                 default: continue
                 }
+                if case .page(let page) = next.action, !pages.contains(page) { continue }
+                if next.action == .today && !pages.contains(.token) { continue }
+                if next.action == .digest && !pages.contains(.pipeline) { continue }
                 if !list.contains(where: { $0.action == next.action }) { list.append(next) }
             }
             return list
         }
-        var items = Page.allCases.map { page in
-            Command(action: .page(page), title: "打开" + title(for: page), shortcut: "⌘\(page.shortcut)")
+        var items = pages.enumerated().map { index, page in
+            Command(action: .page(page), title: "打开" + title(for: page), shortcut: "⌘\(index + 1)")
         }
+        let settings = Command(action: .page(.settings), title: "打开系统设置", shortcut: "⌘,")
+        items.append(settings)
         items += standby.map(switchCommand)
-        items += delivery.activeEntries.map { lane in
-            Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
+        if pages.contains(.pipeline) {
+            items += delivery.activeEntries.map { lane in
+                Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
+            }
         }
-        items += [today, digest]
+        if pages.contains(.token) { items.append(today) }
+        if pages.contains(.pipeline) { items.append(digest) }
         let term = commands.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return items }
         let words = term.split(whereSeparator: \.isWhitespace)
         var matches = items.filter { item in
             let text: String
-            if case .account = item.action { text = "切号 切换账号 Codex " + item.title }
+            if case .account = item.action { text = "切号 切换账号 " + title(for: .accounts) + " " + item.title }
             else { text = item.title }
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
-        matches.append(.init(action: .ask, title: commands.issue.isEmpty ? "由 Antigravity 查证" : "重新提问"))
+        if let provider = config.value.runtime.provider(for: .interactive) {
+            let label = commands.issue.isEmpty ? "由 \(provider.name) 查证" : "重新提问"
+            matches.append(.init(action: .ask, title: label))
+        } else if !matches.contains(where: { $0.action == settings.action }) {
+            matches.append(.init(action: settings.action, title: "在系统设置中选择 AI 基座"))
+        }
         return matches
     }
 

@@ -6,6 +6,8 @@ import AppKit
 extension InterfaceChecks {
     func testPresetPicker(_ work: URL) async throws {
         let model = Workspace(profile: nil, root: work.appending(path: "router-sample"), now: Scenes.now)
+        model.config.save { $0 = Scenes.legacyConfig }
+        model.agent.configure(model.config.value)
         model.navigate(.agent)
         let agent = model.agent
         let controller = DashboardWindow(model, size: Capture.wide)
@@ -229,7 +231,36 @@ extension InterfaceChecks {
         await bridge.shutdown()
         let seen = try String(contentsOf: bridge.workspace.appending(path: "routes"), encoding: .utf8)
         try require(seen == final + "\n", "Routing used stale text or ran after a manual selection")
+        try await checkTextDictation(work, audio)
         print("PASS Agent · scoped preset, edit fallback, listening scope, pinned destination, partial rollback, shared M4A and typing takeover")
+    }
+
+    private func checkTextDictation(_ work: URL, _ audio: VoiceAudio) async throws {
+        let store = ConfigStore(profile: work.appending(path: "dictation"))
+        let reply = #"{"candidates":[{"client":"codex","action":"new","folderPath":"/notes"}],"recommendedTitle":"语音路由"}"#
+        try store.update {
+            $0.agents = WorkClient.builtins
+            $0.runtime.providers = [
+                .init(id: "polish", name: "润色", driver: .cli, command: ["/usr/bin/sed", "-n", "$s/原话/整理后/p"]),
+                .init(id: "route", name: "路由", driver: .cli, command: ["/usr/bin/awk", "END {if ($0 == \"原话\") print \"\(reply.replacingOccurrences(of: "\"", with: "\\\""))\"}"])
+            ]
+            $0.runtime.defaultProvider = "polish"
+            $0.runtime.bindings.route = "route"
+        }
+        let bridge = HarnessBridge(home: store.profile)
+        let state = AgentState(profile: store.profile, root: store.root, client: bridge, preferences: nil)
+        defer { state.stop() }
+        state.stage = .composing
+        state.snapshot = Task { ContextSnapshot(candidates: [.init(client: .codex, folderPath: "/notes")], profile: store.profile) }
+        state.promptBusy = true
+        state.routeBusy = true
+        var calls = 0
+        state.process(audio) { _, _ in calls += 1; return "原话" }
+        await state.polishing?.value
+        await state.locating?.value
+        try require(calls == 1 && state.prompt == "整理后" && state.title == "语音路由" && state.canSend,
+                    "文字基座未收到同一份本地转写正文 \(state.issue)")
+        await bridge.shutdown()
     }
 
     func testScopeEditing() async throws {

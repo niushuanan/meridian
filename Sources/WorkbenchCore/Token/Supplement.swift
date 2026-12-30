@@ -136,6 +136,7 @@ package actor LedgerFeed {
     private var history: LedgerAnalytics?
     private var stamps = [FileStamp?]()
     private var previousRoot: URL?
+    private var previousSources: [String]?
 
     package init(base: URL = home, source: TokenSource? = nil) {
         self.base = base
@@ -144,43 +145,42 @@ package actor LedgerFeed {
 
     package func load(root: URL = LedgerPulse.root, force: Bool = false, now: Date = Date(),
                       includeTail: Bool = true, captured: TokenSnapshot? = nil) async throws -> LedgerAnalytics {
+        let sources = try ConfigFile(root: root).read()?.usage.sources ?? UsageConfig.available(in: base)
+        let useDSH = sources.contains("dsh")
+        let force = force || previousSources != sources || root != previousRoot
+        let binary = root.appending(path: "history.bin")
         let lockedURL = base.appending(path: ".codex/tokscale-token-report/locked-history.json")
         let hoursURL = base.appending(path: ".dsh/token-overview/hourly-history.json")
-        let catalogs = Pricing.files(base)
-        let current = [FileStamp(lockedURL), FileStamp(hoursURL)] + catalogs.primaryStamps
-            + catalogs.fallback.map(FileStamp.init)
-        let refresh = force || current != stamps || root != previousRoot || history == nil
-        let locked = refresh && lockedURL.exists ? try lockedURL.decode(Locked.self) : nil
+        let catalogs = Pricing.files(base, includeDSH: useDSH)
+        let inputs = useDSH ? [FileStamp(lockedURL), FileStamp(hoursURL)] : [FileStamp(binary)]
+        let current = inputs + catalogs.primaryStamps + catalogs.fallback.map(FileStamp.init)
+        let refresh = force || current != stamps || history == nil
+        let locked = refresh && useDSH && lockedURL.exists ? try lockedURL.decode(Locked.self) : nil
         if refresh && locked == nil {
-            let bytes = try Data(contentsOf: root.appending(path: "history.bin"), options: .alwaysMapped)
+            let bytes = try binary.exists ? Data(contentsOf: binary, options: .alwaysMapped) : History.empty()
             history = try LedgerAnalytics(History(bytes), pricing: Pricing.read(base, sources: catalogs))
         }
-        guard let through = locked?.lockedThrough ?? history?.lockedThrough else { throw Problem("账本尚未准备好") }
-        // Once we know the boundary, the live request and closed history are independent.
-        @Sendable func observe() async throws -> TokenSnapshot {
-            if let captured {
-                try require(captured.lockedThrough == through, "锁定日期已更新，请重新对账。")
-                return captured
-            }
-            return try await source.snapshot(root: root, after: through, now: now, force: force)
-        }
-        async let live = observe()
+        let through = locked?.lockedThrough ?? history?.lockedThrough ?? ""
+        // Never start a loopback request or open an external report for a local-only ledger.
+        async let live = useDSH && captured == nil ? source.snapshot(root: root, after: through, now: now, force: force) : nil
         if let locked {
             let cache = LedgerCache<SeasonalHistory>(base.ledgerCache.appending(path: "weights.json"),
-                                                    inputs: Array(current.prefix(2)))
+                                                    inputs: inputs)
             let hours = SeasonalHistory.read(hoursURL, locked: locked, cache: cache)
             history = try LedgerAnalytics(locked: locked, hourly: hours, pricing: Pricing.read(base, sources: catalogs))
         }
         if refresh {
             previousRoot = root
+            previousSources = sources
             stamps = current
         }
         guard var book = history else { throw Problem("账本尚未准备好") }
-        let snapshot = try await live
-        if snapshot.days.isEmpty && !lockedURL.exists {
-            try book.append(Data(contentsOf: root.appending(path: "usage.log"), options: .alwaysMapped), now: now)
-        } else {
+        if useDSH, let snapshot = try await live ?? captured, !snapshot.days.isEmpty || lockedURL.exists {
+            try require(snapshot.lockedThrough == through, "锁定日期已更新，请重新对账。")
             try book.apply(snapshot, now: now, includeTail: includeTail)
+        } else {
+            let log = root.appending(path: "usage.log")
+            try book.append(log.exists ? Data(contentsOf: log, options: .alwaysMapped) : Data(), now: now)
         }
         return book
     }

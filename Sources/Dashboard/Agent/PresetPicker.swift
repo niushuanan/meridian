@@ -63,8 +63,9 @@ struct PresetGlyph: View {
 }
 
 private extension RouterPreset {
-    var preview: String {
-        let label = speedLabel.map { " · Codex 新对话启用 " + $0 } ?? ""
+    @MainActor func preview(_ state: AgentState) -> String {
+        let agent = state.routing.agents.first { $0.adapter == .codex && $0.dispatchCommand.isEmpty }
+        let label = agent.flatMap { agent in speedLabel.map { " · " + agent.name + " 新对话启用 " + $0 } } ?? ""
         return name + "（" + scopeLabel + "）" + label + "\n" + suffix
     }
 }
@@ -93,7 +94,7 @@ struct PresetTrigger: View {
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-preset")
         .onHover { hovered = $0 }
-        .help(preset?.preview ?? (state.presetIssue.isEmpty ? "选择发送时要追加的预设" : state.presetIssue))
+        .help(preset?.preview(state) ?? (state.presetIssue.isEmpty ? "选择发送时要追加的预设" : state.presetIssue))
     }
 }
 
@@ -105,7 +106,7 @@ struct PresetDropdown: View {
         let availablePresets = state.availablePresets
         let inset: CGFloat = 5
         let editHeight: CGFloat = 29
-        let footer = state.presetStore.file == nil ? 0 : 2 + Theme.pixel + editHeight
+        let footer = state.workspace == nil && state.profile == nil ? 0 : 2 + Theme.pixel + editHeight
         let available = min(270, limit) - inset * 2 - footer
         let rows = VStack(spacing: 0) {
             ForEach(state.presets) { item in
@@ -117,11 +118,11 @@ struct PresetDropdown: View {
             if CGFloat(state.presets.count + 1) * PresetRow.height > available {
                 ScrollView { rows }.scrollBounceBehavior(.basedOnSize).frame(height: available)
             } else { rows }
-            if state.presetStore.file != nil {
+            if state.workspace != nil || state.profile != nil {
                 Hairline(color: Color.white.opacity(0.06)).padding(.top, 2)
-                Button(action: state.openPresetsFile) {
+                Button(action: state.editPresets) {
                     HStack(spacing: 6) {
-                        Text(state.presetIssue.isEmpty ? "编辑预设配置 (presets.json)" : state.presetIssue)
+                        Text(state.presetIssue.isEmpty ? "在系统设置中编辑预设" : state.presetIssue)
                             .ui(11.5, .medium, state.presetIssue.isEmpty ? HudPalette.soft : HudPalette.warning)
                         Image(systemName: "arrow.up.right").ui(10, .semibold, HudPalette.soft)
                         Spacer(minLength: 0)
@@ -147,7 +148,7 @@ private struct PresetRow: View {
         let selected = item?.id == state.selectedPresetID
         let summary = item?.summary ?? "仅发送整理后的正文，不追加后缀"
         let hint = item.map { preset in
-            enabled ? preset.preview : "仅适用于 \(preset.folderMatch.joined(separator: " / ")) 目录，切换到对应目录后可选"
+            enabled ? preset.preview(state) : "仅适用于 \(preset.folderMatch.joined(separator: " / ")) 目录，切换到对应目录后可选"
         } ?? summary
         Button { state.selectPreset(item?.id) } label: {
             HStack(alignment: .center, spacing: 7) {

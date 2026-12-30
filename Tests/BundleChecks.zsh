@@ -22,8 +22,10 @@ cmp -s Packaging/Router/presets.json "$bundle/Contents/Resources/Router/presets.
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"
-/usr/bin/cmp -s Packaging/Skills/meridian/references/account-switching.md "$bundle/Contents/Resources/Skills/meridian/references/account-switching.md"
-/usr/bin/cmp -s Packaging/Skills/meridian/references/monitor-board.md "$bundle/Contents/Resources/Skills/meridian/references/monitor-board.md"
+for ref in account-switching monitor-board configure; do
+    /usr/bin/cmp -s "Packaging/Skills/meridian/references/$ref.md" "$bundle/Contents/Resources/Skills/meridian/references/$ref.md"
+done
+/usr/bin/cmp -s Packaging/Skills/AGENTS_SNIPPET.md "$bundle/Contents/Resources/Skills/AGENTS_SNIPPET.md"
 [[ ! -e "$bundle/Contents/Resources/Skills/antigravity/meridian_quota_recover.py" ]]
 for binary in "$release" "$cli" "$dashboard" "$core"; do
     otool -L "$binary" | grep -F '@loader_path/../Frameworks/libInstrument.dylib' >/dev/null

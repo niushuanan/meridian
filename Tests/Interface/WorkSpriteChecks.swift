@@ -31,7 +31,7 @@ extension InterfaceChecks {
         model.setWindowVisible(true)
         try await Capture.settle(window)
         try require(state.overviewItems.count == state.activeCount + 2 && state.completedToday.count == 2 &&
-                    state.completedToday.allSatisfy { $0.latest.stage == .delivered && $0.elapsed > 60 && $0.latest.progress == 100 },
+                    state.completedToday.allSatisfy { $0.latest.stage == state.workflow.terminal && $0.elapsed > 60 && $0.latest.progress == 100 },
                     "已交付没有正确显示今日记录与总耗时")
         try Capture.save(root, work, "stages-01-04-wide")
         let clock = state.spriteClock
@@ -46,7 +46,7 @@ extension InterfaceChecks {
             try require(state.selected == id, "卡点或暂停没有打开详情")
             try await Capture.closeDrawer(window, state)
         }
-        state.stageFocus = WorkStage.allCases.firstIndex(of: .delivered)
+        state.stageFocusID = state.workflow.terminal.rawValue
         try await Capture.settle(window)
         try await Capture.settle(window)
         try Capture.save(root, work, "stages-05-08-wide")
@@ -58,7 +58,7 @@ extension InterfaceChecks {
         try await Capture.closeDrawer(window, state)
         try await Capture.click(window, "focus-done")
         try await Capture.settle(window)
-        try require(state.filter == .done && state.stageFocus == WorkStage.allCases.firstIndex(of: .delivered) &&
+        try require(state.filter == .done && state.stageFocusID == state.workflow.terminal.rawValue &&
                     state.overviewItems.count == 2 && clock.viewers == 0, "今日搞定未聚焦 08 或静态精灵还有动画帧")
         try Capture.save(root, work, "stages-done-wide")
         try await Capture.click(window, "focus-done")
@@ -74,7 +74,7 @@ extension InterfaceChecks {
         window.orderOut(nil)
         let closed = state.completedToday.map(\.events)
         state.data = FactorySnapshot(closed)
-        try require(state.stageFocus == WorkStage.allCases.firstIndex(of: .delivered), "全部收工后没有显示第八列")
+        try require(state.stageFocusID == state.workflow.terminal.rawValue, "全部收工后没有显示第八列")
         var report = WorkUpdate()
         report.id = "daily-review"
         report.project = "Meridian"
@@ -82,7 +82,7 @@ extension InterfaceChecks {
         report.client = .codex
         report.stage = .other
         state.data = FactorySnapshot(closed + [[try report.event(after: [], at: Scenes.now)]])
-        try require(state.stageFocus == WorkStage.allCases.firstIndex(of: .other) && state.overviewItems.count == 3,
+        try require(state.stageFocusID == state.workflow.outside?.id && state.overviewItems.count == 3,
                     "新来的外轨任务被已交付列挡住")
         try await recordSprites(work, reduced: reduced)
         print("PASS Work sprites · 8 stages, direct session, decision drawer, blocked, paused, today, occlusion and navigation")
@@ -191,7 +191,7 @@ private struct SpriteSample: View {
                     StageCard(state: state, item: task).frame(width: 274)
                     VStack(spacing: 8) {
                         WorkStateSprite(state: state, item: task, size: 88)
-                        StageCaption(stage: task.latest.stage)
+                        StageCaption(stage: task.latest.stage, workflow: state.workflow)
                     }.frame(width: 190)
                 }.frame(height: 170)
             }

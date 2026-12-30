@@ -18,6 +18,7 @@ package struct BoardLedger: Sendable {
         }
     }
 
+    private var monitor: MonitorConfig { ConfigFile(root: directory.deletingLastPathComponent()).value.monitor }
     private var exists: Bool { (FileStamp(file)?.size ?? 0) > 0 }
 
     // Lock before looking up an issue or changing a pin. Concurrent CLI updates must see the last commit.
@@ -139,7 +140,7 @@ package struct BoardLedger: Sendable {
         let title = input.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw Problem("请填写画板节点的标题。") }
         let key = input.issueKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let environment = input.environment.flatMap { $0.isEmpty ? nil : $0 } ?? "线上主站"
+        let environment = input.environment.flatMap { $0.isEmpty ? nil : $0 } ?? monitor.environments.first ?? "未指定环境"
         var archive = MediaArchive(directory: directory)
         do {
             return try write { db in
@@ -152,9 +153,9 @@ package struct BoardLedger: Sendable {
                     guard saved.environment == environment else {
                         throw Problem("该编号已用于其他环境，请换用新编号或省略 --id。")
                     }
-                    if saved.status == .active || saved.status == .verifying { previous = try reviewed([saved]).first }
+                    if saved.status == .active || saved.status == .verifying || saved.awaitingReceipt { previous = try reviewed([saved]).first }
                 }
-                if var waiting = previous, waiting.status == .verifying {
+                if var waiting = previous, waiting.status == .verifying || waiting.awaitingReceipt {
                     if !input.metrics.isEmpty { waiting.metrics = input.metrics }
                     if !input.evidence.isEmpty { waiting.evidence = input.evidence }
                     waiting.seenCount += 1
@@ -162,7 +163,7 @@ package struct BoardLedger: Sendable {
                     return try db.save(waiting)
                 }
                 let id = previous?.id ?? input.id.flatMap { $0.isEmpty ? nil : $0 } ?? Self.shortID()
-                let day = input.day.flatMap { $0.isEmpty ? nil : $0 } ?? BoardClock.dayKey(now)
+                let day = input.day.flatMap { $0.isEmpty ? nil : $0 } ?? BoardClock.dayKey(now, zone: monitor.zone)
                 var media = previous?.media ?? []
                 if !input.media.isEmpty {
                     var update = WorkUpdate()
@@ -226,10 +227,10 @@ package struct BoardLedger: Sendable {
                     throw Problem("当前节点为「\(pin.status.label)」，只有处理中或待复检的节点才能标记为已验真解决。")
                 }
                 pin.status = .done
-                pin.verifiedDay = BoardClock.dayKey(now)
+                pin.verifiedDay = BoardClock.dayKey(now, zone: monitor.zone)
                 pin.verificationNote = note
             } else {
-                pin.reopen(day: BoardClock.dayKey(now), note: note)
+                pin.reopen(day: BoardClock.dayKey(now, zone: monitor.zone), note: note)
             }
         }
     }
@@ -247,8 +248,8 @@ package struct BoardLedger: Sendable {
     @discardableResult
     package func startRun(environments: [String], windows: [String], conversationID: String = "",
                           note: String = "", now: Date = Date()) throws -> BoardRun {
-        let run = BoardRun(id: Self.shortID(), day: BoardClock.dayKey(now),
-                           environments: environments.isEmpty ? ["线上主站", "客户集群"] : environments,
+        let run = BoardRun(id: Self.shortID(), day: BoardClock.dayKey(now, zone: monitor.zone),
+                           environments: environments.isEmpty ? monitor.environments : environments,
                            windows: windows.isEmpty ? [BoardRun.yesterday] : windows,
                            status: "running", conversationID: conversationID, note: note, startedAt: now)
         return try write { try $0.save(run) }

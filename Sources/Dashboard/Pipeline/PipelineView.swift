@@ -5,6 +5,7 @@ import MenuPanel
 
 struct PipelineView: View {
     let state: DeliveryState
+    @Environment(Workspace.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -40,7 +41,7 @@ struct PipelineView: View {
             .overlay(alignment: .bottom) {
                 if state.preview == nil, let feedback = state.launch {
                     LaunchToast(feedback: feedback, state: state)
-                    .id(feedback.id).padding(.bottom, 24)
+                    .id(feedback.id).padding(.bottom, state.inspected == nil ? 24 : 72)
                     .offset(x: bounds.size.width * 0.045)
                     .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)).combined(with: .scale(scale: 0.97)))
                 }
@@ -50,6 +51,7 @@ struct PipelineView: View {
             .animation(reduced ? nil : .easeOut(duration: 0.17), value: state.tab)
             .environment(\.factoryAnimating, state.visible && state.windowVisible && state.preview == nil && !reduced)
         }.background(Theme.canvas)
+            .onChange(of: model.config.value, initial: true) { state.configure(model.config.value) }
     }
 
     @ViewBuilder private func content(_ compact: Bool) -> some View {
@@ -98,49 +100,51 @@ private struct FactoryToolbar: View {
             }.ui(compact ? 11.5 : 12, .medium, kind.ink).fixedSize()
                 .padding(.horizontal, compact ? 7 : 10).frame(height: 26)
                 .background(kind.wash, in: Capsule())
-                .overlay { if active { Capsule().strokeBorder(kind.ink.opacity(0.42), lineWidth: Theme.pixel) } }
+                .overlay { if active { Capsule().strokeBorder(Theme.line, lineWidth: Theme.pixel) } }
         }.buttonStyle(.plain).focusEffectDisabled().controlID("focus-" + kind.rawValue)
             .help(active ? "返回未收工任务" : "只看" + label)
     }
 }
 
 private struct FactoryEmpty: View {
+    @Environment(Workspace.self) private var model
     let state: DeliveryState
     @State private var copied = false
 
     var body: some View {
-        let ready = state.installed.count == 2
+        let agents = state.skillAgents
+        let ready = !agents.isEmpty && agents.allSatisfy { state.installed.contains($0.client) }
         VStack(spacing: 17) {
-            HStack(spacing: 18) {
-                ClientEmblem(client: .antigravity, size: 32)
-                Image(systemName: "arrow.right").ui(13, .medium, Theme.faint)
-                MeridianMark(size: 36)
-                Image(systemName: "arrow.left").ui(13, .medium, Theme.faint)
-                ClientEmblem(client: .codex, size: 32)
-            }.padding(.bottom, 7)
-            Text(ready ? "都准备好啦，等第一声开工！" : "让 AI 来这里打个卡").ui(19, .semibold)
-            Text(ready ? "交给 Antigravity 或 Codex 一件事，它就会来这里报进展～" :
-                    "装好 Skill，交给 Antigravity 或 Codex 一件事，它就会来这里报进展～")
-                .ui(13, .regular, Theme.control)
-            HStack(spacing: 22) {
-                skill(.antigravity)
-                skill(.codex)
-            }
-            if !ready {
-                ActionButton(copied ? "已复制，去终端粘贴运行吧" : "复制安装命令", icon: "doc.on.doc", kind: .outline) {
-                    state.actions.copy("~/.local/bin/meridian skill install --target all")
-                    copied = true
+            MeridianMark(size: 36)
+            Text(ready ? "等待第一条任务进展" : "让 Agent 在这里汇报进展").ui(19, .semibold)
+            if agents.isEmpty {
+                Text("在系统设置中启用 Agent，并填写 Skill 目录。").ui(13, .regular, Theme.control)
+                ActionButton("打开系统设置", kind: .outline) { model.navigate(.settings) }
+            } else {
+                Text(ready ? "把任务交给已就绪的 Agent，就能在这里查看进展。" : "同步 Skill 后，Agent 就能在这里打卡。")
+                    .ui(13, .regular, Theme.control)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190))], spacing: 12) {
+                        ForEach(agents) { agent in
+                            let synced = state.installed.contains(agent.client)
+                            HStack(spacing: 6) {
+                                AgentLogo(agent: agent)
+                                Text(agent.name).lineLimit(1).help(agent.name)
+                                Text(synced ? "已就绪" : "待同步").foregroundStyle(synced ? Theme.done : Theme.control)
+                            }.ui(12, .medium)
+                        }
+                    }
+                }
+                .frame(maxWidth: 510, maxHeight: min(140, CGFloat((agents.count + 1) / 2) * 32))
+                .scrollBounceBehavior(.basedOnSize)
+                if !ready {
+                    ActionButton(copied ? "已复制，去终端粘贴运行" : "复制安装命令", icon: "doc.on.doc", kind: .outline) {
+                        state.actions.copy("~/.local/bin/meridian skill install --target all")
+                        copied = true
+                    }
                 }
             }
         }.padding(.bottom, 56).frame(maxWidth: .infinity, maxHeight: .infinity)
             .controlID("factory-empty")
-    }
-
-    private func skill(_ client: WorkClient) -> some View {
-        let ready = state.installed.contains(client)
-        return HStack(spacing: 6) {
-            Image(systemName: ready ? "checkmark" : "arrow.down.to.line")
-            Text(client.name + (ready ? " 已就绪" : " 待安装或更新"))
-        }.ui(12, .medium, ready ? Theme.done : Theme.control)
     }
 }

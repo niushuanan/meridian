@@ -4,8 +4,8 @@ import WorkbenchCore
 
 extension Meridian {
     func ask() async throws -> Record {
-        guard !isolated else { throw Problem("隔离测试目录不能启动真实 Antigravity。") }
-        let bridge = HarnessBridge(home: profile, cli: Self.executable)
+        guard !isolated else { throw Problem("隔离测试目录不能启动真实基座。") }
+        let bridge = HarnessBridge(home: profile, cli: Self.executable, provider: args["provider"])
         do {
             let result: Record
             if args.has("sessions") {
@@ -69,7 +69,7 @@ extension Meridian {
             default: break
             }
         }
-        guard !response.isEmpty else { throw Problem("Antigravity 没有返回正文，请在原会话重试。") }
+        guard !response.isEmpty else { throw Problem("基座没有返回正文，请在原会话重试。") }
         return ["text": response, "session": id, "model": session.model.id, "effort": session.effort, "tools": trace]
     }
 }

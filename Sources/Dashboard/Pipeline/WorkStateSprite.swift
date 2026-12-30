@@ -20,16 +20,10 @@ import WorkbenchCore
         let now = CACurrentMediaTime()
         changes.removeAll { now - $0.start >= Self.duration }
         guard !before.isEmpty else { return }
-        func keep(_ old: WorkItem, _ new: WorkItem) {
-            guard old.state != new.state else { return }
-            changes.append(Change(id: new.id, event: new.latest.id, previous: old.state, start: now))
-        }
-        // Only compare active rows and their counterparts, never pairs of archived tasks.
-        for old in before.prefix(while: { $0.state != .done }) {
-            if let new = after.first(where: { $0.id == old.id }) { keep(old, new) }
-        }
-        for new in after.prefix(while: { $0.state != .done }) {
-            if let old = before.first(where: { $0.id == new.id }), old.state == .done { keep(old, new) }
+        let previous = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0.state) })
+        for item in after {
+            guard let old = previous[item.id], old != item.state else { continue }
+            changes.append(Change(id: item.id, event: item.latest.id, previous: old, start: now))
         }
     }
 
@@ -67,12 +61,13 @@ struct WorkStateSprite: View {
 
     private var destination: WorkSource? {
         guard item.state == .working else { return nil }
-        return item.sources.first { $0.client == item.latest.client && $0.canOpen }
+        let source = item.latest.source
+        return state.agents.identity(source.client).opens(source) ? source : nil
     }
 
     var body: some View {
         let active = animate && onScreen && !reduced
-        let hint = destination.map { "打开 \($0.client.name) 对话" } ??
+        let hint = destination.map { "打开 \(state.agents.identity($0.client).name) 对话" } ??
             (item.state == .needsYou ? "查看待确认事项" : item.state == .blocked ? "查看卡点" : "查看任务详情")
         Button {
             if let destination { state.open(destination) }

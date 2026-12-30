@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import Instrument
 @testable import WorkbenchCore
 
@@ -157,6 +158,25 @@ extension Core {
                     "Hourly and online snapshots from the same hour must preserve closed buckets and today's forecast")
         let next = try await feed.load(root: folder, now: now.addingTimeInterval(86400))
         equal(AuditReport(next, AuditFilter()).prediction == nil, true)
+        let reads = Mutex(0)
+        let gated = LedgerFeed(base: folder, source: TokenSource(base: folder, fetch: {
+            reads.withLock { $0 += 1 }
+            return online
+        }))
+        let store = ConfigStore(profile: folder, root: folder)
+        try History.empty().write(to: folder.appending(path: "history.bin"))
+        for sources in [["dsh"], [], ["codex"], ["dsh"]] {
+            try store.update { $0.usage.sources = sources }
+            let data = try await gated.load(root: folder, now: now)
+            let local = !sources.contains("dsh")
+            equal(data.locked, local ? 0 : 1)
+            equal(AuditReport(data, AuditFilter()).total.tokens, local ? 2_001_300 : 1_001_320)
+            if local {
+                equal(data.prices.find("runtime")?.matchedKey, "openai/runtime")
+                equal(reads.withLock { $0 }, 1)
+            }
+        }
+        equal(reads.withLock { $0 }, 2)
         print("PASS DSH · all-client locks, both baselines, response boundary, stale prices, 24 hours, menu")
     }
 }

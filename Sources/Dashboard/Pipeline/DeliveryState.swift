@@ -11,19 +11,28 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     let actions: ConversationActions
     let spriteClock = WorkSpriteClock()
     private let ledger: FactoryLedger?
-    private let skills: SkillInstallation?
+    let profile: URL?
+    var workflow = WorkflowConfig()
+    var agents = [AgentProfile]()
+    var projects = [ProjectRule]()
+    @ObservationIgnored var skillCheck: Task<Void, Never>?
+    @ObservationIgnored var skillsDirty = true
     @ObservationIgnored private var subscriptions = [NSObjectProtocol]()
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored var opening: Task<Void, Never>?
     @ObservationIgnored var revealForFeedback: (() -> Void)?
     enum Scope { case hidden, sidebar, page }
-    @ObservationIgnored private var scope = Scope.page
+    @ObservationIgnored var scope = Scope.page
     @ObservationIgnored private var snapshotDirty = true
     @ObservationIgnored private var summaryDirty = true
     @ObservationIgnored private var requestedTask: String?
     private var summary: [WorkEvent]?
-    var data = FactorySnapshot() {
-        didSet {
+    private var snapshot = FactorySnapshot(rules: [])
+    var data: FactorySnapshot {
+        get { snapshot }
+        set {
+            let oldValue = snapshot
+            snapshot = newValue
             if visible && windowVisible { spriteClock.record(oldValue.tasks, data.tasks) }
             summary = nil
             snapshotDirty = false
@@ -34,9 +43,9 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             if tab == .factory, layout == 0, !data.tasks.isEmpty {
                 let wasActive = oldValue.items(project: project).contains { $0.state != .done }
                 let active = items.contains { $0.state != .done }
-                if (oldValue.tasks.isEmpty && stageFocus == nil) || (filter == nil && wasActive != active) {
-                    stageFocus = filteredStage
-                }
+                if (oldValue.tasks.isEmpty && stageFocusID == nil) || (filter == nil && wasActive != active) {
+                    stageFocusID = filteredStageID
+                } else { reconcileFocus() }
             }
         }
     }
@@ -48,9 +57,23 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             if tab != oldValue { resetQueue() }
         }
     }
-    var project = "" {
-        didSet {
-            if oldValue.isEmpty != project.isEmpty || !WorkProject(oldValue).matches(project) { resetQueue() }
+    private var selectedProject = ""
+    var project: String {
+        get { selectedProject }
+        set {
+            let old = selectedProject
+            selectedProject = newValue
+            if old.isEmpty != newValue.isEmpty || !WorkProject(old, rules: projects).matches(newValue) { resetQueue() }
+        }
+    }
+
+    // A display-name edit must not acknowledge an unread ledger notification or close the inspector.
+    func relabel(_ renamed: FactorySnapshot) {
+        if !project.isEmpty, let id = inspected?.id ?? items.first?.id,
+           let task = renamed.tasks.first(where: { $0.id == id }) { selectedProject = task.project }
+        snapshot = renamed
+        if let preview, let task = inspected ?? renamed.tasks.first(where: { $0.id == preview.item.id }) {
+            preview.refresh(task)
         }
     }
     var filter: WorkState?
@@ -66,10 +89,10 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var compactPage = 0
     var feedRange = 1
     var layout = 0 {
-        didSet { if layout != oldValue { stageFocus = filteredStage } }
+        didSet { if layout != oldValue { stageFocusID = filteredStageID } }
     }
-    var stageFocus: Int?
-    @ObservationIgnored var firstVisibleStage = 0
+    var stageFocusID: String?
+    @ObservationIgnored var firstVisibleStageID: String?
     var query = ""
     var period = DigestWindow.supportedHours.count
     var offset = 0
@@ -82,7 +105,13 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         self.now = now
         self.actions = actions
         self.ledger = root.map(FactoryLedger.init)
-        self.skills = profile.map { SkillInstallation(profile: $0, executable: Bundle.main.executableURL!) }
+        self.profile = profile
+        if let root {
+            let config = ConfigFile(root: root).value
+            agents = config.agents
+            workflow = config.workflow
+            projects = config.projects
+        }
     }
 
     var activeCount: Int { summary?.count ?? data.tasks.count { $0.state != .done } }
@@ -108,7 +137,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         return tab == .digest ? item.summary(summaryWindow, project: project) : item
     }
     var history: [WorkItem] {
-        let filter = WorkProject(query)
+        let filter = WorkProject(query, rules: projects)
         return items.filter { item in
             item.state == .done && (query.isEmpty ||
                 [item.title, item.project, item.deliverable, item.latest.note, item.latest.mr, item.latest.branch]
@@ -144,7 +173,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     func start() {
         guard let ledger else { return }
         subscriptions = [ledger.observe { [weak self] in self?.invalidate() },
-                         ledger.observe(FactoryLedger.skillsChanged) { [weak self] in self?.invalidate() }]
+                         ledger.observe(FactoryLedger.skillsChanged) { [weak self] in self?.invalidateSkills() }]
     }
 
     func invalidate() {
@@ -161,6 +190,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             scope = target
         }
         if target == .page {
+            checkSkills()
             if snapshotDirty { reload() }
         } else if target == .sidebar {
             requestedTask = nil
@@ -183,22 +213,20 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     func stop() {
         dismissPreview()
         opening?.cancel()
+        skillCheck?.cancel()
+        skillCheck = nil
         request?.cancel()
         for token in subscriptions { DistributedNotificationCenter.default().removeObserver(token) }
         subscriptions = []
     }
 
-    nonisolated private static func read(_ ledger: FactoryLedger, _ skills: SkillInstallation?, since previous: FactorySnapshot) async throws
-        -> (FactorySnapshot, [WorkClient]) {
-        let snapshot = try previous.refreshed(from: ledger)
-        let ready = [WorkClient.antigravity, .codex].filter { skills?.ready($0) == true }
-        return (snapshot, ready)
-    }
-
     private func load() async {
         guard let ledger, !Task.isCancelled else { return }
         do {
-            let (snapshot, ready) = try await Self.read(ledger, skills, since: data)
+            let previous = data
+            let snapshot = try await Task.detached(priority: .userInitiated) {
+                try previous.refreshed(from: ledger)
+            }.value
             guard !Task.isCancelled else { return }
             // A digest can show a working step from a task completed on a later day.
             func justFinished(_ id: String) -> Bool {
@@ -215,7 +243,6 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
             }
             now = Date()
             data = snapshot
-            installed = ready
             if let id = requestedTask { requestedTask = nil; showTask(id) }
             notice = ""
         } catch {
@@ -226,6 +253,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     }
 
     @discardableResult func reload() -> Task<Void, Never> {
+        if scope == .page { checkSkills() }
         snapshotDirty = true
         request?.cancel()
         loading = ledger != nil
@@ -238,12 +266,12 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         dismissPreview()
         if snapshotDirty, ledger != nil { requestedTask = id; return }
         if let task = data.tasks.first(where: { $0.id == id }) {
-            if !project.isEmpty && !WorkProject(project).matches(task.project) { project = "" }
+            if !project.isEmpty && !WorkProject(project, rules: projects).matches(task.project) { project = "" }
             tab = task.state == .done ? .history : .factory
             filter = nil
             compactPage = 0
             if tab == .factory && layout == 0 {
-                stageFocus = WorkStage.allCases.firstIndex(of: task.latest.stage)
+                stageFocusID = task.latest.stage.rawValue
             }
             selected = id
         }
@@ -254,11 +282,11 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     }
 
     func canFinish(_ item: WorkItem) -> Bool {
-        item.state != .done && (tab != .digest || activeTask(item.id) != nil)
+        workflow.definition(item.latest.stage) != nil && item.state != .done && (tab != .digest || activeTask(item.id) != nil)
     }
 
     func requestFinish(_ item: WorkItem) {
-        guard ledger != nil, !finishing else { return }
+        guard ledger != nil, canFinish(item), !finishing else { return }
         finishPrompt = activeTask(item.id)
     }
 

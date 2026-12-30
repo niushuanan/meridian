@@ -5,6 +5,7 @@ import Instrument
     let codexMark = BrandLogos.codex.artwork
     private(set) var layoutInfo: PanelLayout
     package var preferredSize: CGSize { layoutInfo.size }
+    package lazy var openMain: () -> Void = { [unowned self] in self.activate(.open(.token)) }
     package var activate: (PanelAction) -> Void = { _ in }
     package var content: PanelContent {
         didSet {
@@ -24,7 +25,7 @@ import Instrument
             else { updateLabels() }
         }
     }
-    private var actions = [(rect: NSRect, action: PanelAction, label: (PanelContent) -> String)]()
+    private var actions = [(rect: NSRect, action: PanelAction?, label: (PanelContent) -> String)]()
     private(set) var hovered: PanelAction?
     private(set) var confirmingTask: String?
     private let refreshImage = NSImageView(frame: NSRect(x: 364, y: 15, width: 16, height: 16))
@@ -54,7 +55,7 @@ import Instrument
     override package var acceptsFirstResponder: Bool { true }
 
     private func target(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
-                        _ action: PanelAction, label: @escaping (PanelContent) -> String) {
+                        _ action: PanelAction?, label: @escaping (PanelContent) -> String) {
         let rect = NSRect(x: x, y: y, width: width, height: height)
         let button = NSButton(frame: rect)
         button.title = ""
@@ -74,7 +75,7 @@ import Instrument
         let box = layoutInfo
         target(14, 0, 150, 46, .about) { _ in "关于 Meridian" }
         target(356, 6, 32, 34, .refresh) { _ in "刷新本机数据和 Codex 额度" }
-        target(389, 6, 32, 34, .open(.token)) { _ in "打开 Meridian" }
+        target(389, 6, 32, 34, nil) { _ in "打开 Meridian" }
         target(14, box.tokens.minY, 404, box.tokens.height, .open(.token)) {
             $0.tokenSummary + "\n每 3 小时一柱，浅色表示预计剩余"
         }
@@ -115,7 +116,7 @@ import Instrument
             }
         }
         target(14, box.memory.minY, 404, box.memory.height, .open(.memory)) { "打开内存看板 · 剩余可用 " + $0.remainingText }
-        target(0, box.footer.minY, 189, box.footer.height, .open(.token)) { _ in "打开 Meridian" }
+        target(0, box.footer.minY, 189, box.footer.height, nil) { _ in "打开 Meridian" }
         target(189, box.footer.minY, 140, box.footer.height, .commands) { _ in "打开命令栏" }
         target(352, box.footer.minY, 80, box.footer.height, .quit) { _ in "退出 Meridian" }
         updateLabels()
@@ -142,7 +143,7 @@ import Instrument
     }
 
     @objc private func pressed(_ sender: NSButton) {
-        let action = actions[sender.tag].action
+        guard let action = actions[sender.tag].action else { openMain(); return }
         if case .finish(let id) = action, confirmingTask != id {
             confirmingTask = id
             updateLabels()
@@ -185,7 +186,7 @@ import Instrument
     override package func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers {
-            case "o": activate(.open(.token)); return true
+            case "o": openMain(); return true
             case "k": activate(.commands); return true
             case "q": activate(.quit); return true
             default: break

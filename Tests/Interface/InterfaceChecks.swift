@@ -23,10 +23,15 @@ import SwiftUI
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
                 if CommandLine.arguments.contains("--chrome") {
+                    try BrandChecks.run(proof: nil)
                     try checkSprite()
                     try testVoice()
                     try await testQuotaRefresh(work)
                     try await testNavigation()
+                    try await testConfigurableWorkbench(work)
+                    try await testPipelineCache(work)
+                    try await testMediaControls(work.appending(path: "media"))
+                    try await testControls()
                     try await testDispatchFilms(work)
                     try await testWorkSprites(work)
                     try await Capture.agent(work)
@@ -39,6 +44,10 @@ import SwiftUI
                     try await testPipelineToolbar()
                     try await testDeliveryKeys()
                     try await testTitleAlignment()
+                    try await testManualCompletion(work.appending(path: "manual"))
+                    try await testRelayControls()
+                    try await SettingsChecks.run(work)
+                    try await OnboardingChecks.run(work)
                     exit(0)
                 }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -62,6 +71,8 @@ import SwiftUI
                     try testVoice()
                     try await testVisibility(work)
                     try await testNavigation()
+                    try await testConfigurableWorkbench(work)
+                    try await testPipelineCache(work)
                     try await testPresetPicker(work)
                     try await testAgent(work)
                     try await testBoardInterface()
@@ -82,6 +93,8 @@ import SwiftUI
                     try testViews()
                     try await testAnalysisState()
                     try testPanelFields()
+                    try await SettingsChecks.run(work)
+                    try await OnboardingChecks.run(work)
                     try BrandChecks.run(proof: nil)
                     try await Task.detached {
                         let sample = SampleProcessExecutor(work: work, executable: app)
@@ -129,10 +142,21 @@ import SwiftUI
         func type(_ value: String, _ code: UInt16, cmd: Bool = false) {
             NSApp.sendEvent(key(value, code: code, cmd: cmd, window))
         }
-        var visited = [Page.token]
-        for (index, page) in Page.allCases.enumerated() {
+        let primary = model.visiblePrimaryPages
+        try require(Page.allCases == [.agent, .token, .accounts, .board, .pipeline, .memory, .settings] &&
+                    !primary.contains(.settings), "Settings must be separate from the business shortcuts")
+        var visited = [model.page]
+        for (index, page) in (primary + [.settings]).enumerated() {
             if !visited.contains(page) { visited.append(page) }
-            type(String(index + 1), 18, cmd: true)
+            if page == .settings {
+                type("k", 40, cmd: true)
+                state.query = "系统设置"
+                try require(model.choices.first?.action == .page(.settings) && model.choices.first?.shortcut == "⌘,",
+                            "Settings missing from the command bar")
+                type("\r", 36)
+            } else {
+                type(String(index + 1), 18, cmd: true)
+            }
             try require(model.page == page, "Page shortcut failed for \(page)")
             type("k", 40, cmd: true)
             try await Capture.settle(window)
@@ -197,7 +221,7 @@ import SwiftUI
         requested = false
         type("w", 13, cmd: true)
         try require(closed && !requested, "⌘W must only close the NSWindow")
-        print("PASS Navigation · six pages, ⌘K, minimize and restore, preserved work period, safe recommendation, ⌘Q and ⌘W")
+        print("PASS Navigation · \(visited.count) pages, ⌘K, minimize and restore, preserved work period, safe recommendation, ⌘Q and ⌘W")
     }
 
     func testViews() throws {
@@ -235,7 +259,7 @@ import SwiftUI
         pipeline.tab = .history
         pipeline.query = "交班流程建议"
         try require(pipeline.history.map(\.id) == ["work-4"], "Non-code deliverable not found")
-        try require(Page.allCases == [.agent, .token, .accounts, .board, .pipeline, .memory], "Six top-level pages")
+        try require(Page.primaryCases + [.settings] == Page.allCases, "Business pages and settings")
         let memory = model.memory
         try require(!memory.live && memory.current?.name == "ChatGPT" && memory.current?.canQuit == true &&
                     memory.apps.filter { $0.background || $0.bundleID == "com.apple.finder" }.allSatisfy { !$0.canQuit },

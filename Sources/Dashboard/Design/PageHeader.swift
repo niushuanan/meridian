@@ -55,7 +55,9 @@ struct PageHeader<Controls: View>: View {
             let inset: CGFloat = (page == .pipeline || page == .board) ? (compact ? 12 : 20) : 24
             HStack(spacing: compact ? 8 : 12) {
                 if collapsed {
-                    let pages = Page.allCases.map { SelectOption($0, model.title(for: $0), detail: model.badge(for: $0)) }
+                    let pages = (model.visiblePrimaryPages + [.settings]).map {
+                        SelectOption($0, model.title(for: $0), detail: model.badge(for: $0))
+                    }
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
                         .controlID("page-switcher")
                         .overlay {

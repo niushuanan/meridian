@@ -8,15 +8,60 @@ import WorkbenchCore
     static let now = Date(timeIntervalSince1970: 1_798_170_120)
     static let primary = HarnessModel.neon
 
-    static func make() -> Workspace {
-        let model = Workspace(profile: nil, root: nil, now: now)
+    static let legacyConfig: WorkbenchConfig = {
+        var config = WorkbenchConfig()
+        config.workflow = .v8
+        config.home = "token"
+        config.onboardingDismissed = true
+        config.agents = WorkClient.builtins
+        config.runtime.providers = [ConfigDetect.agy]
+        config.runtime.defaultProvider = ConfigDetect.agy.id
+        config.routing.defaultAgentID = WorkClient.antigravity.rawValue
+        config.routing.presets = try! RouterPresetStore(root: nil).load()
+        config.routing.contextSources = config.routeAgents.map(\.id)
+        config.projects = [.init(id: "limix", name: "Limix", aliases: ["limix-mono"]),
+                           .init(id: "meridian", name: "Meridian", aliases: ["big-brother"])]
+        config.monitor.enabled = true
+        config.monitor.timeZone = BoardSample.schedule.timeZone
+        config.monitor.defaultWorkspace = "Limix"
+        config.monitor.dispatchAgentID = WorkClient.antigravity.rawValue
+        config.monitor.targets = BoardSample.environments.enumerated().map { .init(id: "target-\($0.offset)", name: $0.element) }
+        config.monitor.schedule = .init(hour: BoardSample.schedule.hour, minute: BoardSample.schedule.minute,
+                                        timeZone: BoardSample.schedule.timeZone)
+        config.collaboration.mode = .loop
+        config.collaboration.defaultLoopID = BoardCollabMode.agCodex.rawValue
+        let first = CollabStep(id: "plan", agentID: "antigravity", stageID: "code", action: "统筹方案")
+        config.collaboration.loops = [
+            .init(id: BoardCollabMode.agCodex.rawValue, name: "AG + Codex 规范研发流", steps: [
+                first, .init(id: "build", agentID: "codex", stageID: "code", action: "开发和自检")
+            ]),
+            .init(id: BoardCollabMode.agSolo.rawValue, name: "Antigravity 独立执行", steps: [first])
+        ]
+        return config
+    }()
+
+    static func make(config: WorkbenchConfig = legacyConfig, actions: ConversationActions? = nil) -> Workspace {
+        // Legacy decoders and menu artwork also consult the process presentation snapshot.
+        WorkbenchConfig.present(config)
+        let model = Workspace(profile: nil, root: nil, now: now, actions: actions)
+        model.config.save { $0 = config }
+        model.delivery.configure(config)
+        model.board.workspace = model
+        model.board.configure(config)
+        model.agent.workspace = model
+        model.agent.configure(config)
+        model.navigate(Page.fromConfigID(config.home) ?? .pipeline)
         model.token.install(ledger())
         model.accounts.list = accounts()
-        model.delivery.data = factory()
+        model.delivery.data = config.workflow == .v8 ? factory() : dynamicFactory(config)
         model.board.snapshot = BoardSample.snapshot(now: now, latest: model.delivery.data.tasks.map(\.latest))
+        model.board.selectedDay = model.board.snapshot.today
+        model.board.snapshot.configuredEnvironments = config.monitor.environments
+        if config.monitor.schedule == legacyConfig.monitor.schedule { model.board.schedule = BoardSample.schedule }
         if model.board.snapshot.shouldShowWelcome { model.board.showBrief() }
-        model.delivery.installed = [.antigravity, .codex]
+        model.delivery.installed = model.delivery.skillAgents.map(\.client)
         model.delivery.visible = Capture.needsControlFrames
+        model.commands.connect(to: config.runtime.provider(for: .interactive))
         model.commands.options = [primary, HarnessModel(id: "gemini-helium", provider: "Gemini", model: "Gemini Helium")]
         model.commands.ready = true
         model.memory.snapshot = memory()

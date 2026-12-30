@@ -25,7 +25,7 @@ package actor QuickRouter {
             switch self {
             case .route(let index, let presets):
                 let options = presets.isEmpty ? "" : "\n可用预设\n" + RouterPresetStore.modelInput(presets)
-                return try await bridge.open(purpose: .route, instruction: routeRules + options + "\n对话索引\n" + index.prefix).id
+                return try await bridge.open(purpose: .route, instruction: routeRules + "\n" + index.targetHint + options + "\n对话索引\n" + index.prefix).id
             case .polish(let terms):
                 return try await bridge.open(purpose: .polish, instruction: polishRules + "\n术语表\n" + RoutingIndex.json(terms)).id
             }
@@ -60,17 +60,19 @@ package actor QuickRouter {
     }
 
     package func route(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
-                       presets: [RouterPreset] = []) async -> RoutePlan {
+                       presets: [RouterPreset] = [], onFailure: @MainActor @Sendable (String) -> Void = { _ in }) async -> RoutePlan {
         let hints = snapshot.hints(for: text)
         let clues = hints.map { item in
             [item.client.rawValue, item.conversationId] + (item.active ? [] : [item.fullSummary])
         }
         let prompt = "本地检索线索\n" + RoutingIndex.json(clues) + "\n本轮输入\n" + text
-        let reply = try? await response(.route(snapshot.index, presets), prompt, audio: audio)
+        let reply: String
+        do { reply = try await response(.route(snapshot.index, presets), prompt, audio: audio) }
+        catch { await onFailure(error.localizedDescription); reply = "" }
         let fallback = snapshot.fallback(for: text, hints: hints)
         var choices = [RouteChoice]()
         var row = [String: Any]()
-        if !Task.isCancelled, let reply, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end {
+        if !Task.isCancelled, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end {
             row = object(Data(reply[start...end].utf8)) ?? [:]
         }
         let entries = row["candidates"] as? [[String: Any]] ?? []
@@ -79,8 +81,8 @@ package actor QuickRouter {
         var presetId: String?
         for (index, value) in ranked.prefix(3).enumerated() {
             let id = value.text("conversationId")
-            guard let client = WorkClient(rawValue: value.text("client").lowercased()),
-                  RouterScope.clients.contains(client), value.text("action") == (id.isEmpty ? "new" : "send"),
+            let client = WorkClient(rawValue: value.text("client"))
+            guard snapshot.agents.contains(where: { $0.client == client }), value.text("action") == (id.isEmpty ? "new" : "send"),
                   var candidate = await snapshot.resolve(client: client, conversationId: id,
                       projectId: value.text("projectId"), folderPath: value.text("folderPath")),
                   !choices.contains(where: { $0.target.key == candidate.key }) else { continue }
@@ -123,11 +125,14 @@ package actor QuickRouter {
     }
 
     package func polish(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
-                        onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
+                        onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+                        onFailure: @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
         let prompt = "整理本轮口述\n" + text
-        let draft = try? await response(.polish(snapshot.contextualStrings), prompt, audio: audio, onPartial: onPartial)
-        guard let draft, !draft.isEmpty else { return audio == nil ? text : "" }
-        return draft
+        do {
+            let draft = try await response(.polish(snapshot.contextualStrings), prompt, audio: audio, onPartial: onPartial)
+            if !draft.isEmpty { return draft }
+        } catch { await onFailure(error.localizedDescription) }
+        return audio == nil ? text : ""
     }
 
     private func response(_ prefix: Prefix, _ prompt: String, audio: VoiceAudio?,
@@ -139,6 +144,7 @@ package actor QuickRouter {
         let opening = slot.opening
         var id = try await withTaskCancellationHandler { try await opening.value } onCancel: { opening.cancel() }
         if !(await bridge.isOpen(id)) {
+            await bridge.close(id)
             try Task.checkCancellation()
             (slot, changes) = reserve(prefix, nil)
             id = try await slot.opening.value
@@ -175,17 +181,17 @@ package actor QuickRouter {
     保留对话索引，更新覆盖同一客户端和 ID 的旧条目。任务和协作记录先移除 remove 项再添加 add 项。每轮独立判断用户意图。
     检索线索给出客户端、对话 ID 和较早对话的完整摘要。原音没有文字线索时，可用听到的关键词查证。
     早期记录为 客户端|对话ID|目录|主线|关键词。结合项目备注、对话摘要、任务进展与检索线索选出三个不同目标。
-    优先承接相关对话。新开发默认交给 Antigravity 新对话。只有用户明确指定 Codex 线程或该客户端时才首选 Codex。
+    优先承接相关对话。用户指定接收端时以用户为准，新任务优先交给默认接收端。
     每条候选生成 6–14 字中文 topic。send 概括原对话，new 概括本次新主题。去掉寒暄、路径和指令前缀。
     若有可用预设，只针对第一候选，按本轮意图、hint 和 folders 目录限制选择 recommendedPresetId，不适用或只是提问时填 null。
     有歧义可用 meridian_search_rooms、meridian_search_context、meridian_read_transcript、meridian_work_list、meridian_work_inspect 查证。
     只返回 JSON。按置信度降序给出每项命中依据和风险。照录真实 ID、路径，send 必须带 conversationId，new 时留空。
-    {"candidates":[{"rank":1,"client":"antigravity","action":"send","conversationId":"","projectId":"","folderPath":"",
+    {"candidates":[{"rank":1,"client":"目标编号","action":"send","conversationId":"","projectId":"","folderPath":"",
     "topic":"6至14字简短主题","confidence":0.9,"reason":"","evidenceTier":"unique_topic_match","intentRisk":"normal_edit"}],
     "ambiguity":"none","recommendedTitle":"8至22字任务标题","recommendedExecutionMode":"execute","recommendedPresetId":null}
     evidenceTier 取 explicit_target、tool_verified、unique_topic_match、active_continuation、weak_guess。
     intentRisk 取 read_or_discuss、normal_edit、high_impact，删除或发布等为 high_impact。听不清或有歧义时 ambiguity 用 unclear。
-    client 仅 antigravity 或 codex。按本轮最后一次更正判断意图。仅要方案用 plan，直接修改用 execute。
+    client 只填可选目标的编号。按本轮最后一次更正判断意图。仅要方案用 plan，直接修改用 execute。
     """
 
     private static let polishRules = """

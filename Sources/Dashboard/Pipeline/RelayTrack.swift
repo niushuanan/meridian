@@ -4,8 +4,8 @@ import WorkbenchCore
 import MenuPanel
 
 extension WorkStep {
-    func stamp(at now: Date) -> String {
-        stage == .delivered ? Display.date(start, "HH:mm") : FactoryStyle.elapsed(seconds(at: now))
+    func stamp(at now: Date, workflow: WorkflowConfig) -> String {
+        workflow.definition(stage)?.role == .terminal ? Display.date(start, "HH:mm") : FactoryStyle.elapsed(seconds(at: now))
     }
 
     var mark: String {
@@ -49,7 +49,7 @@ struct RelayTrack: View {
                             VStack(spacing: 4) {
                                 HStack(spacing: 5) {
                                     Text(step.name).ui(11.5, .medium)
-                                    ClientEmblem(client: step.source.client, size: 14, live: step.end == nil)
+                                    ClientEmblem(agent: state.agents.identity(step.source.client), size: 14, live: step.end == nil)
                                     Text(step.mark).ui(12, .bold, step.tone)
                                 }
                                 .padding(.horizontal, 8).frame(height: 25)
@@ -58,7 +58,7 @@ struct RelayTrack: View {
                                     Capsule().strokeBorder(step.outcome == .waiting ? FactoryStyle.amberEdge :
                                         choice == step.id ? Theme.muted : Theme.line, lineWidth: Theme.pixel)
                                 }
-                                Text(step.stamp(at: now)).ui(10.5, .regular, Theme.muted)
+                                Text(step.stamp(at: now, workflow: state.workflow)).ui(10.5, .regular, Theme.muted)
                             }.fixedSize()
                         }.buttonStyle(.plain).focusEffectDisabled().help(step.note)
                         if let file = step.media.first {

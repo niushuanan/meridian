@@ -40,7 +40,7 @@ struct BoardQuietState: View {
                 Text(inspected ? day + " 风平浪静" : "暂无巡检结果").ui(20, .semibold)
                 Text(message).ui(13.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
                     .scrollTargetFrame(message)
-                Text(state.schedule.map { "每天 \($0.time) 自动巡检" } ?? "尚未设置自动巡检").ui(12, .medium, Theme.ink2)
+                Text(state.schedule.map { "每天 \($0.time) 自动巡检" } ?? state.scheduleIssue).ui(12, .medium, Theme.ink2)
                     .padding(.horizontal, 10).padding(.vertical, 5).background(Theme.pill, in: Capsule())
                 ActionButton("选时段补采", icon: "plus", kind: .outline, height: 30) {
                     state.toggle(.collector)

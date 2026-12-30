@@ -7,7 +7,7 @@ import WorkbenchCore
     static let wide = CGSize(width: 1280, height: 800)
     static func run(_ directory: URL) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let model = Scenes.make()
+        let model = Scenes.make(config: Scenes.legacyConfig)
         let controller = DashboardWindow(model)
         controller.show(activate: false)
         controller.window.makeKey()

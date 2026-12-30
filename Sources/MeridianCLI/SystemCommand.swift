@@ -12,6 +12,7 @@ extension Meridian {
     }
 
     func open(_ tab: String, options: Record = [:]) async throws -> Record {
+        let tab = tab == "home" ? WorkbenchConfig.current.home : tab
         var link = URLComponents()
         link.scheme = "meridian"
         link.host = tab
@@ -46,7 +47,10 @@ extension Meridian {
         let current = currentAccount(store.discover())
         var data: Record = ["version": Self.version, "account": current, "quota": current["windows"] ?? [],
                             "memory": system(try PhysicalMemory.read())]
-        if let today = try? await report(range: "today") {
+        if !root.appending(path: "history.bin").exists && WorkbenchConfig.current.usage.sources.isEmpty {
+            data["todayToken"] = 0
+            data["costUSD"] = 0
+        } else if let today = try? await report(range: "today") {
             data["todayToken"] = today.total.tokens
             data["costUSD"] = today.total.cost
         } else {

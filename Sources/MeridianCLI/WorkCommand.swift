@@ -68,16 +68,16 @@ extension Meridian {
 
     private func stageOption(_ input: String?) throws -> WorkStage? {
         guard let input else { return nil }
-        guard let stage = WorkStage(input: input) else { throw Failure.usage }
+        guard let stage = WorkbenchConfig.current.workflow.resolve(input) else { throw Failure.usage }
         return stage
     }
 
     func workList(project: String, state: String?, stage: String?) throws -> [WorkItem] {
         let filter = try stageOption(stage)
         if let state, WorkState(rawValue: state) == nil { throw Failure.usage }
-        let groups = try state == WorkState.done.rawValue || filter == .delivered ? ledger.histories() : ledger.activeHistories()
+        let groups = try state == WorkState.done.rawValue || filter == WorkbenchConfig.current.workflow.terminal ? ledger.histories() : ledger.activeHistories()
         return FactorySnapshot(groups).items(project: project).filter { item in
-            (state == nil ? filter == .delivered || item.state != .done : item.state.rawValue == state) &&
+            (state == nil ? filter == WorkbenchConfig.current.workflow.terminal || item.state != .done : item.state.rawValue == state) &&
             (filter == nil || item.latest.stage == filter)
         }
     }

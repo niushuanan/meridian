@@ -13,8 +13,8 @@ struct RelayIdentity: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            if route.name == "Limix" {
-                BrandSymbol(brand: .limix).frame(width: 18, height: 18)
+            if let brand = BrandLogos.resolve(route.name) {
+                BrandSymbol(brand: brand).frame(width: 18, height: 18)
             } else {
                 Image(systemName: "arrow.left.arrow.right.circle").ui(15, .medium, Theme.control)
                     .frame(width: 18, height: 18)

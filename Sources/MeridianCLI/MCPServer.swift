@@ -4,13 +4,11 @@ import WorkbenchCore
 
 @MainActor final class MCPServer {
     let app: Meridian
-    let tools: [Record]
     let router: Bool
 
     init(_ app: Meridian, router: Bool) {
         self.app = app
         self.router = router
-        self.tools = MCPTools.catalog(router: router)
     }
 
     func run() async throws {
@@ -43,8 +41,11 @@ import WorkbenchCore
                       "capabilities": ["tools": ["listChanged": false]],
                       "serverInfo": ["name": "meridian", "version": Meridian.version]]
         case "ping": result = [:]
-        case "tools/list": result = ["tools": tools]
-        case "tools/call":
+        case "tools/list", "tools/call":
+            do { WorkbenchConfig.present(try app.configStore.load()) }
+            catch _ { return error(-32603, "请先检查工作台配置。") }
+            let tools = MCPTools.catalog(router: router)
+            if method == "tools/list" { result = ["tools": tools]; break }
             let name = params.text("name")
             guard tools.contains(where: { $0.text("name") == name }) else { return error(-32602, "Unknown tool") }
             do {

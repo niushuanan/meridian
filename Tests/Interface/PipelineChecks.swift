@@ -5,6 +5,46 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    func testPipelineCache(_ work: URL) async throws {
+        let profile = work.appending(path: "skill-cache")
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let store = ConfigStore(profile: profile)
+        var config = Scenes.legacyConfig
+        config.monitor = MonitorConfig()
+        config.agents.append(.init(id: "reader", name: "仅查看"))
+        config.agents.append(.init(id: "paused", name: "已停用", enabled: false, skillDir: "~/paused"))
+        try store.save(config)
+        let state = DeliveryState(root: store.root, profile: profile, now: Scenes.now, actions: Scenes.inertConversations)
+        defer { state.stop() }
+        let sample = SkillInstallation(profile: profile, executable: Bundle.main.executableURL!, agents: config.agents)
+        try sample.install(sample.clients)
+        state.start()
+        await state.reload().value
+        await state.skillCheck?.value
+        try require(state.installed == WorkClient.builtins.map(\.client) && state.skillAgents.count == 5,
+                    "Skill status must include every enabled agent with a directory")
+        // A ledger refresh must not reopen the templates. The sync event invalidates the cached result.
+        let fixture = profile.appending(path: ".claude/skills/meridian/SKILL.md")
+        try FileManager.default.removeItem(at: fixture)
+        config.agents[2].name = "评审助手"
+        config.workflow = WorkflowConfig()
+        state.configure(config)
+        await state.reload().value
+        await state.skillCheck?.value
+        try require(state.installed.contains(.claudeCode) && state.agents[2].name == "评审助手",
+                    "An unrelated configuration change or ledger refresh re-read the Skill templates")
+        let channel = FactoryLedger(root: store.root).channel
+        DistributedNotificationCenter.default().postNotificationName(FactoryLedger.skillsChanged, object: channel,
+                                                                      userInfo: nil, deliverImmediately: true)
+        let until = ContinuousClock.now + .seconds(2)
+        while state.installed.contains(.claudeCode), ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try require(!state.installed.contains(.claudeCode) && state.installed.count == 4,
+                    "Skill change notification did not refresh sync status")
+        print("PASS Skill cache · 5 configured directories, disabled and directory-free agents, selective refresh")
+    }
+
     func testFactoryNotifications(_ work: URL) async throws {
         guard let binary = ProcessInfo.processInfo.environment["MERIDIAN_RELEASE_BINARY"] else {
             throw Problem("Missing signed CLI")
@@ -13,8 +53,12 @@ extension InterfaceChecks {
         try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: profile) }
         let root = profile.appending(path: "Library/Application Support/BigBrother")
+        var config = Scenes.legacyConfig
+        config.monitor = MonitorConfig()
+        config = try ConfigStore(profile: profile, root: root).save(config)
         let ledger = FactoryLedger(root: root)
         let state = DeliveryState(root: root, profile: profile, now: Date(), actions: Scenes.inertConversations)
+        state.configure(config)
         state.start()
         await state.reload().value
         try require(state.data.tasks.isEmpty && state.installed.isEmpty, "Expected an empty test profile")
@@ -49,7 +93,7 @@ extension InterfaceChecks {
             }
             throw Problem("Missing distributed notification: \(label), notices=\(notices), \(state.notice)")
         }
-        let check = SkillInstallation(profile: profile, executable: Bundle.main.executableURL!)
+        let check = SkillInstallation(profile: profile, executable: Bundle.main.executableURL!, agents: config.agents)
         let codex = profile.appending(path: ".codex/skills/meridian")
         try FileManager.default.createDirectory(at: codex.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: codex, withDestinationURL: profile)
@@ -57,8 +101,8 @@ extension InterfaceChecks {
         try require(!check.ready(.antigravity), "Codex 目录异常时不应单独更新 Antigravity")
         try FileManager.default.removeItem(at: codex)
         try report(["skill", "install", "--target", "all"])
-        try require(check.ready(.codex) && check.ready(.antigravity), "Cannot verify packaged skill on disk")
-        try await waitFor("skill installation") { state.installed.count == 2 }
+        try require(check.clients.count > 2 && check.clients.allSatisfy(check.ready), "Cannot verify packaged skill on disk")
+        try await waitFor("skill installation") { state.installed == check.clients }
         try report(["work", "update", "--client", "codex", "--project", "设计", "--id", "demo", "--title", "录屏",
                     "--step", "验收", "--progress", "75", "--note", "两台机器都试过啦。"])
         try await waitFor("open") { state.queue.first?.id == "demo" && panel.content.tasks.first?.progress == 75 }
@@ -85,8 +129,8 @@ extension InterfaceChecks {
         let conversationID = UUID().uuidString.lowercased()
         let link = WorkSource(.antigravity, conversationID, title: "交班清单")
         let named = WorkSource(.antigravity, "", title: link.title)
-        try require(LaunchFeedback(link, result: .needsAccessibility).title == "已复制会话 ID" &&
-                    LaunchFeedback(named, result: .needsAccessibility).title == "已复制对话标题", "权限提示与复制内容不符")
+        try require(LaunchFeedback(link, agent: config.agents.identity(link.client), result: .needsAccessibility).title == "已复制会话 ID" &&
+                    LaunchFeedback(named, agent: config.agents.identity(named.client), result: .needsAccessibility).title == "已复制对话标题", "权限提示与复制内容不符")
         try await testMediaControls(profile.appending(path: "media"))
     }
 

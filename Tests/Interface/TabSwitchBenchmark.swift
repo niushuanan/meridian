@@ -4,11 +4,11 @@ import QuartzCore
 @testable import Dashboard
 @testable import WorkbenchCore
 
-/// A real NSHostingView with all four tabs mounted. Measure work submitted on the main
+/// A real NSHostingView with all pages mounted. Measure work submitted on the main
 /// actor up to the Core Animation commit. Settling time and screen refresh are separate.
 @MainActor enum TabSwitchBenchmark {
     private static let clock = ContinuousClock()
-    private static let targets: [Page] = [.accounts, .board, .pipeline, .memory, .token]
+    private static let targets: [Page] = Page.allCases.filter { $0 != .token } + [.token]
 
     private struct Timing {
         let target: Page
@@ -75,12 +75,12 @@ import QuartzCore
             let stats = distribution(group.map(\.commit))
             print("TabSwitchBenchmark · \(target.title) · n=20 ·", describe(stats))
         }
-        print("TabSwitchBenchmark · navigate only · n=80 ·", describe(dispatch))
+        print("TabSwitchBenchmark · navigate only · n=\(samples.count) ·", describe(dispatch))
         print("TabSwitchBenchmark · through layout ·", describe(distribution(samples.map(\.layout))))
         print("TabSwitchBenchmark · through display ·", describe(distribution(samples.map(\.display))))
-        print("TabSwitchBenchmark · MainActor through commit · n=80 ·", describe(commit))
+        print("TabSwitchBenchmark · MainActor through commit · n=\(samples.count) ·", describe(commit))
         try require(commit.p50 < 8 && commit.p95 < 16, "Tab switch P50 must be <8 ms and P95 <16 ms")
-        print("PASS TabSwitchBenchmark ·", label, "· 20 full cycles, 80 real page changes")
+        print("PASS TabSwitchBenchmark ·", label, "· \(targets.count) pages, 20 full cycles, \(samples.count) real page changes")
     }
 
     // Stress the same mounted pages on an 8.33ms request schedule. This measures
@@ -88,17 +88,17 @@ import QuartzCore
     private static func paced(_ controller: DashboardWindow) async throws {
         var samples = [Double]()
         let start = clock.now
-        for i in 0..<80 {
+        for i in 0..<(targets.count * 20) {
             let target = start.advanced(by: .nanoseconds(1_000_000_000 * i / 120))
             try await clock.sleep(until: target, tolerance: .microseconds(50))
             samples.append(try switchTo(targets[i % targets.count], controller).commit)
         }
         let elapsed = ms(start.duration(to: clock.now))
         let result = distribution(samples)
-        print("TabSwitchBenchmark · 120 Hz schedule · n=80 ·", describe(result),
+        print("TabSwitchBenchmark · 120 Hz schedule · n=\(samples.count) ·", describe(result),
               String(format: "· total %.2f ms", elapsed))
         try require(result.p50 < 8 && result.p95 < 16, "120 Hz main-thread budget exceeded")
-        print("PASS 120 Hz schedule · 80 page changes · five fixture accounts")
+        print("PASS 120 Hz schedule · \(samples.count) page changes · five fixture accounts")
     }
 
     private static func switchTo(_ page: Page, _ controller: DashboardWindow) throws -> Timing {

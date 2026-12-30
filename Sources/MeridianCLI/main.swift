@@ -36,6 +36,15 @@ import WorkbenchCore
     }
 
     func run() async throws -> Record {
+        if args.group == "config" { return try configCommand() }
+        if args.command == "board.collect" || args.command == "board.act" {
+            // The dispatcher resolves a new action only after checking for a pending delivery.
+            WorkbenchConfig.present(try ConfigFile(root: root).read() ?? configStore.load())
+        } else if ["work", "board", "router", "digest", "skill", "ask", "run", "open", "mcp", "status"].contains(args.group) {
+            let writing = ["work.update", "work.done", "board.add", "board.run-start", "skill.install"].contains(args.command)
+            let config = try writing ? configStore.initialize() : configStore.load()
+            WorkbenchConfig.present(config)
+        }
         switch args.group {
         case "router":
             let bridge = HarnessBridge(home: profile)
@@ -66,7 +75,9 @@ if words.first == "mcp" {
     do {
         let router = arguments == ["mcp", "--router"]
         guard router || arguments == ["mcp"] else { throw Failure.usage }
-        try await MCPServer(Meridian(Args(["mcp"])), router: router).run()
+        let app = try Meridian(Args(["mcp"]))
+        WorkbenchConfig.present(try app.configStore.load())
+        try await MCPServer(app, router: router).run()
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("meridian mcp 无法启动或传输中断。请检查参数、工作区和输入管道。\n".utf8))

@@ -4,20 +4,26 @@ struct Args {
     static let commands = [
         "status": [""], "memory": [""], "mcp": [""], "ask": [""], "run": [""],
         "router": ["sync"],
+        "config": ["show", "detect", "doctor", "init", "apply", "export", "reset"],
         "token": ["summary", "models", "forecast"],
         "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit"],
         "work": ["update", "done", "list", "feed", "stats"],
         "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect",
                   "routes", "schedule", "verify"],
         "digest": ["day", "week", "month"],
-        "open": ["token", "accounts", "board", "pipeline", "digest", "memory", "commands"],
+        "open": ["home", "agent", "token", "accounts", "board", "pipeline", "digest", "memory", "settings", "commands"],
         "skill": ["check", "install"]
     ]
     static let usage = """
     Meridian \(Meridian.version) · 在任意命令末尾加 --json 供脚本读取
     meridian status
-    meridian ask "问题" [--session ID] [--model 模型ID] [--effort low|medium|high|xhigh]
-    meridian run "任务" [--session ID] [--model 模型ID] [--effort X] [--full]
+    meridian config show [--section 分区 | --for Agent编号] --json
+    meridian config detect|doctor|export --json
+    meridian config init [--dry-run] --json
+    meridian config apply (--stdin | --file 文件) [--dry-run] [--if-revision 版本] --json
+    meridian config reset [--section 分区] --confirm --json
+    meridian ask "问题" [--session ID] [--provider 基座ID] [--model 模型ID] [--effort low|medium|high|xhigh]
+    meridian run "任务" [--session ID] [--provider 基座ID] [--model 模型ID] [--effort X] [--full]
     meridian ask --models | --sessions
     meridian router sync  （更新路由范围内的对话摘要）
     meridian mcp [--router]  （仅用于标准输入输出协议）
@@ -27,13 +33,13 @@ struct Args {
     meridian accounts policy [--switch-mode confirm|restart|later] [--auto-switch on|off] [--threshold 0-99]
                              [--account-floor ID:0-99] [--relay-fallback on|off] [--preferred-relay ID]
     meridian accounts check-limit --thread ID
-    meridian work update [--id ID] [--project 产品或项目名] --title 任务 --client antigravity|codex|claude-code|dsh
+    meridian work update [--id ID] [--project 产品或项目名] --title 任务 --client Agent编号
         [--conversation ID] [--conversation-title 标题] [--state working|needs_you|blocked|done|paused]
-        [--stage code|check|deploy|verify|ok|tokyo|ci|other] [--step 步骤] [--step-outcome active|done|rejected|waiting] [--progress 0-100] [--note 进展]
+        [--stage 环节] [--step 步骤] [--step-outcome active|done|rejected|waiting] [--progress 0-100] [--note 进展]
         [--ask 问题] [--deliverable 成果] [--rework] [--workspace 目录] [--branch 分支] [--mr MR]
     在 Git 仓库或 worktree 里可省略 --project，默认用主仓名。显式填写的业务名优先。
-    已开工后只需传 --id 和有变化的字段。省略 update 也能打卡。--stage 也可填 01 到 08 或中文环节名。08 已交付（delivered）由 work done 自动归入。
-    仅确实需要用户本人拍板时用 --state needs_you / --ask / --stage ok；等其他 AI 复审、审片或接力保持 --state working。
+    开工后只需传 --id 和变更字段。--stage 支持当前流程的 ID、编号、名称和别名，work done 自动归入交付环节。
+    仅确实需要用户本人拍板时用 --state needs_you / --ask；等其他 AI 复审、审片或接力保持 --state working。
     meridian work done --id ID [--note 收工播报] [--stage 环节] [--deliverable 成果] [--rework]
         [--workspace 目录] [--branch 分支] [--mr MR] [--client 客户端] [--conversation ID] [--conversation-title 标题]
     update 和 done 都可重复传 --media "路径|说明"（别名 --gif），省略说明时用文件名。
@@ -46,13 +52,13 @@ struct Args {
     meridian board [list|decline|restore|run-start|run-finish|memories|collect|routes]
     meridian board add --title 标题 [--severity p0|p1|p2] [--issue-key 根因] [--step 步骤，可重复]
         [--dossier 研究包路径] [--prod-action 生产动作] [--route-workspace 目录]
-        [--route-conv 对话ID] [--route-conv-title 对话标题] [--collab ag-codex|ag-solo]
+        [--route-conv 对话ID] [--route-conv-title 对话标题] [--collab 协作流程编号]
     meridian board act --id ID [--note 补充意见] [--code-only|--confirm-prod] [--dry-run]
     act 默认仅改代码。只有 --confirm-prod 授权卡片列明的生产动作，预览请加 --dry-run。
     meridian board schedule [--time HH:MM]
     meridian board verify --id ID --result cleared|recurred [--note 复检结果]
-    meridian open [token|accounts|board|pipeline|digest|memory|commands]
-    meridian skill [install|check] [--target antigravity|codex|all]
+    meridian open [home|agent|token|accounts|board|pipeline|digest|memory|settings|commands]
+    meridian skill [install|check] [--target Agent编号|all]
     """
     let group, action, command: String
     let target: String?
@@ -81,12 +87,16 @@ struct Args {
         command = action.isEmpty || rolling ? name : name + "." + action
         var flags = [String](), keys = [String](), positional: String?
         switch command {
+        case "config.show": keys = ["section", "for"]
+        case "config.init": flags = ["dry-run"]
+        case "config.apply": flags = ["stdin", "dry-run"]; keys = ["file", "if-revision"]
+        case "config.reset": flags = ["confirm"]; keys = ["section"]
         case "accounts.policy": keys = ["auto-switch", "relay-fallback", "preferred-relay", "switch-mode",
                                         "threshold", "account-floor"]
         case "accounts.switch": flags = ["restart", "later", "no-restart", "confirm-new-thread", "restore-official", "dry-run"]
         case "accounts.check-limit": keys = ["thread"]
         case "ask", "run":
-            keys = ["model", "effort", "session"]
+            keys = ["model", "effort", "session", "provider"]
             flags = command == "ask" ? ["models", "sessions"] : ["full"]
         case "work.update", "work.done":
             keys = ["id", "client", "stage", "conversation", "conversation-title", "note", "deliverable", "media", "gif", "workspace", "branch", "mr"]

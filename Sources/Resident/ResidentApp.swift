@@ -9,6 +9,8 @@ import MenuPanel
     var data = PanelContent()
     private var root = LedgerPulse.root
     private var engine: Engine?
+    private let lifecycle = DispatchQueue(label: "app.meridian.sources", qos: .utility)
+    private var observer: NSObjectProtocol?
     private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
     private var summary = MenuSummary()
     let link = WindowLink()
@@ -49,10 +51,9 @@ import MenuPanel
             return
         }
         installAppMenu()
-        engine = Engine(root: root, fixture: fixture) { [weak self] result in
-            Task { @MainActor in self?.accept(result) }
-        }
-        engine?.start()
+        let file = ConfigFile(root: root)
+        configureUsage(file, fixture: fixture)
+        if control == nil { observer = file.observe { [weak self] in self?.configureUsage(file) } }
         refresh = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -64,15 +65,26 @@ import MenuPanel
         refresh?.tolerance = 5
         if control == nil && root.appending(path: "Accounts/pending.json").exists { link.request(.check) }
         if args.contains("--commands") { link.open(Message(.assistant)) }
-        else if control == nil && !args.contains("--background") { link.open(Message(.open)) }
+        else if control == nil && !args.contains("--background") { openMain() }
         else if control == nil { tickAutoQuota() }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last, url.scheme == "meridian", let name = url.host,
-              let message = Message.destination(url) else { return }
-        if name == "accounts" { link.request(.check) }
-        link.open(message)
+    private func configureUsage(_ file: ConfigFile, fixture: URL? = nil) {
+        let config = try? file.read()
+        WorkbenchConfig.present(config ?? WorkbenchConfig())
+        let sources = config?.usage.sources ?? UsageConfig.available(in: home)
+        guard engine == nil || sources != feed.sources else { render(); return }
+        summary.reset(&data)
+        feed.sources = sources
+        let previous = engine
+        let next = Engine(root: root, fixture: fixture, sources: sources) { [weak self] result in
+            Task { @MainActor in self?.accept(result) }
+        }
+        engine = next
+        lifecycle.async {
+            do { _ = try previous?.finish(); next.start() }
+            catch { Task { @MainActor [weak self] in self?.accept(.failure(error)) } }
+        }
     }
 
     private func configureMenu() {
@@ -145,8 +157,7 @@ import MenuPanel
         let previous = data.pulse
         if errors.hasPrefix("账本同步中断，已保留") { errors = "" }
         if previous.isReady && previous.day != mixed.day {
-            data.remaining = []
-            data.cost = nil
+            summary.reset(&data)
             link.notify(Message(.batch))
         }
         data.pulse = mixed
@@ -199,6 +210,7 @@ import MenuPanel
         if let menuWindow, menuWindow.isVisible { menuWindow.close(); return }
         guard let button = status.button else { return }
         let panel = StatusPanel(data)
+        panel.openMain = { [weak self] in self?.openMain() }
         panel.activate = { [weak self] in self?.perform($0) }
         self.panel = panel
         render()
@@ -308,6 +320,8 @@ import MenuPanel
         checking?.invalidate()
         hotkey.stop()
         link.close()
+        if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
+        lifecycle.sync {}
         do { _ = try engine?.finish() }
         catch { NSLog("账本写入未完成 · %@", error.localizedDescription) }
         NSStatusBar.system.removeStatusItem(status)

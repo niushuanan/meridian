@@ -18,7 +18,7 @@ struct FactoryOverview: View {
                 if board { PaceLine(stats: stats) }
                 else { FactoryHeading(title: state.layout == 1 ? "项目车间" : "任务状态") }
                 Spacer(minLength: 0)
-                InsetSeg(items: ["8 环节", "项目车间", "按状态"], selected: $state.layout, compact: compact)
+                InsetSeg(items: ["\(state.workflow.stages.count) 环节", "项目车间", "按状态"], selected: $state.layout, compact: compact)
             }.frame(height: board ? 36 : 28).padding(.horizontal, board ? 8 : 0)
             if tasks.isEmpty {
                 if state.filter != nil {
@@ -153,14 +153,10 @@ private struct Workshop: View {
             }
             HStack(spacing: 8) {
                 if working.isEmpty, let newest {
-                    ClientEmblem(client: newest.latest.client, size: 16)
+                    ClientEmblem(agent: state.agents.identity(newest.latest.client), size: 16)
                     Text(FactoryStyle.ago(newest.latest.date, now: state.now) + " 更新").ui(11.5, .medium, Theme.control)
                 } else {
-                    ForEach(WorkClient.allCases, id: \.rawValue) { client in
-                        if working.contains(where: { $0.latest.client == client }) {
-                            ClientEmblem(client: client, size: 16, live: true)
-                        }
-                    }
+                    ClientLine(sources: state.workingSources(working), agents: state.agents, size: 16, live: true)
                     Text("\(working.count) 干活中").ui(11.5, .medium, Theme.control)
                 }
                 Spacer()

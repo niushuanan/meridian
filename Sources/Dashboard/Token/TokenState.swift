@@ -34,7 +34,15 @@ extension Metric {
 @Observable @MainActor final class TokenState {
     private let root: URL?
     private let preferences: UserDefaults?
-    private let feed = LedgerFeed()
+    private let feed: LedgerFeed
+    var usage: UsageConfig {
+        didSet {
+            guard usage != oldValue else { return }
+            book = nil
+            analysis = nil
+            refresh(force: true)
+        }
+    }
     @ObservationIgnored private var loading = false
     @ObservationIgnored private var scheduled: Task<Void, Never>?
     @ObservationIgnored private var dirty = true
@@ -150,13 +158,16 @@ extension Metric {
         guard let book else { return "" }
         let native = book.nativeDate.map { Display.date($0, "MM/dd HH:mm") } ?? "—"
         let extra = book.observedAt.map { Display.date($0, "MM/dd HH:mm") } ?? "—"
-        return (["上海时间 · 最新增量 \(native) · DSH 基线 \(extra)"] + book.clients.map {
+        let baseline = usage.sources.contains("dsh") ? "DSH 基线 \(extra)" : "本机账本"
+        return (["上海时间 · 最新增量 \(native) · \(baseline)"] + book.clients.map {
             Self.clientName($0) + " · " + (book.sources[$0] ?? "今日尚未同步")
         }).joined(separator: "\n")
     }
 
-    init(root: URL?, preferences: UserDefaults? = nil) {
+    init(root: URL?, profile: URL?, usage: UsageConfig, preferences: UserDefaults? = nil) {
         self.root = root
+        self.usage = usage
+        feed = LedgerFeed(base: profile ?? home)
         self.preferences = preferences
         self.unit = preferences.map(Display.savedUnit) ?? .million
     }
@@ -214,12 +225,12 @@ extension Metric {
             let data = try await feed.load(root: root, force: forced)
             var selection = self.selection(in: data)
             var daily: AuditReport?
-            while visible && !Task.isCancelled {
+            while visible && !Task.isCancelled && !forceNext {
                 let previous = analysis?.reports
                 let reports = await Task.detached(priority: .userInitiated) { [selection, daily] in
                     TokenReports(data, selection, daily: daily, previous: previous)
                 }.value
-                guard visible, !Task.isCancelled else { break }
+                guard visible, !Task.isCancelled, !forceNext else { break }
                 // A filter can change while the ledger or its comparison is being read.
                 selection = self.selection(in: data)
                 if reports.filter == selection {
@@ -243,10 +254,10 @@ extension Metric {
         }
         dirty = true
         guard let root, let forecast else { return }
-        Task {
+        Task { [usage] in
             guard let data = try? await feed.load(root: root), !visible else { return }
             let message = await Task.detached(priority: .utility) { Self.menuMessage(data) }.value
-            if !visible { forecast(message) }
+            if !visible && usage == self.usage { forecast(message) }
         }
     }
 

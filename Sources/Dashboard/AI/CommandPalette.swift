@@ -25,6 +25,9 @@ struct CommandPalette: View {
             .padding(.bottom, 4)
             .floatingPanel(radius: 12)
         }
+        .onChange(of: model.config.value.runtime.provider(for: .interactive), initial: true) { _, provider in
+            state.connect(to: provider)
+        }
         .onChange(of: model.choices.map(\.id)) { _, ids in
             if !ids.indices.contains(state.index) { state.index = 0 }
         }
@@ -46,10 +49,10 @@ struct CommandPalette: View {
     private var answer: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                if let brand = BrandLogos.provider(state.option.provider) {
+                if let brand = BrandLogos.provider(state.ready ? state.option.provider : state.providerName) {
                     BrandSymbol(brand: brand).frame(width: 16, height: 16)
                 } else { ModuleIcon(name: "ai-orb", size: 16) }
-                Text(state.option.label).ui(12.5, .semibold)
+                Text(state.ready && !state.options.isEmpty ? state.option.label : state.providerName).ui(12.5, .semibold)
                 Spacer()
                 let checked = state.steps.count { $0.status == "completed" }
                 if checked > 0 {
@@ -68,7 +71,7 @@ struct CommandPalette: View {
                         .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 150).fixedSize(horizontal: false, vertical: true)
             } else if state.busy && state.approvals.isEmpty {
-                Text(state.loading ? "正在连接本机 Antigravity" : state.thinking ? "正在核对依据" : "正在查证")
+                Text(state.loading ? "正在连接 \(state.providerName)" : state.thinking ? "正在核对依据" : "正在查证")
                     .ui(12.5, .regular, Theme.ink2)
             }
             if !state.issue.isEmpty {
@@ -111,10 +114,7 @@ struct CommandPalette: View {
                 ActionButton("拒绝") { state.approve(.reject, call: call) }.controlID("command-deny")
             }
         }
-        .padding(.leading, 14)
-        .background(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5).fill(Theme.waiting).frame(width: 3.5)
-        }.padding(10).insetWell(radius: 7, color: Theme.waiting.opacity(0.06))
+        .padding(10).insetWell(radius: 7, color: Theme.waiting.opacity(0.06))
     }
 
     private var rows: some View {
@@ -167,25 +167,29 @@ struct CommandPalette: View {
         HStack(spacing: 5) {
             Text("↑↓ 选择  ·  ↩ 执行").ui(11, .regular, Theme.ink2).fixedSize()
             Spacer(minLength: 0)
-            let models = state.options.map { model in
-                var item = SelectOption(model.id, model.label, brand: BrandLogos.provider(model.provider))
-                item.matches = { model.id.localizedCaseInsensitiveContains($0) }
-                return item
+            if state.ready, !state.options.isEmpty {
+                let models = state.options.map { model in
+                    var item = SelectOption(model.id, model.label, brand: BrandLogos.provider(model.provider))
+                    item.matches = { model.id.localizedCaseInsensitiveContains($0) }
+                    return item
+                }
+                SelectMenu(value: state.option.id, options: models, maxWidth: 184, onOpen: menuChanged) {
+                    state.configure("model", value: $0)
+                }.disabled(state.busy || state.loading).controlID("command-model")
+                if !state.efforts.isEmpty {
+                    let labels = ["low": "轻度", "medium": "中等", "high": "高", "xhigh": "极致"]
+                    let choices = state.efforts.map { SelectOption($0, (labels[$0] ?? $0) + "思考") }
+                    SelectMenu(value: state.effort, options: choices, maxWidth: 82, onOpen: menuChanged) {
+                        state.configure("thought_level", value: $0)
+                    }.disabled(state.busy || state.loading).controlID("command-effort")
+                }
             }
-            SelectMenu(value: state.option.id, options: models, maxWidth: 184, onOpen: menuChanged) {
-                state.configure("model", value: $0)
-            }.disabled(state.busy || state.loading).controlID("command-model")
-            if !state.efforts.isEmpty {
-                let labels = ["low": "轻度", "medium": "中等", "high": "高", "xhigh": "极致"]
-                let choices = state.efforts.map { SelectOption($0, (labels[$0] ?? $0) + "思考") }
-                SelectMenu(value: state.effort, options: choices, maxWidth: 82, onOpen: menuChanged) {
-                    state.configure("thought_level", value: $0)
-                }.disabled(state.busy || state.loading).controlID("command-effort")
+            if let options = state.provider?.accessOptions, !options.isEmpty {
+                let policies = options.map { SelectOption($0, $0.rawValue) }
+                SelectMenu(value: state.access, options: policies, maxWidth: 106, onOpen: menuChanged) { state.access = $0 }
+                    .disabled(state.busy).controlID("command-access")
             }
-            let policies = AgentAccess.interactive.map { SelectOption($0, $0.rawValue) }
-            SelectMenu(value: state.access, options: policies, maxWidth: 106, onOpen: menuChanged) { state.access = $0 }
-                .disabled(state.busy).controlID("command-access")
-            Text(state.loading ? "连接中" : state.ready ? "ACP 就绪" : "未连接")
+            Text(state.loading ? "连接中" : state.ready ? "已连接" : state.providerName)
                 .ui(11.5, .medium, state.ready && !state.loading ? Theme.done : Theme.control).fixedSize()
         }
         .padding(.horizontal, 14).frame(height: 40).overlay(alignment: .top) { Hairline() }

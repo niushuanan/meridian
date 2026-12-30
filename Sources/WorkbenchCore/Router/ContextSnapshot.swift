@@ -7,10 +7,15 @@ package struct ContextSnapshot: Sendable {
     let index: RoutingIndex
     package let contextualStrings: [String]
     package let scope: RouterScope
+    let agents: [AgentProfile]
+    let defaultAgentID: String
 
     package init(candidates: [RouterCandidate], profile: URL = home,
                  tasks: [[String: String]] = [], board: [[String: String]] = [],
                  scope: RouterScope = .init(), mapVersion: Int64 = 0, corrections: [String] = []) {
+        let config = try? ConfigFile(profile: profile).read()
+        agents = config?.routeAgents ?? WorkClient.builtins.filter(\.canDispatch)
+        defaultAgentID = config?.routing.defaultAgentID ?? agents.first?.id ?? ""
         self.scope = scope
         self.candidates = candidates
         self.profile = profile.standardizedFileURL
@@ -38,10 +43,12 @@ package struct ContextSnapshot: Sendable {
         let tasks = activeTasks(profile).filter {
             available[($0["client"] ?? "") + ":" + ($0["conversationId"] ?? "")] == true
         }
-        let board = coordination(profile).filter { item in
+        let probe = ContextProbe(profile: profile)
+        let sources = probe.config?.routing.contextSources
+        let board = (sources?.contains("coord") == false ? [] : coordination(profile)).filter { item in
             ["thread_id", "owner", "holder"].contains { field in
                 guard let id = item[field] else { return false }
-                return RouterScope.clients.contains { available[$0.rawValue + ":" + id] == true }
+                return probe.agents.contains { available[$0.id + ":" + id] == true }
             }
         }
         for i in rows.indices {
@@ -83,9 +90,9 @@ package struct ContextSnapshot: Sendable {
     }
 
     package func fallback(for text: String, hints: [RouterCandidate] = []) -> [RouterCandidate] {
-        let codex = text.localizedCaseInsensitiveContains(WorkClient.codex.name)
-        let preferred: WorkClient = codex ? .codex : .antigravity
         func mentions(_ value: String) -> Bool { !value.isEmpty && text.localizedCaseInsensitiveContains(value) }
+        let explicit = agents.first { mentions($0.name) || mentions($0.id) }
+        let preferred = explicit?.client ?? WorkClient(rawValue: defaultAgentID)
         let matches = candidates.filter { mentions($0.folderName) || mentions($0.alias) || mentions($0.title) }
         let siblings = candidates.filter { row in
             row.client == preferred && matches.contains { $0.folderPath == row.folderPath }
@@ -97,7 +104,7 @@ package struct ContextSnapshot: Sendable {
         }
         add(candidates.first { mentions($0.conversationId) })
         add(pool.first { $0.client == preferred && mentions($0.meridianTaskId) })
-        for hit in hints where !codex || hit.client == preferred { add(hit) }
+        for hit in hints where explicit == nil || hit.client == preferred { add(hit) }
         let recent = pool.first { $0.client == preferred } ?? pool.first
         add(recent)
         if let recent {

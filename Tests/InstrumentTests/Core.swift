@@ -21,7 +21,10 @@ import Foundation
         if CommandLine.arguments.contains("--audit-ingestion") { return try await suite.auditIngestion() }
         if CommandLine.arguments.contains("--audit-writes") { return try suite.measureWrites() }
         if CommandLine.arguments.contains("--relay") { return try await suite.testRelaySwitch() }
-        if CommandLine.arguments.contains("--cli") { return try suite.testCLI() }
+        if CommandLine.arguments.contains("--cli") {
+            try suite.testCLI()
+            return try suite.testConfigCLI()
+        }
         suite.testBilling()
         try suite.testPartialLineAndLargePayload()
         suite.testSourceBoundary()
@@ -45,6 +48,7 @@ import Foundation
         try await suite.testDSH()
         try await suite.testMemory()
         print("PASS Analytics · rates, forecasts, milestones, models, Shanghai day boundaries")
+        try await suite.testConfig()
         try await suite.testFactory()
         try suite.testFactoryDelta()
         try await suite.testBoard()
@@ -52,6 +56,7 @@ import Foundation
         try await suite.testAccounts()
         try await suite.testRelaySwitch()
         try suite.testCLI()
+        try suite.testConfigCLI()
         try await suite.testQuotaPolicy()
         try await suite.testQuotaTransport()
         try await suite.testServices()

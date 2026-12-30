@@ -127,7 +127,7 @@ enum Screens {
     }
 
     // Sample the middle gradient stop of the actual 2× icons, clear of the >_ cutout.
-    private static func accountMarks(_ image: NSBitmapImageRep, _ name: String) throws {
+    static func accountMarks(_ image: NSBitmapImageRep, _ name: String) throws {
         func codex(_ role: String, _ x: Int, _ y: Int) throws {
             var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
             image.getPixel(&pixel, atX: x, y: y)
@@ -136,7 +136,7 @@ enum Screens {
         }
         switch name {
         case "02-codex-accounts":
-            try codex("sidebar", 51, image.pixelsHigh - 44)
+            try codex("sidebar", 51, image.pixelsHigh - 137)
             try codex("header", 490, 44)
             try codex("official account row", 518, 226)
         case "02a-account-cards", "02g-accounts-cards-relay": try codex("official account card", 1450, 170)
@@ -213,10 +213,13 @@ enum Screens {
             }
         } else if ["v8-stages-wide", "v8-stages-late-wide", "v8-stages-compact"].contains(name) {
             let compact = name.hasSuffix("-compact")
-            for index in 0..<(compact ? 3 : 4) {
+            let stages = WorkflowConfig.v8.stages
+            let visible = name == "v8-stages-late-wide" ? stages.suffix(4) : stages.prefix(compact ? 3 : 4)
+            for (index, stage) in visible.enumerated() {
                 let x = 444 + index * (compact ? 492 : 528)
-                let delivered = name == "v8-stages-late-wide" && index == 3
-                try lettering((x + 24)..<(x + 300), 214..<270, delivered ? [57, 121, 85] : ink)
+                let delivered = stage.role == .terminal
+                let title = stage.role == .approval ? [153, 96, 16] : delivered ? [57, 121, 85] : ink
+                try lettering((x + 24)..<(x + 300), 214..<270, title)
                 let empty = compact && index == 2
                 try scan((x + 40)..<(x + 240), (height - 100)..<(height - 94),
                          delivered ? [241, 249, 243] : empty ? [249, 249, 251] : [244, 244, 246])

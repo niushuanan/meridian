@@ -74,7 +74,8 @@ extension Core {
 
     private func testPresets(_ root: URL, _ router: QuickRouter, _ snapshot: ContextSnapshot, _ clip: VoiceAudio) async throws {
         let store = RouterPresetStore(root: root)
-        let seeds = try store.load()
+        equal(try store.load(), [])
+        let seeds = try RouterPresetStore(root: nil).load()
         equal(seeds.map(\.name), ["规范软件开发流程", "UI/UX 设计师", "狂暴开发"])
         equal(seeds.map(\.id), ["standard-dev", "ui-ux-first", "turbo-direct"])
         equal(seeds.allSatisfy { $0.folderMatch.isEmpty }, true)
@@ -88,6 +89,7 @@ extension Core {
         equal(RouterPresetStore.compose(prompt: composed, preset: seeds[2]), composed)
         guard let file = store.file else { throw Problem("缺少预设文件") }
         let custom = #"[{"id":"weekly","name":"排班","routingHint":"按周整理排班","folderMatch":["sample"],"suffix":"只在发送时追加"}]"#
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(custom.utf8).write(to: file)
         let choices = try store.load()
         let plan = await router.route("原音匹配排班任务", snapshot: snapshot, audio: clip, presets: choices)
@@ -102,7 +104,7 @@ extension Core {
         equal(try Data(contentsOf: file), Data(custom.utf8))
         try Data("[]".utf8).write(to: file)
         equal(try store.load(), [])
-        print("PASS Presets · first-run seed, edited file, ACP topics, semantic selection and folder scope")
+        print("PASS Presets · clean defaults, v8 migration, edited file, ACP topics, semantic selection and folder scope")
     }
 
     @MainActor private func testCancellation(_ bridge: HarnessBridge) async throws {

@@ -118,19 +118,23 @@ private struct BoardDecisionBar: View {
     let active: Bool
 
     var body: some View {
+        let route = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
+        let name = state.receiver(route)?.name ?? "接收端"
         if active && state.sending {
-            Text("正在等待 Antigravity 回执…").ui(13, .medium, Theme.control)
+            Text("正在等待 \(name) 回执…").ui(13, .medium, Theme.control)
                 .frame(maxWidth: .infinity, minHeight: 32).controlID("board-sending")
-        } else if state.pendingDispatches[pin.id] != nil {
+        } else if let pending = state.pendingDispatches[pin.id] {
             HStack(spacing: 8) {
-                Text("派发待确认").ui(12.5, .medium, Theme.control)
+                Text(pending.queued ? "消息已排队" : "派发待确认").ui(12.5, .medium, Theme.control)
                 Spacer(minLength: 0)
                 ActionButton("查询回执", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
                     state.submit(pin)
                 }.controlID(active ? "board-check-receipt" : "")
-                ActionButton("放弃等待", height: 32) { state.abandon(pin) }
-                    .help("已发出的消息无法撤回，请先在 Antigravity 核对。")
-                    .controlID(active ? "board-abandon" : "")
+                if !pending.queued {
+                    ActionButton("放弃等待", height: 32) { state.abandon(pin) }
+                        .help("已发出的消息无法撤回，请先在 \(name) 核对。")
+                        .controlID(active ? "board-abandon" : "")
+                }
             }
         } else if active, let editor = state.editor {
             let note = editor == .note
@@ -194,9 +198,11 @@ struct BoardDeliveryLinks: View {
                     .padding(.horizontal, 9).frame(height: 30)
                     .background(BoardPalette.sageWash, in: Capsule())
             }
-            if !pin.conversationID.isEmpty {
-                ActionButton("打开对话", brand: .antigravity, kind: .outline, height: 30) {
-                    workspace.delivery.open(WorkSource(.antigravity, pin.conversationID, title: pin.route.conversationTitle))
+            if !pin.conversationID.isEmpty, let agent = workspace.board.receiver(pin.route) {
+                let source = WorkSource(agent.client, pin.conversationID, title: pin.route.conversationTitle)
+                let title = agent.opens(source) ? "打开对话" : "复制会话 ID"
+                ActionButton(title, brand: agent.brand, height: 30) {
+                    workspace.delivery.open(source)
                 }.controlID(interactive ? "board-open-" + pin.id : "")
             }
             if !pin.linkedTaskID.isEmpty {

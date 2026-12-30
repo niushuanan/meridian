@@ -9,7 +9,9 @@ import WorkbenchCore
     @ObservationIgnored private var sync: Task<Void, Never>?
     @ObservationIgnored private var revision = 0
     var overview = RouterOverview()
-    var client = WorkClient.antigravity
+    private(set) var agents = [AgentProfile]()
+    private(set) var summaryProvider: RuntimeProvider?
+    private(set) var client: WorkClient?
     var presented = false
     var expanded = false
     var editing: String?
@@ -23,6 +25,27 @@ import WorkbenchCore
         self.profile = profile
         if let profile, let bridge { summarizer = RoomSummarizer(profile: profile, bridge: bridge) }
         else { summarizer = nil }
+    }
+
+    func configure(_ config: WorkbenchConfig, refresh: Bool) {
+        let choices = config.routeAgents
+        if agents != choices { agents = choices }
+        if !choices.contains(where: { $0.client == client }) {
+            finishAlias(save: false)
+            client = choices.first { $0.id == config.routing.defaultAgentID }?.client ?? choices.first?.client
+            expanded = false
+        }
+        let provider = config.runtime.provider(for: .summarize)
+        if provider != summaryProvider {
+            summaryProvider = provider
+            status = ""
+            error = ""
+            sync?.cancel()
+        }
+        guard refresh else { return }
+        revision += 1
+        overview.scope.folders.removeAll { folder in !choices.contains { $0.client == folder.client } }
+        if presented { Task { await self.refresh() } }
     }
 
     var count: Int { overview.scope.enabledCount }
