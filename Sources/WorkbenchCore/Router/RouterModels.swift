@@ -23,7 +23,7 @@ package struct RouterCandidate: Equatable, Sendable {
                  lastUserQuestion: String = "", meridianTaskId: String = "", updatedAt: Date = .distantPast,
                  title: String = "", alias: String = "", topic: String = "") {
         self.client = client
-        self.folderPath = folderPath
+        self.folderPath = folderPath.hasPrefix("/") ? (folderPath as NSString).standardizingPath : folderPath
         self.projectId = projectId
         self.conversationId = conversationId
         self.lastUserQuestion = lastUserQuestion
