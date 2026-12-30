@@ -6,6 +6,7 @@ import Instrument
     private let source: TokenSource
     private let root: URL
     private let publish: (Result<LedgerPulse, Error>) -> Void
+    var sources = [String]()
     private var raw = LedgerPulse()
     private var lastRead = Date.distantPast
     private var delayed: Task<Void, Never>?
@@ -46,6 +47,7 @@ import Instrument
         }
         let pulse = raw
         lastRead = now
+        guard sources.contains("dsh") else { publish(.success(pulse)); return }
         reading = true
         Task {
             let result: Result<LedgerPulse, Error>

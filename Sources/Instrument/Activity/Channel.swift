@@ -74,6 +74,8 @@ package struct Message: Sendable, Codable {
 
     package static func destination(_ name: String) -> Message? {
         switch name {
+        case "agent": Message(.open, .agent)
+        case "tour": Message(.open, id: "tour")
         case "token": Message(.open, .token)
         case "accounts": Message(.open, .accounts)
         case "board": Message(.open, .board)

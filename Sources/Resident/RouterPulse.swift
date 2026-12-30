@@ -7,7 +7,9 @@ import Instrument
     private var job: Process?
 
     func tick(_ link: WindowLink) {
-        guard link.arguments.isEmpty else { return }
+        let config = WorkbenchConfig.current
+        guard link.arguments.isEmpty, config.runtime.provider(for: .summarize) != nil,
+              config.routeAgents.contains(where: { config.routing.contextSources.contains($0.id) }) else { return }
         minutes += 1
         guard minutes >= 5 else { return }
         minutes = 0

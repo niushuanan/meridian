@@ -9,9 +9,7 @@ private final class Watch: @unchecked Sendable {
     init(queue:DispatchQueue, consume:@escaping ([String])->Void) {
         self.queue = queue; self.consume = consume
     }
-    func start(_ fixture:URL?) throws {
-        let dirs = fixture.map { [$0.path] } ?? [".codex/sessions",".codex/archived_sessions",".gemini/antigravity/conversations"]
-            .map { home.appending(path:$0).path }
+    func start(_ dirs: [String]) throws {
         var context = FSEventStreamContext(version:0,info:Unmanaged.passUnretained(self).toOpaque(),retain:nil,release:nil,copyDescription:nil)
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagIgnoreSelf)
         guard let s = FSEventStreamCreate(nil,{ _,ptr,n,paths,flags,_ in
@@ -72,7 +70,13 @@ public final class Engine: @unchecked Sendable {
     private var watch: Watch?
     private var ledger: Journal!
     private var catalog: Catalog!
-    private let metadata = [Input.threads.url.path, Input.summaries.url.path].flatMap { [$0, $0 + "-wal"] }
+    private let sources: [String]
+    private var metadata = [String]()
+    private var folders: [URL] {
+        if let fixture { return [fixture] }
+        guard sources.contains("codex") else { return [] }
+        return UsageConfig.codexFolders.map { home.appending(path: $0) }.filter(\.exists)
+    }
     private var refreshPending = false
     private var pending = [String]()
     private let root: URL, fixture: URL?
@@ -80,10 +84,11 @@ public final class Engine: @unchecked Sendable {
     private var started = false
     private var checkpointPending = false
     private var scheduled: (date:Date, task:DispatchWorkItem)?
-    public init(root: URL = LedgerPulse.root, fixture: URL? = nil,
+    public init(root: URL = LedgerPulse.root, fixture: URL? = nil, sources: [String]? = nil,
                 report: @escaping @Sendable (Result<LedgerPulse, Error>) -> Void) {
         self.root = root
         self.fixture = fixture
+        self.sources = sources ?? (fixture == nil ? UsageConfig.available(in: home) : [])
         self.report = report
     }
     public func start() {
@@ -93,14 +98,24 @@ public final class Engine: @unchecked Sendable {
         }
     }
     private func boot() throws {
-        let watcher = Watch(queue:queue) { [weak self] names in self?.notify(names) }
-        watch = watcher
-        try watcher.start(fixture)
-        if fixture != nil && !root.appending(path:"history.bin").exists {
-            throw Problem("Missing isolated history fixture")
+        var paths = folders.map(\.path)
+        var databases = [String]()
+        if fixture == nil {
+            if sources.contains("codex") { databases.append(Input.threads.url.path) }
+            if sources.contains("antigravity-extension") {
+                databases.append(Input.summaries.url.path)
+                let folder = home.appending(path: UsageConfig.conversations)
+                if folder.exists { paths.append(folder.path) }
+            }
         }
-        ledger = try Journal(root)
-        catalog = Catalog(fixture == nil ? try? Database(.threads) : nil)
+        metadata = databases.flatMap { [$0, $0 + "-wal"] }
+        if !paths.isEmpty {
+            let watcher = Watch(queue: queue) { [weak self] names in self?.notify(names) }
+            watch = watcher
+            try watcher.start(paths)
+        }
+        ledger = try Journal(root, baseline: fixture == nil && sources.contains("dsh") ? History.build : History.empty)
+        catalog = Catalog(fixture == nil && sources.contains("codex") ? try? Database(.threads) : nil)
         if fixture == nil { try autoreleasepool { try catalog.refresh() } }
         try updateWatch()
         started = true
@@ -223,7 +238,6 @@ public final class Engine: @unchecked Sendable {
     }
     private func catchup() throws {
         var list = [(name:String,path:String)]()
-        let folders = fixture.map { [$0] } ?? [".codex/sessions",".codex/archived_sessions"].map { home.appending(path:$0) }
         for path in folders {
             if !path.exists { continue }
             try autoreleasepool {
@@ -241,7 +255,7 @@ public final class Engine: @unchecked Sendable {
         for file in list {
             try autoreleasepool { try readFile(URL(fileURLWithPath:file.path), snapshot: files) }
         }
-        guard fixture == nil else { return }
+        guard fixture == nil, sources.contains("antigravity-extension") else { return }
         for s in try Catalog.agents() {
             let last = ledger.index.cursor("ag/"+s.id)
             if s.running || (s.updated >= ledger.history.cutoff && s.updated >= last.offset) {
