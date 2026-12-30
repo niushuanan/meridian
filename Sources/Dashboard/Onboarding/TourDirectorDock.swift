@@ -48,7 +48,7 @@ struct TourDirectorDock: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                 .accessibilityLabel(demo.beat.subtitle)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 9)
         .floatingPanel(radius: 14)
     }
 }
