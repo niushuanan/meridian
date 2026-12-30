@@ -65,7 +65,7 @@ extension Core {
         update.id = sent.taskID
         update.progress = 65
         for (state, label) in [(WorkState.needsYou, "等你拍板"), (.blocked, "卡住了"), (.paused, "已暂停"),
-                               (.working, "处理中 65%"), (.done, "已合入 · 待复检")] {
+                               (.working, "处理中 65%"), (.done, "已交付 · 待复检")] {
             update.state = state
             try factory.append(update)
             let events = try factory.latest(for: [sent.taskID])

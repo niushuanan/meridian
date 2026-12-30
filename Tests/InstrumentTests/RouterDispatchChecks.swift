@@ -15,6 +15,7 @@ extension Core {
         let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
         equal(mode?.intValue, 0o600)
         let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100))
+        let config = try legacyConfig(root)
         let blocked = RouterScope(folders: [.init(.antigravity, path: fresh.folderPath, enabled: false)])
         try blocked.save(profile: root)
         do {
@@ -22,7 +23,7 @@ extension Core {
             throw Problem("停用目录仍允许发送。")
         } catch let error as Problem { equal(error.localizedDescription, "该项目已移出路由范围，请重新选择对话。") }
         equal(base.appending(path: "queue").exists, false)
-        try RouterScope(folders: RouterScope.clients.map { .init($0, path: fresh.folderPath) }).save(profile: root)
+        try RouterScope(folders: config.routeAgents.map { .init($0.client, path: fresh.folderPath) }).save(profile: root)
         let vocabulary = RouterVocabulary(profile: root)
         let feedback = RouterFeedback(plan: nil, spoken: "检查 QuickRoute 的进度")
         let corrected = "检查 QuickRouter 的进度"

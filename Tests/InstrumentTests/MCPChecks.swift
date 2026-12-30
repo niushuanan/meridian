@@ -130,7 +130,7 @@ extension Core {
         let workList = tools?.first { $0.text("name") == "meridian_work_list" }
         let fields = (workList?["inputSchema"] as? Row)?["properties"] as? Row
         let numbers = ["01", "02", "03", "04", "05", "06", "07", "08"]
-        equal((fields?["stage"] as? Row)?["enum"] as? [String], WorkStage.allCases.map(\.rawValue) + numbers)
+        equal((fields?["stage"] as? Row)?["enum"] as? [String], WorkflowConfig.v8.all.map(\.id) + numbers)
         let active = try call("work_list", ["project": "limix-wt-ui", "stage": "check"])
         let current = (active["tasks"] as? [Row])?.first
         let media = current?["media"] as? [[String: String]]

@@ -7,6 +7,7 @@ extension Core {
         let f = try RelayFixture(), store = f.store
         defer { try? FileManager.default.removeItem(at: f.root) }
         try f.ledger()
+        try legacyConfig(f.root)
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment["MERIDIAN_RELEASE_BINARY"] ?? environment["MERIDIAN_TEST_BINARY"] else {
             throw Problem("缺少隔离的命令行测试路径。")
@@ -194,10 +195,9 @@ extension Core {
         try run(["digest", "--hours", "2"], 2)
         try run(["digest", "week", "--hours", "3"], 2)
         try run(["memory", "--top", "3"])
-        for tab in ["token", "accounts", "pipeline", "memory", "digest", "commands"] {
+        for tab in ["agent", "token", "accounts", "pipeline", "memory", "digest", "commands"] {
             equal(try run(["open", tab, "--dry-run"]).text("tab"), tab)
         }
-        try run(["open", "agent", "--dry-run"], 2)
         try run(["ask", "只读"], 1)
         try run(["pipeline", "brief"], 2)
         try testMCP(binary: binary, root: f.root, forbidden: forbidden, archivedID: id)

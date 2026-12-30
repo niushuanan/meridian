@@ -50,6 +50,7 @@ extension Core {
         let root = Self.scratch.appending(path: UUID().uuidString)
         let ledger = FactoryLedger(root: root)
         defer { try? FileManager.default.removeItem(at: root) }
+        try legacyConfig(root, root: root)
         var entry = WorkUpdate()
         entry.id = "flow"
         entry.project = "Limix"
