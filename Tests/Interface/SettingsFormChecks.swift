@@ -43,6 +43,31 @@ extension SettingsChecks {
         try require(try !store.load().workspaces.contains { $0.id == "repo-1" }, "删除工作区未保存")
     }
 
+    static func prepareMonitorFolders(_ config: ConfigState, profile: URL) throws {
+        for folder in ["Studio", "Service", "Local", "New"] {
+            try FileManager.default.createDirectory(at: profile.appending(path: "Projects/" + folder), withIntermediateDirectories: true)
+        }
+        config.save {
+            $0.monitor.dispatchAgentID = "antigravity"
+            $0.workspaces.append(.init(id: "service", path: "~/Projects/Service", name: "服务端", projectID: "studio",
+                                      enabled: false, agentAliases: ["antigravity": "服务", "codex": "本地"]))
+            $0.workspaces.append(.init(id: "local", path: "~/Projects/Local", agentAliases: ["codex": "本地"]))
+            $0.workspaces.append(.init(id: "offline", path: "~/Projects/Offline"))
+        }
+        try require(config.error.isEmpty, config.error)
+    }
+
+    static func checkMonitorFolder(_ store: ConfigStore, path: String) throws {
+        let config = try store.load()
+        let routing = BoardRouting(profile: store.profile)
+        let active = routing.workspaces(in: config, matching: path)
+        let resolved = routing.resolve(.init(), defaultWorkspace: config.monitor.defaultWorkspace, collect: true)
+        try require(config.monitor.defaultWorkspace == path && active.count == 1 &&
+                    active.first?.agentAliases == ["antigravity": path.hasSuffix("Service") ? "服务" : ""] &&
+                    resolved.error == nil && resolved.plan.agentID == "antigravity",
+                    "加入范围后无法直接巡检或错误授权给其他接收端 \(resolved.error ?? "")")
+    }
+
     static func checkPresetFields(_ window: NSWindow, model: Workspace, store: ConfigStore, work: URL) async throws {
         guard let root = window.contentView?.superview else { throw Problem("预设页面未挂载") }
         func type(_ id: String, _ value: String) async throws -> NSTextView {

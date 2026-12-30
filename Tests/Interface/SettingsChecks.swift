@@ -55,11 +55,11 @@ import AppKit
             let rect = try frame("settings-step-\(n)")
             try require(rect.minY >= 44 && (n == 5 || rect.minY < 98), "定位第 \(n) 步失败 \(rect)")
         }
-        func choose(_ id: String, row: Int, searchable: Bool = false) async throws {
+        func choose(_ id: String, row: Int) async throws {
             try await click(id)
             guard let menu = SelectSurface.current(in: window) else { throw Problem("菜单未展开 \(id)") }
             try await Capture.click(window, x: menu.optionsRect.midX,
-                                    y: menu.optionsRect.minY + (searchable ? SelectMetrics.search : 0) + 6 + (CGFloat(row) + 0.5) * Theme.rowHeight)
+                                    y: menu.optionsRect.minY + 6 + (CGFloat(row) + 0.5) * Theme.rowHeight)
         }
         func checkScrollers(_ view: NSView) throws {
             try require(!(view is NSScroller) && !(view is NSTabView), "设置页出现滚动条或分页栏")
@@ -162,14 +162,30 @@ import AppKit
         try require(try store.load().routing.presets.isEmpty && model.agent.presets.isEmpty, "路由预设未删除")
         try require(Capture.frame(window, "monitor-enabled") == nil, "工作区仍有监控表单")
         try await click("settings-visible-board")
+        try require(!model.visiblePrimaryPages.contains(.board), "未能通过侧栏设置隐藏看板")
         try await click("settings-open-board")
-        try require(model.page == .board && !model.visiblePrimaryPages.contains(.board), "无法从设置进入已隐藏的看板")
+        try require(model.page == .board, "无法从设置进入已隐藏的看板")
+        let workspaces = config.value.workspaces
+        try prepareMonitorFolders(config, profile: profile)
+        try await Capture.settle(window)
         try await click("board-env-filter")
         try snap("board-env-menu-wide")
         try await click("board-env-manage")
         try require(model.board.tool == .environments && Capture.frame(window, "board-env-manager") != nil, "环境管理未打开")
+        let routing = BoardRouting(profile: profile)
+        try require(routing.workspaces(in: config.value).map(\.id) == ["app"], "可选仓库混入停用、不可访问或仅其他接收端可用的目录")
         try await edit("board-env-path", "~/Projects/Service")
-        try await choose("board-env-workspaces", row: 0, searchable: true)
+        try require(config.value.monitor.defaultWorkspace == "~/Projects/Studio" && Capture.frame(window, "board-env-join") != nil,
+                    "未授权的仓库直接覆盖了可用配置")
+        try snap("board-env-route-wide")
+        try await click("board-env-join")
+        try checkMonitorFolder(store, path: "~/Projects/Service")
+        let service = config.value.workspaces.first { $0.id == "service" }
+        try require(service?.enabled == false && service?.agentAliases == ["codex": "本地"], "启用巡检时改了其他接收端的权限或别名")
+        try await edit("board-env-path", profile.appending(path: "Projects/New").path)
+        try await click("board-env-join")
+        try checkMonitorFolder(store, path: profile.appending(path: "Projects/New").path)
+        try await choose("board-env-workspaces", row: 0)
         try require(config.value.monitor.defaultWorkspace == "~/Projects/Studio", "未应用已有工作区")
         try await click("monitor-enabled")
         try require(model.board.snapshot.configuredEnvironments.isEmpty, "关闭监控后仍可补采")
@@ -209,6 +225,8 @@ import AppKit
         model.navigate(.settings, id: "section:workspaces")
         try await Capture.settle(window)
         try await jump(4)
+        config.save { $0.workspaces = workspaces }
+        try await Capture.settle(window)
         try await click("settings-visible-board")
         config.save { $0.home = "settings" }
         try await click("settings-visible-agent")

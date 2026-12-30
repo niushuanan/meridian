@@ -1,5 +1,6 @@
 import SwiftUI
 import Instrument
+import WorkbenchCore
 
 struct BoardCollectorPanel: View {
     @Bindable var state: BoardState
@@ -8,13 +9,16 @@ struct BoardCollectorPanel: View {
 
     var body: some View {
         let names = state.snapshot.configuredEnvironments
+        let missingRepository = state.profile.map {
+            BoardRouting(profile: $0).workspaces(in: state.config, matching: state.workspacePath).isEmpty
+        } ?? false
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 SpriteView(size: 24, poster: 0)
                 let title = "选时段让 " + workspace.agentName + " 巡检"
                 Text(title).ui(15, .semibold).fixedSize(horizontal: false, vertical: true).scrollTargetFrame(title)
                 Spacer(minLength: 0)
-                if !names.isEmpty {
+                if !names.isEmpty && !missingRepository {
                     ActionButton("管理环境") { state.tool = .environments }.controlID("board-collector-manage")
                 }
             }
@@ -22,6 +26,9 @@ struct BoardCollectorPanel: View {
                 Text(state.environmentSetup.detail).ui(12.5, .regular, Theme.control)
                 ActionButton(state.environmentSetup.action, kind: .primary) { state.tool = .environments }
                     .controlID("board-collector-add")
+            } else if missingRepository {
+                Text("请先为巡检选择可派发的代码仓库。").ui(12.5, .regular, Theme.control)
+                ActionButton("选择代码仓库") { state.tool = .environments }.controlID("board-collector-repository")
             } else {
                 ScrollView {
                     BoardWrap(spacing: 4) {

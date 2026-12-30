@@ -45,9 +45,53 @@ package struct BoardRouting: Sendable {
 
     package init(profile: URL = home) { self.profile = profile }
 
-    private func available(_ path: String) -> Bool {
+    package func workspacePath(_ raw: String) -> String {
+        (ConfigDetect.expand(raw, profile: profile) as NSString).standardizingPath
+    }
+
+    package func available(_ path: String) -> Bool {
         var folder: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
+    }
+
+    package func workspaces(in config: WorkbenchConfig, matching raw: String? = nil) -> [WorkspaceEntry] {
+        guard let agent = config.dispatchAgent else { return [] }
+        let target = raw.map(workspacePath)
+        return config.workspaces.filter { entry in
+            guard entry.enabled && entry.applies(to: agent.id) else { return false }
+            let path = workspacePath(entry.path)
+            return (target == nil || target == path) && available(path)
+        }
+    }
+
+    // A disabled directory can still have aliases for several agents. Enable only the receiver.
+    package func join(_ raw: String, in config: inout WorkbenchConfig) throws {
+        let path = workspacePath(raw)
+        guard available(path) else { throw Problem("找不到项目目录，请重新选择。") }
+        guard let id = config.dispatchAgent?.id else { throw Problem("请先启用接收巡检任务的 Agent。") }
+        let matches = config.workspaces.indices.filter { workspacePath(config.workspaces[$0].path) == path }
+        let active = matches.first { config.workspaces[$0].enabled }
+        let assigned = matches.first { config.workspaces[$0].applies(to: id) }
+        let prior = assigned.map { config.workspaces[$0] }
+        if prior?.enabled == true { return }
+        let alias = prior?.agentAliases[id] ?? ""
+        if let active { config.workspaces[active].agentAliases[id] = alias }
+        if let assigned, let prior {
+            var others = prior.agentAliases
+            if others.isEmpty { for agent in config.agents { others[agent.id] = "" } }
+            others[id] = nil
+            if others.isEmpty {
+                if active == nil { config.workspaces[assigned].enabled = true }
+                else { config.workspaces.remove(at: assigned) }
+                return
+            }
+            config.workspaces[assigned].agentAliases = others
+        }
+        if active == nil {
+            let name = prior?.name ?? (path as NSString).lastPathComponent
+            config.workspaces.append(.init(id: UUID().uuidString.lowercased(), path: raw, name: name,
+                                           projectID: prior?.projectID ?? "", agentAliases: [id: alias]))
+        }
     }
 
     package func options() throws -> [BoardRouteOption] {
@@ -83,7 +127,7 @@ package struct BoardRouting: Sendable {
 
     package func resolve(_ plan: BoardRoutePlan, defaultWorkspace: String, collect: Bool = false) -> BoardResolvedRoute {
         let raw = plan.workspace.isEmpty ? defaultWorkspace : plan.workspace
-        let path = (ConfigDetect.expand(raw, profile: profile) as NSString).standardizingPath
+        let path = workspacePath(raw)
         var target = BoardRoutePlan(workspace: path, collab: plan.collab)
         func unavailable(_ reason: String) -> BoardResolvedRoute {
             BoardResolvedRoute(plan: target, fellBackToNew: false, error: reason, projectName: WorkProject(path).displayName)

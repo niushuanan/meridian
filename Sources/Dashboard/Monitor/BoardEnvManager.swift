@@ -20,6 +20,7 @@ struct BoardEnvManager: View {
     @Environment(Workspace.self) private var workspace
     private var config: ConfigState { workspace.config }
     private var monitor: MonitorConfig { config.value.monitor }
+    @State private var pendingPath: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -69,25 +70,55 @@ struct BoardEnvManager: View {
     }
 
     private var repository: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let route = state.profile.map(BoardRouting.init(profile:))
+        let choices = route?.workspaces(in: config.value) ?? []
+        let path = pendingPath ?? monitor.defaultWorkspace
+        let selected = choices.first { route?.workspacePath($0.path) == route?.workspacePath(path) }
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("代码仓库").ui(13, .semibold)
                 Spacer(minLength: 6)
-                let choices = config.value.workspaces
                 if !choices.isEmpty {
-                    SelectMenu(value: monitor.defaultWorkspace,
-                               options: choices.map { SelectOption($0.path, $0.name) }, maxWidth: 160, prompt: "从工作区选择") { path in
-                        config.save { $0.monitor.defaultWorkspace = path }
-                    }.controlID("board-env-workspaces")
+                    let options = choices.map { SelectOption($0.path, $0.name.isEmpty ? ($0.path as NSString).lastPathComponent : $0.name) }
+                    SelectMenu(value: selected?.path ?? "", options: options, maxWidth: 160, prompt: "从工作区选择") { select($0) }
+                        .controlID("board-env-workspaces")
                 }
                 ActionButton("选择本机目录") {
-                    guard let url = LocalDirectories.choose("选择仓库").first else { return }
-                    config.save { $0.monitor.defaultWorkspace = url.path }
+                    if let url = LocalDirectories.choose("选择仓库").first { select(url.path) }
                 }.controlID("board-env-browse")
             }
-            SettingField(title: "填写代码仓库的路径", value: monitor.defaultWorkspace) { path in
-                config.save { $0.monitor.defaultWorkspace = path }
-            }.controlID("board-env-path")
+            SettingField(title: "填写代码仓库的路径", value: path, save: select).controlID("board-env-path")
+            if route != nil, config.value.dispatchAgent == nil {
+                HStack {
+                    Text("还没有可接收巡检任务的 Agent。").ui(12, .regular, Theme.control)
+                    ActionButton("设置 Agent") { workspace.navigate(.settings, id: "section:agents") }
+                }
+            } else if let route, let agent = config.value.dispatchAgent, !path.isEmpty, selected == nil {
+                if route.available(route.workspacePath(path)) {
+                    HStack {
+                        Text("此目录不在 \(agent.name) 的路由范围内").ui(12, .regular, Theme.control)
+                        Spacer(minLength: 4)
+                        ActionButton("加入路由范围") {
+                            if config.save({ draft in
+                                try route.join(path, in: &draft)
+                                draft.monitor.defaultWorkspace = path
+                            }) { pendingPath = nil }
+                        }.controlID("board-env-join")
+                    }
+                } else {
+                    Text("找不到这个目录，请重新选择。").ui(12, .regular, Theme.failed)
+                }
+            }
+        }
+    }
+
+    private func select(_ raw: String) {
+        let path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let profile = state.profile, !path.isEmpty,
+           BoardRouting(profile: profile).workspaces(in: config.value, matching: path).isEmpty {
+            pendingPath = path
+        } else if config.save({ $0.monitor.defaultWorkspace = path }) {
+            pendingPath = nil
         }
     }
 
