@@ -37,7 +37,7 @@ struct StageKanban: View {
                 .onChange(of: state.stageFocus, initial: true) { old, index in
                     guard let index else { return }
                     withAnimation(reduced || old == index ? nil : FactoryStyle.motion) {
-                        reader.scrollTo(index, anchor: .center)
+                        reader.scrollTo(index, anchor: stages[index] == .delivered ? .trailing : .center)
                     }
                 }
             }
@@ -51,25 +51,29 @@ private struct StageColumn: View {
     let items: [WorkItem]
     let average: TimeInterval?
     let focused: Bool
+    @Environment(\.factoryAnimating) private var animate
+    @State private var onScreen = true
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
+        let delivered = stage == .delivered
+        let ink = delivered ? WorkState.done.ink : Theme.ink
         VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 5) {
                 HStack(spacing: 6) {
-                    if stage != .other { Text(stage.number).ui(12.5, .medium, Theme.control) }
-                    Text(stage.label).ui(13.5, .semibold)
+                    if stage != .other { Text(stage.number).ui(12.5, .medium, delivered ? ink : Theme.control) }
+                    Text(stage.label).ui(13.5, .semibold, ink)
                     Spacer(minLength: 0)
                     alert(.needsYou, "待定")
                     alert(.blocked, "卡住")
-                    Text("\(items.count)").ui(12.5, .semibold, Theme.ink2)
+                    Text("\(items.count)").ui(12.5, .semibold, delivered ? ink : Theme.ink2)
                         .contentTransition(reduced ? .identity : .numericText())
                 }
                 HStack(spacing: 4) {
                     Text(stage.hint)
                     Spacer(minLength: 0)
                     if let average { Text("平均 " + FactoryStyle.elapsed(average)) }
-                }.ui(11.5, .regular, Theme.muted)
+                }.ui(11.5, .regular, delivered ? ink : Theme.muted)
             }.lineLimit(1).padding(.horizontal, 4).padding(.top, 5)
             if items.isEmpty {
                 Text("暂无任务").ui(12, .regular, Theme.muted)
@@ -82,8 +86,10 @@ private struct StageColumn: View {
                 }.scrollBounceBehavior(.basedOnSize)
             }
         }.padding(8)
-            .insetWell(radius: 12, color: items.isEmpty ? Theme.inset : Theme.grouped)
-            .hairline(radius: 12, color: focused ? Theme.control.opacity(0.55) : .clear)
+            .environment(\.factoryAnimating, animate && onScreen)
+            .onScrollVisibilityChange(threshold: 0.01) { onScreen = $0 }
+            .insetWell(radius: 12, color: delivered ? WorkState.done.wash.opacity(0.65) : items.isEmpty ? Theme.inset : Theme.grouped)
+            .hairline(radius: 12, color: delivered ? ink.opacity(focused ? 0.48 : 0.2) : focused ? Theme.control.opacity(0.55) : .clear)
             .animation(reduced ? nil : FactoryStyle.motion, value: focused)
     }
 
@@ -93,7 +99,7 @@ private struct StageColumn: View {
     }
 }
 
-private struct StageCard: View {
+struct StageCard: View {
     let state: DeliveryState
     let item: WorkItem
     @State private var hover = false
@@ -115,23 +121,17 @@ private struct StageCard: View {
                                 .help([event.branch, event.mr].filter { !$0.isEmpty }.joined(separator: "  "))
                         }
                         Spacer(minLength: 0)
-                        WorkBadge(state: item.state)
-                        if let visit = item.visits.last {
-                            Text(FactoryStyle.elapsed(visit.seconds(at: state.now)))
-                                .ui(11.5, .medium, Theme.control).fixedSize().help("本环节停留时间")
-                        }
-                    }
-                    HStack(spacing: 6) {
-                        ClientLine(sources: item.sources, live: item.state == .working, aligned: true)
-                        Text(item.title).ui(12.5, .medium).lineLimit(2).truncationMode(.tail)
-                            .fixedSize(horizontal: false, vertical: true).help(item.title)
-                    }
+                        WorkTime(state: state, item: item)
+                    }.padding(.trailing, 30).frame(minHeight: 24)
+                    Text(item.title).ui(13, .semibold).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true).help(item.title)
                     Text(event.headline).ui(12, question ? .medium : .regular, question ? item.state.ink : Theme.control)
                         .lineLimit(2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(question ? 7 : 0)
                         .insetWell(radius: 7, color: question ? item.state.wash : .clear).help(event.headline)
                 }.padding(10).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().controlID(key)
+                .overlay(alignment: .topTrailing) { WorkStateSprite(state: state, item: item).padding(10) }
             if !item.media.isEmpty {
                 MediaStrip(state: state, item: item, compact: true).padding(.horizontal, 10).padding(.bottom, 8)
             }

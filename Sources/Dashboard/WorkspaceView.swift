@@ -34,7 +34,6 @@ struct WorkspaceView: View {
                 }
                 .allowsHitTesting(!covered)
                 .accessibilityHidden(covered)
-            FlightTrail(flight: model.agent.flight, collapsed: model.sidebarCollapsed)
             if let preview {
                 MediaLightbox(state: model.delivery, preview: preview)
                     .allowsHitTesting(finish == nil)
@@ -246,7 +245,7 @@ private struct SidebarItem: View {
         .focusEffectDisabled()
         .controlID("page-\(page.rawValue)")
         .help(page == .agent ? "\(model.agentName) · 双击改名" : page.title)
-        .overlay { if page == .pipeline { FlightDestination(agent: model.agent) } }
+        .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovered = $0 }
     }

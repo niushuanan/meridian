@@ -37,8 +37,7 @@ extension Meridian {
             result["text"] = "\(saved.taskID) · \(saved.state.label) · \(saved.headline)"
             return result
         case "list":
-            let groups = try args["state"] == WorkState.done.rawValue ? ledger.histories() : ledger.activeHistories()
-            let items = try workList(FactorySnapshot(groups), project: project, state: args["state"], stage: args["stage"])
+            let items = try workList(project: project, state: args["state"], stage: args["stage"])
             return ["tasks": items.map { task($0) }, "count": items.count,
                     "text": items.isEmpty ? "还没有匹配的任务。" : items.map {
                         "\($0.id)  \($0.project) · \($0.title)  \($0.latest.stage.label) · \($0.state.label) \($0.latest.progress)%  \($0.latest.headline)"
@@ -73,11 +72,12 @@ extension Meridian {
         return stage
     }
 
-    func workList(_ snapshot: FactorySnapshot, project: String, state: String?, stage: String?) throws -> [WorkItem] {
+    func workList(project: String, state: String?, stage: String?) throws -> [WorkItem] {
         let filter = try stageOption(stage)
         if let state, WorkState(rawValue: state) == nil { throw Failure.usage }
-        return snapshot.items(project: project).filter { item in
-            (state == nil ? item.state != .done : item.state.rawValue == state) &&
+        let groups = try state == WorkState.done.rawValue || filter == .delivered ? ledger.histories() : ledger.activeHistories()
+        return FactorySnapshot(groups).items(project: project).filter { item in
+            (state == nil ? filter == .delivered || item.state != .done : item.state.rawValue == state) &&
             (filter == nil || item.latest.stage == filter)
         }
     }

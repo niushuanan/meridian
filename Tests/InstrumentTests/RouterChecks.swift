@@ -41,12 +41,15 @@ extension Core {
         async let route = router.route("继续做", snapshot: snapshot, wav: wav)
         async let polish = router.polish("保留对比", wav: wav) { chunks.append($0) }
         let (plan, draft) = await (route, polish)
-        equal(plan.candidates, [target, recent, fresh])
+        var titled = fresh
+        titled.topic = "继续处理筛选条件"
+        equal(plan.candidates, [target, recent, titled])
         equal(plan.mode, "plan")
         equal(draft, "保留对比。")
         equal(chunks, ["保留", "保留对比。"])
         let invalid = await router.route("invalid", snapshot: snapshot)
         equal(invalid.candidates, snapshot.fallback(for: "invalid"))
+        try await testPresets(root, router, snapshot)
         let short = QuickRouter(bridge: bridge, timeout: .milliseconds(120))
         let delayed = await short.route("timeout", snapshot: snapshot)
         equal(delayed.candidates, snapshot.fallback(for: "timeout"))
@@ -63,6 +66,38 @@ extension Core {
         try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
         print("PASS Router · one process, concurrent sessions, isolated permissions, WAV, fallback, shutdown, delivery receipts")
+    }
+
+    private func testPresets(_ root: URL, _ router: QuickRouter, _ snapshot: ContextSnapshot) async throws {
+        let store = RouterPresetStore(root: root)
+        let seeds = try store.load()
+        equal(seeds.map(\.name), ["规范软件开发流程", "先出 UI/UX 设计图", "狂暴直干"])
+        equal(seeds[0].id, "standard-dev")
+        equal(seeds.allSatisfy { $0.folderMatch.isEmpty }, true)
+        for i in 1...4 { equal(seeds[0].suffix.contains("\n\(i). "), true) }
+        let scoped = try AgentFixture.scopedPreset()
+        equal(scoped.matches(RouterCandidate(client: .codex, folderPath: "/workspace/acme-web")), true)
+        equal(scoped.matches(RouterCandidate(client: .codex, folderPath: "/workspace/not-acme-web")), false)
+        equal(seeds[1].suffix.contains("Google Flow"), true)
+        equal(seeds[2].speedLabel, "Fast + Persistent")
+        let composed = RouterPresetStore.compose(prompt: "确认测试", preset: seeds[2])
+        equal(RouterPresetStore.compose(prompt: composed, preset: seeds[2]), composed)
+        guard let file = store.file else { throw Problem("缺少预设文件") }
+        let custom = #"[{"id":"weekly","name":"排班","routingHint":"按周整理排班","folderMatch":["sample"],"suffix":"只在发送时追加"}]"#
+        try Data(custom.utf8).write(to: file)
+        let choices = try store.load()
+        let plan = await router.route("匹配排班任务", snapshot: snapshot, presets: choices)
+        equal(plan.presetId, "weekly")
+        equal(plan.candidates.map(\.topic).map(\.count).allSatisfy { (6...14).contains($0) }, true)
+        equal(plan.candidates.first?.displayLabel, "Antigravity / sample / 门店排班按周导出重构")
+        equal(plan.candidates[1].destination.hasPrefix("新对话 · 排班汇总"), true)
+        let outside = ContextSnapshot(candidates: [RouterCandidate(client: .antigravity, folderPath: "/else", conversationId: "c2")],
+                                      profile: root)
+        equal(await router.route("匹配排班任务", snapshot: outside, presets: choices).presetId, nil)
+        equal(try Data(contentsOf: file), Data(custom.utf8))
+        try Data("[]".utf8).write(to: file)
+        equal(try store.load(), [])
+        print("PASS Presets · first-run seed, edited file, ACP topics, semantic selection and folder scope")
     }
 
     @MainActor private func testCancellation(_ bridge: HarnessBridge) async throws {
@@ -158,10 +193,14 @@ extension Core {
         let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
         equal(mode?.intValue, 0o600)
         let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100))
+        let presets = try RouterPresetStore(root: nil).load()
+        let turbo = presets[2]
+        let scoped = try AgentFixture.scopedPreset()
         for candidate in [fresh, target] {
             let id: UUID
             do {
-                _ = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document], title: "离线投递", mode: "execute")
+                _ = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document], title: "离线投递",
+                                              mode: "execute", preset: candidate.isNew ? turbo : scoped)
                 preconditionFailure("Queue writes are not proof of delivery")
             } catch DeliveryPending.waiting(let key) { id = key }
             let name = id.uuidString.lowercased() + ".json"
@@ -169,6 +208,7 @@ extension Core {
             guard let row = object(try Data(contentsOf: path)) else { throw Problem("Missing v2 request") }
             equal(row.number("version"), 2)
             equal(row.text("action"), candidate.action)
+            equal(row.text("prompt"), candidate.isNew ? "确认测试\n\nFast+persistent 模式。Codex 完成大部分工作。" : "确认测试")
             equal(row.text("projectId"), "p")
             equal(row.text("conversationId"), candidate.conversationId)
             equal(row["attachments"] as? [[String: String]], [image.record, document.record])
@@ -190,8 +230,9 @@ extension Core {
         import json, sys
         args = sys.argv[1:]
         route = ["new","--project","/sample","--method","app-server","--no-wait"] if args[0]=="new" else ["steer","--thread","\#(thread)"]
+        if args[0] == "new": route += ["--speed-tier", "fast", "--persistent"]
         assert args == route + ["--image","\#(image.url.path)","--mode","execute","--message","-","--json"]
-        assert sys.stdin.read() == "投递测试\n\n附带本地文件\n\#(document.url.path)"
+        assert sys.stdin.read() == "投递测试\n\nFast+persistent 模式。Codex 完成大部分工作。\n\n附带本地文件\n\#(document.url.path)"
         payload = {"ok":True, "thread_id":"\#(thread)", "via":"desktop_queue"}
         if args[0] == "new":
             payload.update(turn_id="turn", turn_status="inProgress")
@@ -203,7 +244,7 @@ extension Core {
         for id in ["", thread] {
             let candidate = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: id)
             let sent = try await dispatcher.send(candidate, prompt: "投递测试", attachments: [image, document],
-                                                 title: "同步文件", mode: "execute")
+                                                 title: "同步文件", mode: "execute", preset: turbo)
             equal(sent.conversationID, thread)
             equal(sent.mode, "desktop_queue")
             equal(sent.queued, !id.isEmpty)

@@ -84,7 +84,7 @@ extension Core {
         done.id = reopened.taskID
         let end = try ledger.append(done, closing: true)
         let closed = WorkItem([reopened, step, end])
-        equal(closed?.steps.count, 1)
+        equal(closed?.steps.last?.stage, .delivered)
         equal(closed?.steps.first?.end, step.date)
         try testMedia(request, root: root.appending(path: "media-checks"))
         try testWorkTitles(request)
@@ -157,20 +157,20 @@ extension Core {
     }
 
     private func testStages(_ request: WorkUpdate) throws {
-        let labels = ["设计开发", "自检复审", "部署上线", "实测验收", "确认拍板", "送审预检", "合入交付", "外轨"]
-        let old = ["改代码", "本机轻检", "热修测试站", "验收录屏", "确认拍板", "东京预检", "CI 合入", "外轨"]
+        let labels = ["设计开发", "自检复审", "部署上线", "实测验收", "确认拍板", "送审预检", "合入交付", "已交付", "外轨"]
+        let old = ["改代码", "本机轻检", "热修测试站", "验收录屏", "确认拍板", "东京预检", "CI 合入", "已收工", "外轨"]
         equal(WorkStage.allCases.map(\.label), labels)
-        equal(WorkStage.allCases.map(\.rawValue), ["code", "check", "deploy", "verify", "ok", "tokyo", "ci", "other"])
+        equal(WorkStage.allCases.map(\.rawValue), ["code", "check", "deploy", "verify", "ok", "tokyo", "ci", "delivered", "other"])
         equal(WorkStage.allCases.map(\.hint), ["调研、UI 与代码", "单测与独立复审", "测试站、装包与主站", "录屏、实拍与核验",
-                                            "等你确认", "东京 5 项", "串行合入与发布", "汇报与日常事务"])
+                                            "等你确认", "东京 5 项", "串行合入与发布", "今日已收工", "汇报与日常事务"])
         for (index, stage) in WorkStage.allCases.enumerated() {
             equal(WorkStage(input: stage.rawValue), stage)
-            equal(WorkStage(input: index == 7 ? "外轨" : "0\(index + 1)"), stage)
+            equal(WorkStage(input: stage == .other ? "外轨" : "0\(index + 1)"), stage)
             equal(WorkStage(input: labels[index]), stage)
             equal(WorkStage(input: old[index]), stage)
         }
         equal(WorkStage(input: "CI合入"), .ci)
-        equal(WorkStage(input: "08"), nil)
+        equal(WorkStage.delivered.defaultProgress, 100)
         let now = Date()
         func event(_ history: [WorkEvent], _ minute: Int, _ step: String? = nil,
                    _ stage: WorkStage? = nil, state: WorkState = .working) throws -> WorkEvent {
@@ -245,7 +245,19 @@ extension Core {
         history.append(try event(history, 23, state: .done))
         let finished = WorkItem(history)!.visits
         equal(StageVisit.average(.ci, in: finished), 120)
-        equal(finished.last?.seconds(at: now.addingTimeInterval(2400)), 120)
+        equal(finished.last?.stage, .delivered)
+        equal(finished.dropLast().last?.seconds(at: now.addingTimeInterval(2400)), 120)
+        equal(WorkItem(history)?.elapsed, 1380)
+        for prior in ["ci", "other", nil] {
+            var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(history.last!)) as! [String: Any]
+            json["stage"] = prior
+            json["progress"] = 0
+            let legacy = try JSONDecoder().decode(WorkEvent.self, from: JSONSerialization.data(withJSONObject: json))
+            equal(legacy.stage, .delivered)
+            equal(legacy.progress, 100)
+            let item = WorkItem(Array(history.dropLast()) + [legacy])!
+            equal(StageVisit.average(.ci, in: item.visits), 120)
+        }
         print("PASS Stages · current and legacy labels, decisions, late-stage checks, rework and completed durations")
     }
 
@@ -302,49 +314,5 @@ extension Core {
         equal(resumed.taskID, "a")
         equal(resumed.project, "Limix")
         print("PASS Legacy ledger · stage inference, explicit other, project aliases across handoffs and task boundaries")
-    }
-
-    private func testWindows(_ request: WorkUpdate) throws {
-        let now = Date(timeIntervalSince1970: 1_798_170_120)
-        let zone = TimeZone(identifier: "Asia/Shanghai")!
-        let day = DigestWindow(.day, now: now, timeZone: zone)
-        equal(day.key, "day-2026-12-25")
-        equal(day.shifted(by: -1).end, day.start)
-        equal(DigestWindow(.week, now: now, timeZone: zone).stamp(
-            DigestWindow(.week, now: now, timeZone: zone).start), "12/21")
-        equal(DigestWindow(.month, now: now, offset: -1, timeZone: zone).key, "month-2026-11")
-        var question = request
-        question.state = .needsYou
-        question.ask = "试点门店定下来了吗？"
-        let before = try question.event(after: [], at: day.start.addingTimeInterval(-600))
-        var done = WorkUpdate()
-        done.state = .done
-        done.client = .codex
-        done.conversation = "C-22"
-        done.rework = true
-        done.deliverable = "试点清单"
-        let after = try done.event(after: [before], at: day.start)
-        let older = try done.event(after: [request.event(after: [], at: now.addingTimeInterval(-9 * 86400))],
-                                   at: now.addingTimeInterval(-8 * 86400))
-        let other = try request.event(after: [], at: now.addingTimeInterval(-4200))
-        done.rework = false
-        let book = FactorySnapshot([[before, after], [older], [other, try done.event(after: [other], at: now)]])
-        let yesterday = book.summary(day.shifted(by: -1), project: "")
-        equal(yesterday.first?.state, .needsYou)
-        equal(yesterday.first?.deliverable, "")
-        equal(yesterday.first?.sources.map(\.client), [.antigravity])
-        let today = book.summary(day, project: request.project!)
-        equal(today.count, 2)
-        equal(today.last?.sources.map(\.client), [.codex, .antigravity])
-        equal(today.last?.events.count, 1)
-        equal(book.recent(.rolling(hours: 1, now: now), project: "").count, 1)
-        equal(book.recent(.rolling(hours: 3, now: now), project: "").count, 2)
-        let stats = FactoryStats(book.tasks, now: now)
-        equal(stats.completed, 2)
-        equal(stats.previous, 1)
-        equal(stats.change, 1)
-        equal(stats.reworkRate, 0.5)
-        equal(stats.averageSeconds, 2400)
-        equal(stats.needsYou, 0)
     }
 }

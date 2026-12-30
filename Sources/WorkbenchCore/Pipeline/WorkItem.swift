@@ -88,21 +88,23 @@ package struct WorkItem: Identifiable, Sendable {
     package var state: WorkState { latest.state }
     package var title: String { latest.title }
     package var project: String { events[0].project }
-    package var started: Date { events[0].date }
+    package let started: Date
     package var deliverable: String { events.last { !$0.deliverable.isEmpty }?.deliverable ?? "" }
     package var reworked: Bool { events.contains(where: \.rework) }
     package var elapsed: TimeInterval { max(0, latest.date.timeIntervalSince(started)) }
 
     package init?(_ history: [WorkEvent], origins: ArraySlice<WorkEvent>? = nil, names: WorkProject.Names = .init()) {
         let events = names.resolved(history)
-        guard let latest = events.last else { return nil }
+        let historyToDate = origins ?? events[...]
+        guard let latest = events.last, let first = historyToDate.first else { return nil }
+        self.started = first.date
         self.events = events
         self.latest = latest
         self.steps = WorkStep.track(events)
         self.media = events.reduce(into: [WorkMedia]()) { $0.include($1.media) }
         self.visits = StageVisit.group(events)
         var sources = [WorkSource]()
-        for event in (origins ?? events[...]).reversed() where !sources.contains(where: { $0.client == event.client }) {
+        for event in historyToDate.reversed() where !sources.contains(where: { $0.client == event.client }) {
             sources.append(event.source)
         }
         self.sources = sources

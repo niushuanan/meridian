@@ -99,8 +99,6 @@ import WorkbenchCore
     }
 
     private func workRecords(_ name: String, _ args: Record) throws -> Record {
-        let activeOnly = router && args.text("state") != WorkState.done.rawValue
-        let book = try FactorySnapshot(activeOnly ? app.ledger.activeHistories() : app.ledger.histories())
         let project = args.text("project")
         let items: [WorkItem]
         if name == "meridian_digest" {
@@ -114,12 +112,12 @@ import WorkbenchCore
                       (-999...0).contains(offset) else { throw Failure.usage }
                 window = DigestWindow(period, offset: offset)
             }
-            items = book.summary(window, project: project)
+            items = try FactorySnapshot(app.ledger.histories()).summary(window, project: project)
         } else if name == "meridian_work_inspect" {
-            guard let task = book.tasks.first(where: { $0.id == args.text("id") }) else { throw Failure.missing }
+            guard let task = try FactorySnapshot(app.ledger.histories()).tasks.first(where: { $0.id == args.text("id") }) else { throw Failure.missing }
             items = [task]
         } else {
-            items = try app.workList(book, project: project, state: args["state"] as? String,
+            items = try app.workList(project: project, state: args["state"] as? String,
                                      stage: args["stage"] as? String)
         }
         let rows = items.map { item -> Record in

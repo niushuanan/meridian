@@ -92,13 +92,15 @@ target_objects Dashboard MenuPanel WorkbenchCore
 link_program Dashboard "$dashboard" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
     -Xlinker "$PWD/Packaging/DashboardInfo.plist"
 
-mkdir -p "$resources/Skills/meridian/references"
+mkdir -p "$resources/Router" "$resources/Skills/meridian/references"
+install -m 644 Packaging/Router/presets.json "$resources/Router/"
 install -m 644 Packaging/Skills/meridian/SKILL.md "$resources/Skills/meridian/"
 install -m 644 Packaging/Skills/meridian/references/account-switching.md "$resources/Skills/meridian/references/"
 install -m 644 Packaging/Skills/meridian/references/monitor-board.md "$resources/Skills/meridian/references/"
 install -m 644 Packaging/Skills/AGENTS_SNIPPET.md "$resources/Skills/"
 install -m 644 Packaging/App.plist "$app/Contents/Info.plist"
 install -m 644 Packaging/LobeHub-LICENSE.txt "$app/Contents/Resources/LobeHub-LICENSE.txt"
+install -m 644 Packaging/Bloub-LICENSE.txt "$resources/Bloub-LICENSE.txt"
 install -m 644 Packaging/Yetone-LICENSE.txt "$resources/Yetone-LICENSE.txt"
 plutil -lint "$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == "Meridian" ]]

@@ -6,6 +6,7 @@ import MenuPanel
 struct WorkTimeline: View {
     @Bindable var state: DeliveryState
     let compact: Bool
+    @Environment(\.factoryAnimating) private var animate
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -21,6 +22,7 @@ struct WorkTimeline: View {
                     // Keep the queue and its card folds mounted when the sidebar changes the layout.
                     AttentionQueue(state: state, compact: compact)
                         .frame(width: compact ? bounds.size.width : split)
+                        .environment(\.factoryAnimating, animate && !feedOnly)
                         .opacity(feedOnly ? 0 : 1).allowsHitTesting(!feedOnly).accessibilityHidden(feedOnly)
                     if !compact || feedOnly {
                         HStack(spacing: 0) {

@@ -332,9 +332,9 @@ import WorkbenchCore
         }
         print("\(name).png \(image.pixelsWide) × \(image.pixelsHigh)")
     }
-    static func raster(_ view: NSView) throws -> NSBitmapImageRep {
+    static func raster(_ view: NSView, scale: Int = 2) throws -> NSBitmapImageRep {
         let size = view.bounds.size
-        let w = Int(size.width) * 2, h = Int(size.height) * 2
+        let w = Int(size.width) * scale, h = Int(size.height) * scale
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 32) else { throw Problem("无法分配截图缓冲区") }

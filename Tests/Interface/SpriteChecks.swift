@@ -43,7 +43,8 @@ import SwiftUI
     try require(upper.pitch > 0 && lower.pitch < 0, "First result must attract the gaze immediately")
     let hero = SpriteClips.pose(.dispatching, at: 0.44)
     let hud = SpriteClips.pose(.dispatching, at: 0.44, floating: true)
-    try require(hero.yaw < 0 && hero.alpha == 1 && hud.alpha == 0, "Only the desktop sprite should disappear")
+    try require(hero.yaw > 0 && hero.alpha == 1 && hud.alpha == 1 && hud.smile == 1 && hero.smile == 1,
+                "Both original sprites must smile and remain visible")
 
     var envelope = SpriteEnvelope(), twice = SpriteEnvelope()
     envelope.advance(rms: 0.02, dt: 0.5)
@@ -62,7 +63,14 @@ import SwiftUI
     input.phase = .dispatching
     _ = live.frame(input, at: 2)
     let launch = live.frame(input, at: 2.20), exit = live.frame(input, at: 2.28)
-    try require(launch.x > 0.24 && launch.y < -0.20 && exit.alpha < 0.001,
-                "HUD closed before the sprite completed its launch")
+    try require(launch.x == 0 && launch.squash > 0.08 && exit.alpha == 1 && exit.smile == 1,
+                "The HUD sprite left the ground instead of nodding")
+    let launchFrame = CloneMotion(seconds: 0, rise: 230, floating: true)
+    let run = CloneMotion(seconds: 0.35, rise: 230, floating: true)
+    let end = CloneMotion(seconds: CloneMotion.duration, rise: 230, floating: true)
+    try require(launchFrame.scale == 1 && run.opacity == 1 && run.point.y < -100 && end.point.y == -230 &&
+                abs(end.scale - 0.16) < 0.001 && end.opacity == 0, "Runway perspective or fade changed")
+    let step = CloneMotion(seconds: 1 / 8.5, rise: 230, floating: false)
+    try require(launchFrame.stride > 0.9 && step.stride < -0.9, "Feet must alternate every step")
     print("PASS Sprite · 64 cubics, 512 radii, projected eyes, independent feedback and audio envelope")
 }

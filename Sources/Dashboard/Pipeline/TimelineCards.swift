@@ -20,11 +20,11 @@ struct DecisionCard: View {
                         WorkListTitle(item: item)
                         Spacer(minLength: 0)
                         StageCaption(stage: event.stage)
-                        WorkBadge(state: item.state)
                         Text("\(event.progress)%").ui(13, .semibold, item.state.ink).fixedSize()
                             .contentTransition(reduced ? .identity : .numericText())
                             .animation(reduced ? nil : FactoryStyle.motion, value: event.progress)
-                    }
+                        WorkTime(state: state, item: item)
+                    }.padding(.trailing, 30).frame(minHeight: 24)
                     Text(event.note).ui(12.5, .regular, Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                     if showQuestion && !event.ask.isEmpty && event.ask != event.note {
                         Text(event.ask).ui(13, .medium, item.state.ink).lineSpacing(3)
@@ -33,6 +33,7 @@ struct DecisionCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain).focusEffectDisabled().controlID("queue-" + item.id)
+            .overlay(alignment: .topTrailing) { WorkStateSprite(state: state, item: item) }
             .padding(.horizontal, 14).padding(.top, 14)
             if !item.media.isEmpty {
                 MediaStrip(state: state, item: item).padding(.horizontal, 14).padding(.top, 10)
@@ -78,18 +79,15 @@ struct WorkRow: View {
                 HStack(alignment: .top, spacing: 10) {
                     ClientLine(sources: item.sources, live: item.state == .working, aligned: true)
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            WorkListTitle(item: item)
-                            if item.state == .blocked || item.state == .paused { WorkBadge(state: item.state) }
-                            if done { Image(systemName: "checkmark").ui(12, .semibold, Theme.done) }
-                        }.frame(minHeight: 20)
+                        WorkListTitle(item: item).frame(minHeight: 20)
                         Text(event.note).ui(12, .regular, Theme.control).lineLimit(2).lineSpacing(2).help(event.note)
                             .fixedSize(horizontal: false, vertical: true)
                         WorkMeter(event: event).frame(maxWidth: 320).padding(.top, 1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().controlID("queue-" + item.id)
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: 4) {
+                WorkStamp(state: state, item: item)
                 ConversationButtons(state: state, sources: item.sources,
                                     style: item.sources.count > 1 ? .compact : .standard, key: "queue-" + item.id)
                 HStack(spacing: 7) {

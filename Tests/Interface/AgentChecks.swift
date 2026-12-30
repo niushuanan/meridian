@@ -77,14 +77,15 @@ extension InterfaceChecks {
         let confirm = key("\r", code: 36, cmd: false, window)
         try require(editor.hasMarkedText() && !model.shortcut(confirm) && !state.sending, "IME confirmation triggered delivery")
         editor.unmarkText()
-        try require(state.flight.pipeline == .zero, "Idle navigation measured the flight destination")
+        try require(state.flight.runway == nil, "Idle navigation opened a desktop runway")
         try await Capture.click(window, "sidebar-toggle")
         guard let title = Capture.frame(window, "page-switcher") else { throw Problem("Missing compact page title") }
         state.delivered(Scenes.receipt)
         try await Task.sleep(for: .milliseconds(950))
         try await Capture.settle(window)
-        try require(state.flight.arrived != nil && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
-        try require(title.contains(state.flight.compact), "The flight missed the collapsed page title")
+        try require(state.flight.arrived && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
+        try require(Capture.frame(window, "page-switcher") == title && state.flight.runway == nil,
+                    "Main window dispatch moved the switcher or opened a desktop runway")
         try await Capture.click(window, "agent-pipeline")
         try require(model.page == .pipeline && state.flight.receipt == nil, "Handoff did not open the pipeline")
         model.handle(Message(.voiceToggle))
@@ -120,8 +121,16 @@ extension InterfaceChecks {
         try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
         let paste = NSPasteboard.withUniqueName()
         defer { paste.releaseGlobally() }
-        paste.setData(Data([11, 22, 33]), forType: .png)
+        model.navigate(.agent)
+        let controller = DashboardWindow(model, size: DashboardWindow.compact)
+        let window = controller.window
+        controller.show(activate: false)
+        Capture.isolatePointer(in: window)
+        guard let root = window.contentView?.superview else { throw Problem("缺少派发验收窗口") }
+        try await Capture.settle(window)
+        paste.setData(try Capture.raster(root).representation(using: .png, properties: [:]), forType: .png)
         Scenes.composed(state)
+        state.selectPreset("standard-dev")
         try require(state.attach(paste), "No screenshot on the pasteboard")
         let file = profile.appending(path: "说明.txt")
         try Data("说明".utf8).write(to: file)
@@ -136,8 +145,17 @@ extension InterfaceChecks {
         await state.shipment?.value
         try require(!state.issue.isEmpty && state.retry && !state.sending &&
                     state.prompt == prompt && state.attachments == files, "Bridge failure lost the draft")
+        try await Capture.settle(window)
+        guard let issue = Capture.frame(window, "agent-issue"),
+              let preset = Capture.frame(window, "agent-preset"),
+              let retry = Capture.frame(window, "agent-send") else { throw Problem("报错时工具栏消失") }
+        try require(issue.maxY <= preset.minY && preset.maxX < retry.minX && retry.maxY <= window.frame.height &&
+                    state.activePreset?.id == "standard-dev", "小窗报错提示遮挡了预设或重试按钮")
+        try Capture.save(root, work, "agent-issue-preset-compact")
+        try await Capture.click(window, ["agent-preset", "agent-preset-none"])
+        try require(state.activePreset == nil && state.retry && !state.issue.isEmpty, "重试前没有取消原预设")
         try Data().write(to: desk.appending(path: "dispatch-bridge.alive"))
-        state.send()
+        try await Capture.click(window, "agent-send")
         let queue = desk.appending(path: "queue")
         let stop = ContinuousClock.now + .seconds(3)
         var path: URL?
@@ -147,8 +165,9 @@ extension InterfaceChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard let path else { throw Problem("Retry did not submit to the local queue") }
-        let controller = DashboardWindow(model)
-        controller.window.close()
+        let request = try Data(contentsOf: path)
+        try require(object(request)?.text("prompt") == prompt, "重试仍然追加了已取消的预设")
+        window.close()
         try require(state.sending && state.panel?.isVisible == true && state.panel?.acceptsKeys == false &&
                     state.prompt == prompt && state.attachments == files, "Closing the main window interrupted a delivery")
         let parent = desk.appending(path: "receipts")

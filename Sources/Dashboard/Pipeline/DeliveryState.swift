@@ -9,6 +9,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
 
 @Observable @MainActor final class DeliveryState {
     let actions: ConversationActions
+    let spriteClock = WorkSpriteClock()
     private let ledger: FactoryLedger?
     private let skills: SkillInstallation?
     @ObservationIgnored private var subscriptions = [NSObjectProtocol]()
@@ -23,13 +24,18 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     private var summary: [WorkEvent]?
     var data = FactorySnapshot() {
         didSet {
+            if visible && windowVisible { spriteClock.record(oldValue.tasks, data.tasks) }
             summary = nil
             snapshotDirty = false
             summaryDirty = false
             if !project.isEmpty && !data.projects.contains(project) { project = projectName(project) }
             if let id = finishPrompt?.id { finishPrompt = activeTask(id) }
-            if oldValue.tasks.isEmpty && !data.tasks.isEmpty && tab == .factory && stageFocus == nil {
-                stageFocus = filteredStage
+            if tab == .factory, layout == 0, !data.tasks.isEmpty {
+                let wasActive = oldValue.items(project: project).contains { $0.state != .done }
+                let active = items.contains { $0.state != .done }
+                if (oldValue.tasks.isEmpty && stageFocus == nil) || (filter == nil && wasActive != active) {
+                    stageFocus = filteredStage
+                }
             }
         }
     }
@@ -90,6 +96,11 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         if let filter { return items.filter { $0.state == filter } }
         return items.filter { $0.state != .done }
     }
+    var overviewItems: [WorkItem] {
+        guard layout == 0 && filter == nil else { return queue }
+        let day = DigestWindow(.day, now: now)
+        return items.filter { $0.state != .done || day.includes($0.latest.date) }
+    }
     var decision: WorkItem? { items.first { $0.state == .needsYou } }
     var inspected: WorkItem? {
         guard let selected, let item = data.tasks.first(where: { $0.id == selected }) else { return nil }
@@ -106,6 +117,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
     var feedWindow: DigestWindow {
         feedRange == 2 ? .init(.day, now: now) : .rolling(hours: feedRange == 0 ? 1 : 3, now: now)
     }
+    var elapsedThrough: Date { tab == .digest ? min(now, summaryWindow.end) : now }
     var summaryWindow: DigestWindow {
         let hours = DigestWindow.supportedHours
         if period < hours.count { return .rolling(hours: hours[period], now: now) }

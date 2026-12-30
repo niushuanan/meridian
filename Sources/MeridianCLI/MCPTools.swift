@@ -19,8 +19,10 @@ import WorkbenchCore
             list.append(["name": "meridian_" + name, "description": description,
                          "inputSchema": fields(properties, required), "annotations": ["readOnlyHint": read]])
         }
-        add("work_list", "只看 AI 主动上报的活跃任务。可按项目、状态或交付环节筛选，已交付用 done。",
-            ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(WorkStage.allCases.map(\.rawValue))])
+        let stages = WorkStage.allCases
+        let numbers = stages.filter { $0 != .other }.map(\.number)
+        add("work_list", "默认列出活跃任务。支持按项目、状态、交付环节或编号筛选。查已交付可用 state=done、stage=delivered 或 stage=08。",
+            ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(stages.map(\.rawValue) + numbers)])
         if router {
             let client = one([WorkClient.antigravity.rawValue, WorkClient.codex.rawValue])
             add("search_context", "按对话主题、关键词或文件夹查找桌面对话和项目。只返回本机真实目标。",

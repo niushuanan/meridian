@@ -4,6 +4,10 @@ import WorkbenchCore
 import MenuPanel
 
 extension WorkStep {
+    func stamp(at now: Date) -> String {
+        stage == .delivered ? Display.date(start, "HH:mm") : FactoryStyle.elapsed(seconds(at: now))
+    }
+
     var mark: String {
         switch outcome {
         case .done: rework ? "↺" : "✓"
@@ -54,7 +58,7 @@ struct RelayTrack: View {
                                     Capsule().strokeBorder(step.outcome == .waiting ? FactoryStyle.amberEdge :
                                         choice == step.id ? Theme.muted : Theme.line, lineWidth: Theme.pixel)
                                 }
-                                Text(FactoryStyle.elapsed(step.seconds(at: now))).ui(10.5, .regular, Theme.muted)
+                                Text(step.stamp(at: now)).ui(10.5, .regular, Theme.muted)
                             }.fixedSize()
                         }.buttonStyle(.plain).focusEffectDisabled().help(step.note)
                         if let file = step.media.first {

@@ -4,14 +4,16 @@ import Instrument
 // The approval card and the relay process use the same destination and mode.
 package struct CodexRelay {
     let action, target, message, mode: String
+    private let preset: RouterPreset?
     let images: [String]
 
-    package init(_ fields: [String: Any], images: [String] = []) {
+    package init(_ fields: [String: Any], images: [String] = [], preset: RouterPreset? = nil) {
         self.images = images
         action = fields.text("action")
         target = fields.text(action == "new" ? "project" : "thread")
         message = fields.text("message")
         mode = fields["mode"] as? String ?? "plan"
+        self.preset = preset
     }
 
     var approvalText: String {
@@ -27,7 +29,10 @@ package struct CodexRelay {
         switch action {
         case "new" where !target.isEmpty && !target.hasPrefix("-"):
             // Auto can create a second conversation via the GUI after a lost app-server reply.
-            route = ["new", "--project", target, "--method", "app-server", "--no-wait"]
+            var launch = ["new", "--project", target, "--method", "app-server", "--no-wait"]
+            if let tier = preset?.codexSpeedTier, !tier.isEmpty, tier != "default" { launch += ["--speed-tier", tier] }
+            if preset?.codexPersistent == true { launch.append("--persistent") }
+            route = launch
         case "steer", "resume":
             guard let thread = CodexLink(target) else { throw Problem("请指定完整的 Codex 线程 ID。") }
             if action == "resume" {
