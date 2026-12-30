@@ -13,6 +13,8 @@ import WorkbenchCore
     @ObservationIgnored var clipboard = NSPasteboard.general
     @ObservationIgnored var onChange: ((WorkbenchConfig) -> Void)?
     @ObservationIgnored private var observers = [NSObjectProtocol]()
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var detectTask: Task<Void, Never>?
 
     init(profile: URL?, root: URL?, initial: WorkbenchConfig? = nil) {
         store = if let profile, let root { ConfigStore(profile: profile, root: root) } else { nil }
@@ -25,14 +27,32 @@ import WorkbenchCore
         observers = [
             ConfigFile(root: store.root).observe { [weak self] in self?.reload() },
             FactoryLedger(root: store.root).observe(FactoryLedger.skillsChanged) { [weak self] in
-                if self?.syncing == false { self?.health = nil }
+                guard let self, !self.syncing else { return }
+                self.health = nil
+                self.refreshHealthIfNeeded()
             }
         ]
     }
 
     func stop() {
+        active = false
+        detectTask?.cancel()
+        detectTask = nil
         for observer in observers { DistributedNotificationCenter.default().removeObserver(observer) }
         observers = []
+    }
+
+    func setActive(_ visible: Bool) {
+        active = visible
+        if visible { refreshHealthIfNeeded() }
+    }
+
+    private func refreshHealthIfNeeded() {
+        guard active, health == nil, !checking, detectTask == nil else { return }
+        detectTask = Task {
+            defer { detectTask = nil }
+            await detect()
+        }
     }
 
     func reload() {
@@ -50,6 +70,7 @@ import WorkbenchCore
                 value = next
                 if let store, store.root.path == LedgerPulse.root.path { WorkbenchConfig.present(next) }
                 onChange?(next)
+                refreshHealthIfNeeded()
             }
             return true
         } catch {

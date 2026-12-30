@@ -21,7 +21,7 @@ struct SidebarFooter: View {
                 settings
                 replay
             }
-            .tourAnchor(.toolbar)
+            .tourAnchor(.toolbar, active: model.tourActive)
             .scrollTargetFrame("sidebar-tools")
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
@@ -39,6 +39,7 @@ struct SidebarFooter: View {
             .frame(maxWidth: .infinity, alignment: .leading).frame(height: Theme.rowHeight)
             .insetWell(radius: Theme.rowRadius,
                        color: isSettingsSelected ? Theme.canvas : settingsHovered ? Theme.pillHover : .clear)
+            .drawingGroup()
             .contentShape(Rectangle())
         }
         .focusEffectDisabled().controlID("sidebar-settings")

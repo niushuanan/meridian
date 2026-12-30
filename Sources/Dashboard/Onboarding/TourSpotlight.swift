@@ -11,9 +11,11 @@ struct TourAnchorKey: PreferenceKey {
 }
 
 extension View {
-    func tourAnchor(_ target: TourTarget?) -> some View {
-        anchorPreference(key: TourAnchorKey.self, value: .bounds) { bounds in
-            target.map { [($0, bounds)] } ?? []
+    @ViewBuilder func tourAnchor(_ target: TourTarget?, active: Bool = true) -> some View {
+        if active, let target {
+            anchorPreference(key: TourAnchorKey.self, value: .bounds) { [(target, $0)] }
+        } else {
+            self
         }
     }
 }

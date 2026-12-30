@@ -7,7 +7,6 @@ struct SettingsView: View {
     @State private var atEnd = false
     @State private var confirmReset = false
     private var config: ConfigState { model.config }
-    private var active: Bool { model.page == .settings && !model.tourActive }
     private let labels = ["AI 基座", "协作 Agent", "交付环节", "工作区与监控", "CLI 与自检"]
     private let headings = ["AI 核心底座", "协作 Agent 与多 Agent 循环", "交付环节与实时预览",
                             "工作区、项目归并与监控", "CLI 与健康自检"]
@@ -59,10 +58,6 @@ struct SettingsView: View {
             }
         }
         .background(Theme.canvas)
-        .task(id: active) { if active { await config.detect() } }
-        .onChange(of: config.health == nil) {
-            if active && config.health == nil { Task { await config.detect() } }
-        }
         .alert("恢复默认设置？", isPresented: $confirmReset) {
             Button("取消", role: .cancel) {}
             Button("恢复默认", role: .destructive) { config.reset() }

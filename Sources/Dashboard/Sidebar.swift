@@ -21,7 +21,7 @@ struct Sidebar: View {
             VStack(spacing: 2) {
                 ForEach(model.visiblePrimaryPages, id: \.rawValue) { page in
                     SidebarItem(model: model, page: page, selected: model.displayedPage == page)
-                        .tourAnchor(TourTarget(rawValue: page.configID))
+                        .tourAnchor(TourTarget(rawValue: page.configID), active: model.tourActive)
                 }
             }
             .padding(.horizontal, 10)

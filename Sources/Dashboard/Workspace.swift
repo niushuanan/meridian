@@ -89,7 +89,7 @@ import WorkbenchCore
 
     func restoreAfterTour() {
         applyVisibility()
-        if page == .board && !board.visible && delivery.windowVisible { board.setVisible(true) }
+        updateActivity()
     }
 
     func start() async {
@@ -134,6 +134,7 @@ import WorkbenchCore
         let pipeline = shown && page == .pipeline
         if delivery.visible != pipeline { delivery.visible = pipeline }
         board.setVisible(shown && page == .board && !tourActive)
+        config.setActive(shown && page == .settings && !tourActive)
         guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory
