@@ -139,9 +139,9 @@ struct DispatchToast: View {
                 TimelineView(.animation(minimumInterval: 1 / 30)) { tick in
                     let part = min(1, max(0, 1 - tick.date.timeIntervalSince(date) / 3.6))
                     GeometryReader { bounds in
-                        HudPalette.accent.frame(width: bounds.size.width * part)
+                        Capsule().fill(HudPalette.accent).frame(width: bounds.size.width * part)
                     }
-                }.frame(height: 1.5)
+                }.frame(height: 1.5).padding(.horizontal, 16)
             }
         }
         .clipShape(outline)

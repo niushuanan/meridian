@@ -142,7 +142,8 @@ struct AgentHudView: View {
             }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
             .accessibilityLabel(listen ? "结束聆听" : "继续口述")
-            .padding(.top, listen ? 0 : 16)
+            .padding(.top, listen ? 0 : state.attachments.isEmpty ? 18 : 34)
+            .animation(smooth ? .spring(duration: 0.3, bounce: 0.14) : nil, value: state.attachments.isEmpty)
             Group {
                 if listen {
                     VoicePulse(state: state).padding(.top, 8)

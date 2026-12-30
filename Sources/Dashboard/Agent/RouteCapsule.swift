@@ -127,9 +127,10 @@ private struct CandidateRow: View {
             HStack(alignment: .center, spacing: 10) {
                 ClientMark(client: item.client)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 5) {
                         RouteLabel(row: item, compact: true)
                         if !item.isNew && item.updatedAt != .distantPast {
+                            Text("·").ui(10.5, .regular, HudPalette.faint)
                             Text(ago).ui(10.5, .regular, HudPalette.muted)
                         }
                     }
