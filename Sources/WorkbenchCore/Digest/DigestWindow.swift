@@ -56,6 +56,22 @@ package struct DigestWindow: Sendable {
         return Self(granularity, now: now, offset: min(0, offset + n), timeZone: calendar.timeZone)
     }
     package var canAdvance: Bool { offset < 0 }
+    package func canRetreat(earliest: Date?) -> Bool {
+        guard rollingHours == nil, let earliest else { return false }
+        return earliest < start
+    }
+    package static func minimumOffset(_ granularity: DigestGranularity, now: Date, earliest: Date?,
+                                      timeZone: TimeZone = .current) -> Int {
+        guard let earliest, earliest < now else { return 0 }
+        let current = Self(granularity, now: now, offset: 0, timeZone: timeZone)
+        let origin = Self(granularity, now: earliest, offset: 0, timeZone: timeZone)
+        guard origin.start < current.start else { return 0 }
+        switch granularity {
+        case .day: return current.calendar.dateComponents([.day], from: current.start, to: origin.start).day ?? 0
+        case .week: return (current.calendar.dateComponents([.day], from: current.start, to: origin.start).day ?? 0) / 7
+        case .month: return current.calendar.dateComponents([.month], from: current.start, to: origin.start).month ?? 0
+        }
+    }
     package func includes(_ date: Date) -> Bool {
         date >= start && (rollingHours == nil ? date < end : date <= end)
     }

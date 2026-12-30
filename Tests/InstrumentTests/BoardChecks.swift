@@ -43,7 +43,12 @@ extension Core {
         let run = try ledger.startRun(environments: ["客户集群"], windows: ["昨晚全天"], now: now)
         _ = try ledger.finishRun(id: run.id, status: "done", pinCount: 2, now: now)
 
-        let snap = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(), now: now)
+        let snap = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(), earliestDay: try ledger.earliestDay(), now: now)
+        try require(try ledger.earliestDay() == "2026-11-29" && snap.earliestDay == "2026-11-29" && snap.hasHistory,
+                    "Earliest board day")
+        let singleDay = BoardSnapshot(pins: [savedFE], runs: [run], now: now)
+        try require(singleDay.earliestDay == singleDay.today && !singleDay.hasHistory && singleDay.historyDays == [singleDay.today],
+                    "Single-day board must not invent earlier history")
         try require(snap.shouldShowWelcome, "First day visit with unread pins shows welcome")
         let today = snap.canvasEntries(day: snap.today, environment: "")
         try require(today.map(\.id) == [savedFE.id], "Today's pins")

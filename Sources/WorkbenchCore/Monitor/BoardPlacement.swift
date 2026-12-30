@@ -5,7 +5,7 @@ import Instrument
 package struct BoardPlacement {
     package static let gap: CGFloat = 20
     package static let top: CGFloat = 68
-    package static let bottom: CGFloat = 78
+    package static let bottom: CGFloat = 28
     private static let margin: CGFloat = 20
     package let viewport: CGSize
     private let columns: Int

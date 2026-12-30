@@ -2,6 +2,14 @@ import SwiftUI
 import MenuPanel
 import WorkbenchCore
 
+// Shared list columns align the official and relay tables on the Accounts page.
+enum AccountTableLayout {
+    static func firstDetail(_ width: CGFloat) -> CGFloat { width >= 800 ? 204 : 156 }
+    static func secondDetail(_ width: CGFloat) -> CGFloat { width >= 800 ? 184 : 156 }
+    static func primaryAction(_ width: CGFloat) -> CGFloat { width >= 800 ? 80 : 72 }
+    static func status(_ width: CGFloat) -> CGFloat { primaryAction(width) + 8 + 44 }
+}
+
 // One row negotiates a common height. An empty last slot keeps the same column width.
 struct AccountPairs<Item: Identifiable, Tile: View>: View where Item.ID == String {
     let items: [Item]

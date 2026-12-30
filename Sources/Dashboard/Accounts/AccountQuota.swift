@@ -12,7 +12,8 @@ struct AccountQuota: View {
     let card: LoginCard
     let now: Date
     var flexible = false
-    static let width: CGFloat = 132
+    var firstWidth: CGFloat = 132
+    var secondWidth: CGFloat = 132
     private var windows: [UsageWindow] { card.readings(at: now) }
 
     var body: some View {
@@ -21,17 +22,18 @@ struct AccountQuota: View {
                 Text("额度待刷新").ui(11.5, .regular, Theme.control)
                 Spacer(minLength: 0)
             } else {
-                slot(short: true)
-                slot(short: false)
+                slot(short: true, width: firstWidth)
+                slot(short: false, width: secondWidth)
             }
-        }.frame(width: flexible ? nil : Self.width * 2, alignment: .leading)
+        }.frame(width: flexible ? nil : firstWidth + secondWidth, alignment: .leading)
             .help(card.quota.map { "更新于 " + Display.date($0.updated, "MM/dd HH:mm") + " · 每 5 分钟自动刷新" } ?? "每 5 分钟自动刷新，也可手动刷新查看剩余用量")
     }
 
-    private func slot(short: Bool) -> some View {
+    private func slot(short: Bool, width: CGFloat) -> some View {
         let duration = short ? 18000 : 604800
         let standard = short ? "5h" : "7d"
         let readings = windows.filter { ($0.seconds < 86400) == short }
+        let barWidth = min(126, width - 20)
         return VStack(alignment: .leading, spacing: 5) {
             if readings.isEmpty {
                 Text("无 \(standard) 读数").ui(11.5, .regular, Theme.control)
@@ -52,11 +54,13 @@ struct AccountQuota: View {
                         Text("满额").ui(11, .regular, Theme.control)
                     }
                 }
-                QuotaBar(remaining: window.remaining, elapsed: elapsed, flexible: flexible)
+                QuotaBar(remaining: window.remaining, elapsed: elapsed, flexible: true)
             }
-        }.padding(.trailing, flexible ? (short ? 14 : 0) : 14)
-            .frame(width: flexible ? nil : Self.width, alignment: .leading)
-            .frame(maxWidth: flexible ? .infinity : nil, alignment: .leading)
+        }
+        .frame(width: flexible ? nil : barWidth, alignment: .leading)
+        .padding(.trailing, flexible ? (short ? 14 : 0) : 0)
+        .frame(width: flexible ? nil : width, alignment: .leading)
+        .frame(maxWidth: flexible ? .infinity : nil, alignment: .leading)
     }
 
     private func resetLabel(_ date: Date) -> String {

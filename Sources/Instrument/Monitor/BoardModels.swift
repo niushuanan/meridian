@@ -193,4 +193,11 @@ package enum BoardClock {
         let base = "\(parts[1])月\(parts[2])日"
         return day == today ? base + " 今天" : base
     }
+
+    package static func compactLabel(_ day: String, today: String) -> String {
+        if day == today { return "今天" }
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return day }
+        return "\(parts[1])/\(parts[2])"
+    }
 }

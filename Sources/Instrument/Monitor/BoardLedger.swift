@@ -70,6 +70,11 @@ package struct BoardLedger: Sendable {
                                  [start, day], as: BoardRun.self)
     }
 
+    package func earliestDay() throws -> String? {
+        guard exists else { return nil }
+        return try BoardDB(file, writing: false).earliestDay()
+    }
+
     package func meta(_ key: String) throws -> String? {
         guard exists else { return nil }
         let db = try BoardDB(file, writing: false)
@@ -208,6 +213,15 @@ private final class BoardDB {
     }
 
     deinit { sqlite3_close(handle) }
+
+    func earliestDay() throws -> String? {
+        let sql = "SELECT min(day) FROM (SELECT min(day) AS day FROM pins UNION ALL SELECT min(day) AS day FROM runs) WHERE day IS NOT NULL AND day != ''"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw issue }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return nil }
+        return String(cString: c)
+    }
 
     func unreadCount(since start: String) throws -> Int {
         let sql = "SELECT count(*) FROM pins WHERE day >= ? AND status = 'unread'"
