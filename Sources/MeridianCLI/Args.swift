@@ -3,6 +3,7 @@ import Foundation
 struct Args {
     static let commands = [
         "status": [""], "memory": [""], "mcp": [""], "ask": [""], "run": [""],
+        "router": ["sync"],
         "token": ["summary", "models", "forecast"],
         "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit"],
         "work": ["update", "done", "list", "feed", "stats"],
@@ -17,6 +18,7 @@ struct Args {
     meridian ask "问题" [--session ID] [--model 模型ID] [--effort low|medium|high|xhigh]
     meridian run "任务" [--session ID] [--model 模型ID] [--effort X] [--full]
     meridian ask --models | --sessions
+    meridian router sync  （更新路由范围内的对话摘要）
     meridian mcp [--router]  （仅用于标准输入输出协议）
     meridian token [summary|models|forecast] [--range today|7d|30d|all] [--client X] [--model X] [--top N] [--cny R]
     meridian accounts [list|current|refresh [ID]|add]

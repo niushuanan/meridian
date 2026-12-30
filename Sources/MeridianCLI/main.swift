@@ -37,6 +37,13 @@ import WorkbenchCore
 
     func run() async throws -> Record {
         switch args.group {
+        case "router":
+            let bridge = HarnessBridge(home: profile)
+            let changes: Int
+            do { changes = try await RoomSummarizer(profile: profile, bridge: bridge).sync() }
+            catch { await bridge.shutdown(); throw error }
+            await bridge.shutdown()
+            return ["updated": changes, "text": changes == 0 ? "没有新增问答。" : "已更新 \(changes) 条对话摘要。"]
         case "status": return try await status()
         case "token": return try await token()
         case "accounts": return try await accounts()

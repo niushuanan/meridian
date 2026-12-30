@@ -20,7 +20,7 @@ struct ContextTranscript {
         return headers.contains(where: clean.hasPrefix) ? "" : clean
     }
 
-    private func message(_ raw: String, user: Bool, questionOnly: Bool) -> [String: String]? {
+    func message(_ raw: String, user: Bool, limit: Int) -> [String: String]? {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if user {
             if let start = value.range(of: "<USER_REQUEST>") {
@@ -33,7 +33,7 @@ struct ContextTranscript {
             value = String(value[..<start.lowerBound])
         }
         guard !value.isEmpty else { return nil }
-        return ["role": user ? "user" : "assistant", "text": Self.excerpt(value, limit: questionOnly ? 120 : 420)]
+        return ["role": user ? "user" : "assistant", "text": Self.excerpt(value, limit: limit)]
     }
 
     // The newest reply represents a turn. Earlier progress updates must not crowd out the question.
@@ -44,23 +44,37 @@ struct ContextTranscript {
         result.append(row)
     }
 
+    func antigravityFile(_ id: String) -> URL? {
+        guard !id.isEmpty, !id.contains("/"), id != ".", id != ".." else { return nil }
+        let root = profile.appending(path: ".gemini/antigravity/brain").resolvingSymlinksInPath()
+        let file = root.appending(path: "\(id)/.system_generated/logs/transcript.jsonl").resolvingSymlinksInPath()
+        return file.path.hasPrefix(root.path + "/") ? file : nil
+    }
+
     func antigravity(_ id: String, lastN: Int? = nil) -> [[String: String]] {
-        guard !id.isEmpty, !id.contains("/"), id != ".", id != ".." else { return [] }
-        let file = profile.appending(path: ".gemini/antigravity/brain/\(id)/.system_generated/logs/transcript.jsonl")
+        guard let file = antigravityFile(id) else { return [] }
         return tail(file, lastN: lastN, marker: "USER_INPUT") { row in
             if row.text("type") == "USER_INPUT", row.text("source") == "USER_EXPLICIT" {
-                return message(row.text("content"), user: true, questionOnly: lastN == nil)
+                return message(row.text("content"), user: true, limit: lastN == nil ? 120 : 420)
             }
             if lastN != nil, row.text("type") == "PLANNER_RESPONSE" {
-                return message(row.text("content"), user: false, questionOnly: false)
+                return message(row.text("content"), user: false, limit: 420)
             }
             return nil
         }
     }
 
-    private func text(_ row: [String: Any]) -> String {
+    func text(_ row: [String: Any]) -> String {
         let parts = row["content"] as? [[String: Any]] ?? []
         return parts.map { $0.text("text") }.joined(separator: " ")
+    }
+
+    func rolloutFile(_ path: String) -> URL? {
+        guard !path.isEmpty else { return nil }
+        let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard file.pathExtension == "jsonl", file.lastPathComponent.hasPrefix("rollout-"),
+              file.path.hasPrefix(profile.appending(path: ".codex").resolvingSymlinksInPath().path + "/") else { return nil }
+        return file
     }
 
     func codex(_ id: String, path: String, db: Database?, lastN: Int? = nil) -> [[String: String]] {
@@ -73,23 +87,21 @@ struct ContextTranscript {
             """, binding: id) { row in
             guard remaining > 0, let item = object(Data(row.text(1).utf8)) else { return }
             let user = row.text(0) == "userMessage"
-            if let value = message(user ? text(item) : item.text("text"), user: user, questionOnly: lastN == nil) {
+            if let value = message(user ? text(item) : item.text("text"), user: user, limit: lastN == nil ? 120 : 420) {
                 add(value, to: &messages, remaining: &remaining)
             }
         }
         if !messages.isEmpty { return messages.reversed() }
-        let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        guard file.pathExtension == "jsonl", file.lastPathComponent.hasPrefix("rollout-"),
-              file.path.hasPrefix(profile.appending(path: ".codex").resolvingSymlinksInPath().path + "/") else { return [] }
+        guard let file = rolloutFile(path) else { return [] }
         return tail(file, lastN: lastN, marker: "user") { row in
             guard let payload = row["payload"] as? [String: Any] else { return nil }
             switch payload.text("type") {
-            case "user_message": return message(payload.text("message"), user: true, questionOnly: lastN == nil)
-            case "agent_message" where lastN != nil: return message(payload.text("message"), user: false, questionOnly: false)
+            case "user_message": return message(payload.text("message"), user: true, limit: lastN == nil ? 120 : 420)
+            case "agent_message" where lastN != nil: return message(payload.text("message"), user: false, limit: 420)
             case "message":
                 let role = payload.text("role")
                 guard role == "user" || (role == "assistant" && lastN != nil) else { return nil }
-                return message(text(payload), user: role == "user", questionOnly: lastN == nil)
+                return message(text(payload), user: role == "user", limit: lastN == nil ? 120 : 420)
             default: return nil
             }
         }

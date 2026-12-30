@@ -40,6 +40,7 @@ package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
 // No arbitrary strings for shell execution, credentials, file paths or user messages on this channel.
 package struct Message: Sendable, Codable {
     package enum Action: String, Sendable, Codable {
+        case routerSync
         case voicePrepare, voiceToggle, voiceStart, voiceStop, voiceCancel, keyCapture, keyResume, keyEnabled, keyDisabled
         case open, assistant, account, check, cancel, refresh, batch, activity, status, ready, close, quit
     }

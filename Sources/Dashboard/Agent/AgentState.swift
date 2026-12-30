@@ -7,6 +7,7 @@ import WorkbenchCore
     enum Stage { case idle, listening, composing, dispatched }
     let profile: URL?
     let router: QuickRouter?
+    let routing: RouterScopeState
     let dispatcher: RouterDispatcher?
     let store: RouterAttachmentStore?
     let recorder: WakeRecorder
@@ -66,6 +67,7 @@ import WorkbenchCore
 
     init(profile: URL?, root: URL?, client: HarnessBridge?, preferences: UserDefaults?) {
         self.profile = profile
+        routing = RouterScopeState(profile: profile, bridge: client)
         router = client.map { QuickRouter(bridge: $0) }
         store = root.map { RouterAttachmentStore(root: $0) }
         if let root, let profile { dispatcher = RouterDispatcher(profile: profile, root: root) }
@@ -284,6 +286,7 @@ import WorkbenchCore
     }
 
     func stop() {
+        routing.stop()
         recorder.cancel()
         closing?.cancel()
         shipment?.cancel()

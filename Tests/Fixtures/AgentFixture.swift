@@ -75,6 +75,17 @@ enum AgentFixture {
             assert cfg["mode"] == "default"
             prompts[sid] = i
             text = p["prompt"][0]["text"]
+            if role == "polish" and text.startswith("旧摘要\n"):
+                assert cfg["model"] == "gemini-helium" and cfg["thought_level"] == "xhigh"
+                prior, recent = text.split("\n新增问答\n")
+                old = json.loads(prior.split("\n")[1])
+                with open("summaries","a") as out:
+                    print(json.dumps(json.loads(recent),ensure_ascii=False),file=out)
+                chunk(sid, json.dumps(dict(origin_anchor="其他" if old else "追踪进展",
+                                            milestones=["完成复测" if old else "确认范围"],
+                                            current_focus="已完成" if old else "排查中", keywords=["Scanner"])))
+                answer(prompts.pop(sid),stopReason="end_turn")
+                continue
             if role == "route" and text == "verify":
                 sessions[sid]["checking"] = True
                 challenge(sid, "call_mcp_tool", dict(ServerName="meridian", ToolName="meridian_search_rooms",

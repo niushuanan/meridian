@@ -217,6 +217,7 @@ import MenuPanel
 
     func handle(_ message: Message) {
         switch message.action {
+        case .routerSync: agent.routing.update()
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
             agent.handle(message.action, onPage: agentPageVisible)
         case .keyEnabled, .keyDisabled:

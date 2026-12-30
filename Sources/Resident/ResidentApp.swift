@@ -17,6 +17,7 @@ import MenuPanel
     var terminating = false
     private var checking: Timer?
     private var refresh: Timer?
+    private let routerPulse = RouterPulse()
     private var panelTimer: Timer?
     var quota = MenuQuota()
     var accountRead = Date.distantPast
@@ -53,7 +54,12 @@ import MenuPanel
         }
         engine?.start()
         refresh = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.feed.renew(); self?.tickAutoQuota() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.feed.renew()
+                self.tickAutoQuota()
+                if self.control == nil { self.routerPulse.tick(self.link) }
+            }
         }
         refresh?.tolerance = 5
         if control == nil && root.appending(path: "Accounts/pending.json").exists { link.request(.check) }
