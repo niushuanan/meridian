@@ -121,7 +121,7 @@ import SwiftUI
         try theme()
         try geometry()
         try emblem()
-        try require(BrandLogos.allCases.count == 20, "Expected all 20 brand marks")
+        try require(BrandLogos.allCases.count == 32, "Expected all 32 brand marks")
         try require(Page.allCases.count == 7, "Missing navigation artwork")
         let mappings: [(String, BrandLogos)] = [("OpenCode", .openCode), ("DeepSeek", .deepSeek),
                                                 ("Claude Code", .claudeCode), ("DSH", .fish)]
@@ -152,24 +152,37 @@ import SwiftUI
                     BrandLogos.client("codex") == .codex, "Client logo coverage")
         let gpt = ["openai/gpt-6.3-astra", "gpt-5-codex", "o1", "o3-mini", "o4-mini"]
         try require(gpt.allSatisfy { BrandLogos.model($0) == .openAI }, "GPT and reasoning models must use OpenAI")
+        let kimi = ["kimi-k2.5", "kimi-k3", "k3", "k3.1-pro", "k3[1m]", "k3-256k", "moonshot-v1"]
+        try require(kimi.allSatisfy { BrandLogos.model($0) == .kimi }, "All Kimi and Moonshot models must share one mark")
         try require(BrandLogos.model("glm-5.4") == .zhipu && BrandLogos.model("zai/chatglm-4") == .zhipu &&
-                    BrandLogos.model("1535") == .gemini, "Model lookup")
-        try require(["OpenAI", "智谱 AI", "月之暗面 Moonshot", "阿里巴巴 Qwen", "xAI"].map(BrandLogos.vendor)
-                    == [.openAI, .zhipu, .moonshot, .qwen, .grok], "Vendor names must use the same marks as the legend")
-        try require(BrandLogos.provider("智谱 · glm-5.3") == .zhipu && BrandLogos.provider("Kimi · k3.2-flash") == .kimi,
-                    "DSH provider icons must stay distinct")
+                    BrandLogos.model("qingyan-v1") == .zhipu && BrandLogos.model("1535") == .gemini, "Model lookup")
+        try require(BrandLogos.model("minimax-m2.5-free") == .miniMax && BrandLogos.model("hy4-flash-free") == .hunyuan &&
+                    BrandLogos.model("hy3") == .hunyuan && BrandLogos.model("nemotron-3-super-free") == .nvidia &&
+                    BrandLogos.model("step-5-preview") == .stepFun && BrandLogos.model("mimo-v2-flash-free") == .mimo &&
+                    BrandLogos.model("trinity-large-preview-free") == .arcee, "Extended model brand coverage")
+        try require(BrandLogos.model("big-pickle") == nil &&
+                    BrandLogos.modelMark("big-pickle", vendor: "其他厂商") == .genericModel &&
+                    BrandLogos.modelMark("unknown", vendor: "其他厂商") == .genericModel &&
+                    BrandLogos.vendorMark("其他厂商") == .genericModel, "Unrecognized models must use generic model mark")
+        try require(["OpenAI", "智谱 AI", "智谱清言", "Z.ai", "月之暗面 Moonshot", "阿里巴巴 Qwen", "xAI",
+                     "MiniMax", "腾讯混元", "NVIDIA", "阶跃星辰", "小米 MiMo", "Arcee AI"].map(BrandLogos.vendor)
+                    == [.openAI, .zhipu, .zhipu, .zhipu, .kimi, .qwen, .grok,
+                        .miniMax, .hunyuan, .nvidia, .stepFun, .mimo, .arcee],
+                    "Vendor names must use unified marks")
+        try require(BrandLogos.provider("智谱 · glm-5.3") == .zhipu && BrandLogos.provider("Kimi · k3.2-flash") == .kimi &&
+                    BrandLogos.resolve("Moonshot") == .kimi && BrandLogos.resolve("Z.ai") == .zhipu,
+                    "Provider and legacy alias resolution")
         for brand in [BrandLogos.openAI, .zhipu] {
             guard case .solid(let ink) = brand.artwork.layers.first?.paint, ink.rgb == 0x18181B else {
                 throw Problem("\(brand) logo must use black brand ink")
             }
         }
-        let zhipuPixels = try pixels(appKitImage(BrandLogos.zhipu.artwork, side: 72))
-        let zaiPixels = try pixels(appKitImage(BrandLogos.zai.artwork, side: 72))
-        try require(zhipuPixels == zaiPixels, "Zhipu logo must use the Z mark")
-        let sheet = try bitmap(1080, 520)
-        sheet.setFillColor(gray: 1, alpha: 1)
-        sheet.fill(CGRect(x: 0, y: 0, width: 1080, height: 520))
         let brands = BrandLogos.allCases
+        let cols = 6, rows = (brands.count + cols - 1) / cols
+        let sheetWidth = cols * 216, sheetHeight = rows * 130
+        let sheet = try bitmap(sheetWidth, sheetHeight)
+        sheet.setFillColor(gray: 1, alpha: 1)
+        sheet.fill(CGRect(x: 0, y: 0, width: sheetWidth, height: sheetHeight))
         let native = NSGraphicsContext(cgContext: sheet, flipped: false)
         for (i, brand) in brands.enumerated() {
             try autoreleasepool {
@@ -193,7 +206,7 @@ import SwiftUI
                     color += abs(Int(a.r) - Int(b.r)) + abs(Int(a.g) - Int(b.g)) + abs(Int(a.b) - Int(b.b))
                 }
                 try require(color < coverage / 4, "\(brand) AppKit / SwiftUI RGB Δ \(color), area \(coverage)")
-                let x = (i % 5) * 216, y = 520 - (i / 5 + 1) * 130
+                let x = (i % cols) * 216, y = sheetHeight - (i / cols + 1) * 130
                 sheet.draw(appKit, in: CGRect(x: x + 25, y: y + 40, width: 72, height: 72))
                 sheet.draw(swiftUI, in: CGRect(x: x + 119, y: y + 40, width: 72, height: 72))
                 NSGraphicsContext.saveGraphicsState()

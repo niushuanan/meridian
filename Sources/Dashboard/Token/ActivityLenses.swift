@@ -181,11 +181,13 @@ struct EfficiencyView: View {
             Text("Token / 次")
             Text("命中率").frame(width: 92, alignment: .trailing)
         }.ui(11.5, .regular, Theme.control).padding(.horizontal, 14).frame(height: 34).ruled()
+        let catalog = state.book?.models ?? []
         LazyVStack(spacing: 0) {
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
                 let item = comparison.first { $0.name == row.name }
-                AlignedBarRow(brand: BrandLogos.model(row.name), title: row.name,
+                let vendor = catalog.first { $0.name == row.name }?.vendor ?? ""
+                AlignedBarRow(brand: BrandLogos.modelMark(row.name, vendor: vendor), title: row.name,
                               caption: "\(row.first) 至 \(row.last) · \(row.activeDays) 天",
                               fraction: (item?.tokensPerCall ?? 0) / maxTokens,
                               quantity: item.map { state.count($0.tokensPerCall) } ?? "无记录",

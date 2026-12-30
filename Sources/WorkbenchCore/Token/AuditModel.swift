@@ -26,7 +26,9 @@ package struct AuditModel: Sendable {
         var model = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let slash = model.firstIndex(of: "/"),
            ["openai", "anthropic", "deepseek", "moonshotai", "moonshotai_cn", "zai", "zhipu", "google",
-            "xai", "qwen", "minimax"].contains(String(model[..<slash])) {
+            "xai", "qwen", "minimax", "nvidia", "tencent", "hunyuan", "stepfun", "xiaomi", "meta",
+            "mistral", "mistralai", "bytedance", "baidu", "microsoft", "amazon", "cohere",
+            "arcee", "arcee-ai"].contains(String(model[..<slash])) {
             model = String(model[model.index(after: slash)...])
         }
         return model.replacingOccurrences(of: #"[\s_]+"#, with: "-", options: .regularExpression)
@@ -45,27 +47,29 @@ package struct AuditModel: Sendable {
     // Same precedence as token-overview. A reseller does not override a known model family.
     private static let vendors = [
         ("DeepSeek", "deepseek", "deepseek"),
-        ("月之暗面 Moonshot", #"kimi|^k[23](?:$|-|\[)|moonshot"#, "moonshot|kimi-coding"),
-        ("智谱 AI", #"(?:^|[/.-])glm(?:$|[/.-]|\d)|chatglm"#, "zhipu|zai"),
+        ("月之暗面 Moonshot", #"kimi|^k[23](?:$|[-.\[])|moonshot"#, "moonshot|kimi"),
+        ("智谱 AI", #"(?:^|[/.-])glm(?:$|[/.-]|\d)|chatglm|zhipu|qingyan|清言"#, "zhipu|zai|qingyan|智谱"),
         ("阿里巴巴 Qwen", #"qwen|(?:^|[/.-])qwq(?:$|[/.-]|\d)"#, "qwen|bailian|dashscope|alibaba"),
-        ("MiniMax", "minimax", "minimax"),
+        ("MiniMax", #"minimax|(?:^|[/.-])abab(?:$|[/.-]|\d)"#, "minimax"),
+        ("阶跃星辰", #"(?:^|[/.-])step(?:$|[/.-]|\d)|stepfun"#, "stepfun"),
         ("xAI", "grok|^xai(?:$|[/.-])", "xai"),
         ("Anthropic", "claude", "anthropic"),
         ("Google", "gemini|gemma", "google|gemini"),
-        ("小米 MiMo", #"(?:^|[/.-])mimo(?:$|[/.-]|\d)"#, ""),
-        ("NVIDIA", "nemotron", ""),
-        ("Meta", "llama", ""),
-        ("Mistral AI", "mistral|codestral|ministral", ""),
+        ("小米 MiMo", #"(?:^|[/.-])mimo(?:$|[/.-]|\d)"#, "xiaomi|mimo"),
+        ("NVIDIA", "nemotron|nvidia", "nvidia"),
+        ("Meta", "llama", "meta"),
+        ("Mistral AI", "mistral|codestral|ministral|pixtral|devstral", "mistral"),
+        ("Arcee AI", #"(?:^|[/.-])trinity(?:$|[/.-]|\d)|arcee"#, "arcee"),
         ("OpenAI", #"(?:^|[/.-])gpt(?:$|[/.-]|\d)|^(?:codex|o[134])(?:$|[/.-]|\d)"#, "openai"),
-        ("腾讯混元", "hunyuan", "tencent|hunyuan"),
+        ("腾讯混元", #"hunyuan|(?:^|[/.-])hy\d(?:$|[/.-]|\d)"#, "tencent|hunyuan"),
         ("字节跳动", "doubao", "bytedance|volcengine|doubao"),
-        ("百度", "ernie", "baidu|qianfan|ernie"),
+        ("百度", "ernie|wenxin", "baidu|qianfan|ernie|wenxin"),
         ("Microsoft", #"(?:^|[/.-])phi(?:$|[/.-]|\d)"#, "azure|microsoft"),
         ("Amazon", #"(?:^|[/.-])nova(?:$|[/.-]|\d)"#, "amazon|bedrock|aws"),
         ("Cohere", "(?:^|[/.-])command(?:$|[/.-])", "cohere")
     ]
     private static func vendor(_ model: String, provider: String) -> String {
-        if ["", "other", "unknown", "<synthetic>"].contains(model) { return "其他厂商" }
+        if ["", "other", "unknown", "<synthetic>", "auto"].contains(model) { return "其他厂商" }
         if let family = vendors.first(where: { model.matchesPattern($0.1) }) { return family.0 }
         if provider.contains("openai") { return "OpenAI" }
         return vendors.first { !$0.2.isEmpty && provider.matchesPattern($0.2) }?.0 ?? "其他厂商"
