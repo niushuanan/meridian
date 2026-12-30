@@ -36,7 +36,11 @@ private struct RouteCapsule: View {
 
     var body: some View {
         let height: CGFloat = state.floating ? 40 : 42
-        Button(action: state.showCandidates) {
+        let needsScope = state.target == nil && state.routing.count == 0 && !state.routing.overview.scope.folders.isEmpty
+        Button {
+            if needsScope && !state.floating && !state.routeBusy { state.routing.presented = true }
+            else { state.showCandidates() }
+        } label: {
             HStack(spacing: 8) {
                 if state.routeBusy && state.target == nil {
                     CapsuleProgress(state: state)
@@ -51,13 +55,15 @@ private struct RouteCapsule: View {
                                 .lineLimit(1).modifier(EdgeFade()).frame(height: 19)
                         }
                     } else {
-                        Text("找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
+                        let tip = state.floating ? "请在助手页的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
+                        Text(needsScope ? tip : "找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
                         Spacer()
                     }
                     if state.routeBusy {
                         MatchingArc(state: state, compact: true).accessibilityLabel("正在复核对话")
                     } else {
-                        Image(systemName: state.target == nil ? "arrow.clockwise" : "chevron.down")
+                        let emptyIcon = needsScope && !state.floating ? "folder" : "arrow.clockwise"
+                        Image(systemName: state.target == nil ? emptyIcon : "chevron.down")
                             .ui(10, .semibold, HudPalette.muted).frame(width: 12)
                             .rotationEffect(.degrees(state.expanded ? 180 : 0))
                             .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)

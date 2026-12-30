@@ -20,6 +20,15 @@ extension Core {
         let terms = try vocabulary.read()
         let first = ContextSnapshot(candidates: [old, live], profile: profile, scope: scope, mapVersion: 1, corrections: terms)
         equal(first.contextualStrings, ["Store", "仓储管理", "QuickRouter", "Scanner"])
+        let steady = ["id": "ongoing", "note": "未变化的任务进度"]
+        let before = RoutingIndex([live], profile: profile, scope: scope, version: 1,
+                                  tasks: [steady, ["id": "active", "note": "未开始"]], board: [])
+        let after = RoutingIndex([live], profile: profile, scope: scope, version: 1,
+                                 tasks: [steady, ["id": "active", "note": "复测中"]], board: [])
+        let diff = after.changes(from: before)
+        equal(diff?.contains("未变化的任务进度"), false)
+        equal(diff?.contains("复测中"), true)
+        equal(after.changes(from: after), "")
         let bridge = HarnessBridge(home: profile, cli: stub)
         let router = QuickRouter(bridge: bridge)
         await router.prepare(snapshot: first)
@@ -40,6 +49,18 @@ extension Core {
         equal(estimate(0.99, "explicit_target", "high_impact", 0.1), .confirmation)
         equal(estimate(0.99, "weak_guess", "read_or_discuss", 0.1), .confirmation)
         let map = RouterMap(profile: profile)
+        try map.save(SummaryRecord(live, alias: "", summary: live.summary, cursor: .init()), replacing: nil)
+        let offline = RoutePlan(choices: [RouteChoice(old)], matched: false)
+        let local = await router.review(offline, transcript: "库存盘点", snapshot: first)
+        equal(local.candidates.first, live)
+        equal(DispatchGate.estimate(local), .confirmation)
+        let conflicting = RoutePlan(choices: [
+            RouteChoice(old, entry: ["confidence": 0.99, "intentRisk": "read_or_discuss", "evidenceTier": "unique_topic_match"]),
+            RouteChoice(live, entry: ["confidence": 0.10])
+        ], matched: true)
+        let checked = await router.review(conflicting, transcript: "库存盘点", snapshot: first)
+        equal(checked.candidates, conflicting.candidates)
+        equal(DispatchGate.estimate(checked), .confirmation)
         try map.record(plan, delivered: live)
         try map.record(plan, delivered: old)
         let stats = try Database.readSQLite(.file(map.file)) { db in

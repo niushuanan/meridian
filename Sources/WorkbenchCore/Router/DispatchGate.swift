@@ -35,6 +35,14 @@ package struct RoutePlan: Sendable {
     package var mode = "execute"
     var uncertain = false
     package var candidates: [RouterCandidate] { choices.map(\.target) }
+    func checked(against hints: [RouterCandidate]) -> Self {
+        guard let first = hints.first, let top = choices.first, top.evidenceTier == .unique,
+              first.key != top.target.key else { return self }
+        var result = self
+        result.uncertain = true
+        return result
+    }
+
     package var margin: Double {
         guard let first = choices.first?.confidence, let second = choices.dropFirst().first?.confidence else { return 0 }
         return first - second

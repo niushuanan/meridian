@@ -20,10 +20,11 @@ package struct RoomSummarizer: Sendable {
         guard lock >= 0 else { throw Problem("无法写入对话摘要目录。") }
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Problem("正在更新对话摘要，请稍后查看。") }
+        let file = folder.appending(path: "scope.json")
+        let original = FileStamp(file)
         let catalog = try RouterCatalog(profile: profile)
         let scope = catalog.scope
-        if scope.folders.isEmpty { return 0 }
-        let file = folder.appending(path: "scope.json")
+        guard !scope.folders.isEmpty, FileStamp(file) == original else { return 0 }
         if !file.exists { try scope.save(profile: profile) }
         let version = FileStamp(file)
         let map = RouterMap(profile: profile)
@@ -70,7 +71,7 @@ package struct RoomSummarizer: Sendable {
 
     private func update(_ previous: ConversationSummary?, messages: [[String: String]]) async throws -> ConversationSummary {
         let encoder = JSONEncoder()
-        let prior = String(decoding: try encoder.encode(previous), as: UTF8.self)
+        let prior = String(decoding: try encoder.encode(previous?.compact), as: UTF8.self)
         let input = String(decoding: try encoder.encode(messages), as: UTF8.self)
         let session = try await bridge.open(purpose: .summarize, instruction: Self.instruction)
         let reply: String

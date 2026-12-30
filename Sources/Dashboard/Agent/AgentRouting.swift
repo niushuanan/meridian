@@ -13,7 +13,7 @@ extension AgentState {
         let current = target
         candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
         selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
-        if current != target { pinned = false }
+        if current != target { pinned = false; clearSuggestion() }
         if !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
     }
 
@@ -93,13 +93,24 @@ extension AgentState {
             let plan = await router.route(text, snapshot: snapshot, audio: audio)
             guard !Task.isCancelled, !pinned else { return }
             if case .edit = input, target != nil && (!plan.matched || expanded) { return }
-            self.plan = plan
-            let changed = target != plan.candidates.first
-            candidates = plan.candidates
-            title = plan.title
-            mode = plan.mode
-            selected = 0
-            if changed { pose = .bubblePop(.route) }
+            guard audio != nil else { suggest(plan); return }
+            if plan.matched { suggest(plan) }
+            await polishing?.value
+            guard !Task.isCancelled, !pinned, !expanded else { return }
+            let reviewed = await router.review(plan, transcript: prompt, snapshot: snapshot)
+            guard !Task.isCancelled, !pinned, !expanded else { return }
+            if plan.matched { self.plan = reviewed }
+            else { suggest(reviewed) }
         }
+    }
+
+    private func suggest(_ plan: RoutePlan) {
+        self.plan = plan
+        let changed = target != plan.candidates.first
+        candidates = plan.candidates
+        title = plan.title
+        mode = plan.mode
+        selected = 0
+        if changed { pose = .bubblePop(.route) }
     }
 }

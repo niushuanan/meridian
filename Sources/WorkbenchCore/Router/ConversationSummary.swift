@@ -37,7 +37,8 @@ struct ConversationSummary: Codable, Equatable, Sendable {
         originAnchor == currentFocus ? originAnchor : originAnchor + " · " + currentFocus
     }
 
-    var rendered: String {
+    // Keep the full entity union on disk for search. Only the compact four slots go back to the model.
+    var compact: Self {
         var terms = [String]()
         for term in Array(keywords.prefix(1)) + keywords.dropFirst().reversed() {
             if (terms + [term]).joined(separator: " / ").count <= 40 { terms.append(term) }
@@ -50,8 +51,14 @@ struct ConversationSummary: Codable, Equatable, Sendable {
             chain.insert(step, at: 1)
         }
         let width = (available - max(0, chain.count - 1) * 3) / max(1, chain.count)
-        let progress = chain.map { String($0.prefix(max(0, width))) }.joined(separator: " → ")
-        return String((headline + (progress.isEmpty ? "" : " · " + progress) + suffix).prefix(200))
+        return Self(originAnchor: originAnchor, milestones: chain.map { String($0.prefix(max(0, width))) },
+                    currentFocus: currentFocus, keywords: terms)
+    }
+
+    var rendered: String {
+        let slots = compact
+        let sections = [headline, slots.milestones.joined(separator: " → "), slots.keywords.joined(separator: " / ")]
+        return String(sections.filter { !$0.isEmpty }.joined(separator: " · ").prefix(200))
     }
 }
 

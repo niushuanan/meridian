@@ -51,8 +51,14 @@ struct RoutingIndex: Sendable {
         guard changed.count <= 10 else { return nil }
         var diff = [String: Any]()
         if version != old.version { diff["mapVersion"] = version }
-        if tasks != old.tasks { diff["activeTasks"] = tasks }
-        if board != old.board { diff["coordination"] = board }
+        func update(_ key: String, _ before: [[String: String]], _ after: [[String: String]]) {
+            guard before != after else { return }
+            let added = after.filter { !before.contains($0) }
+            let removed = before.filter { !after.contains($0) }
+            if !added.isEmpty || !removed.isEmpty { diff[key] = ["remove": removed, "add": added] }
+        }
+        update("activeTasks", old.tasks, tasks)
+        update("coordination", old.board, board)
         let header = diff.isEmpty ? [] : [Self.json(diff)]
         return (header + changed.keys.sorted().compactMap { changed[$0] }).joined(separator: "\n")
     }

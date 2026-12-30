@@ -162,12 +162,25 @@ extension Core {
         let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
         equal(mode?.intValue, 0o600)
         let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100))
+        let blocked = RouterScope(folders: [.init(.antigravity, path: fresh.folderPath, enabled: false)])
+        try blocked.save(profile: root)
+        do {
+            _ = try await dispatcher.send(fresh, prompt: "测试停用目录", attachments: [], title: "", mode: "execute")
+            throw Problem("停用目录仍允许发送。")
+        } catch let error as Problem { equal(error.localizedDescription, "该项目已移出路由范围，请重新选择对话。") }
+        equal(base.appending(path: "queue").exists, false)
+        try RouterScope(folders: RouterScope.clients.map { .init($0, path: fresh.folderPath) }).save(profile: root)
+        let vocabulary = RouterVocabulary(profile: root)
+        let feedback = RouterFeedback(plan: nil, spoken: "检查 QuickRoute 的进度")
+        let corrected = "检查 QuickRouter 的进度"
         for candidate in [fresh, target] {
             let id: UUID
             do {
-                _ = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document], title: "离线投递", mode: "execute")
+                _ = try await dispatcher.send(candidate, prompt: corrected, attachments: [image, document],
+                                               title: "离线投递", mode: "execute", feedback: feedback)
                 preconditionFailure("Queue writes are not proof of delivery")
             } catch DeliveryPending.waiting(let key) { id = key }
+            if candidate.isNew { equal(try vocabulary.read(), []) }
             let name = id.uuidString.lowercased() + ".json"
             let path = base.appending(path: "queue/" + name)
             guard let row = object(try Data(contentsOf: path)) else { throw Problem("Missing v2 request") }
@@ -181,8 +194,9 @@ extension Core {
             let receipt: [String: Any] = ["ok": true, "mode": "agentapi", "conversationId": conversation, "projectId": "p"]
             try JSONSerialization.data(withJSONObject: receipt).write(to: receipts.appending(path: name))
             try files.removeItem(at: path)
-            let sent = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document],
-                                                 title: "离线投递", mode: "execute", pending: .waiting(id))
+            let sent = try await dispatcher.send(candidate, prompt: corrected, attachments: [image, document],
+                                                 title: "离线投递", mode: "execute", pending: .waiting(id), feedback: feedback)
+            equal(try vocabulary.read(), ["QuickRouter"])
             equal(sent.conversationID, conversation)
             equal(sent.projectID, "p")
             precondition(!sent.taskID.isEmpty && !path.exists)
