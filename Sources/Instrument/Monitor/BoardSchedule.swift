@@ -67,7 +67,7 @@ package struct BoardScheduleState: Sendable, Equatable {
              "timeZone": $0.timeZone, "conflicts": overlaps($0)]
         }
         return ["hour": hour, "minute": minute, "time": time, "timeZone": timeZone,
-                "slots": daily, "conflictHint": conflictHint]
+                "slots": daily, "conflictHint": conflictHint, "unassessed": unassessed]
     }
 }
 
@@ -78,6 +78,7 @@ package struct BoardSchedule: Sendable {
     package var file: URL { directory.appending(path: Self.board + "/sidecar.json") }
 
     package var pausedFile: URL { file.appendingPathExtension("paused") }
+    package var isPaused: Bool { !file.exists && pausedFile.exists }
 
     package init(profile: URL) {
         directory = profile.appending(path: ".gemini/config/sidecars")
@@ -175,8 +176,8 @@ package struct BoardSchedule: Sendable {
                                   slots: slots, unassessed: unassessed.sorted())
     }
 
-    package func updatedData(_ time: MonitorScheduleConfig) throws -> Data {
-        let (job, daily) = try Schedule.board(file)
+    package func updatedData(_ time: MonitorScheduleConfig, paused: Bool = false) throws -> Data {
+        let (job, daily) = try Schedule.board(paused ? pausedFile : file)
         var current = job
         let prefix = time.timeZone == daily.zone.identifier ? daily.prefix : "CRON_TZ=\(time.timeZone) "
         current.setTime(hour: time.hour, minute: time.minute, prefix: prefix)

@@ -7,14 +7,15 @@ extension BoardSchedule {
         guard (0..<24).contains(hour), (0..<60).contains(minute) else {
             throw Problem("请填写 00:00 到 23:59 之间的时间。")
         }
-        let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read().timeZone)
+        let paused = isPaused
+        let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read(paused: paused).timeZone)
         let store = ConfigStore(profile: profile)
-        if store.file.exists {
+        if !paused && store.file.exists {
             try store.update(syncSchedule: true) { $0.monitor.schedule = time }
         } else {
-            try PrivateFile.replace(file, with: updatedData(time))
+            try PrivateFile.replace(paused ? pausedFile : file, with: updatedData(time, paused: paused))
         }
-        return try read()
+        return try read(paused: paused)
     }
 }
 

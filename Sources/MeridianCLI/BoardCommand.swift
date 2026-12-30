@@ -64,6 +64,7 @@ extension Meridian {
 
         case "schedule":
             let schedule = BoardSchedule(profile: profile)
+            let paused = schedule.isPaused
             let state: BoardScheduleState
             if let raw = args["time"] {
                 let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
@@ -71,10 +72,13 @@ extension Meridian {
                       let hour = Int(parts[0]), let minute = Int(parts[1]) else { throw Failure.usage }
                 state = try schedule.updateTime(hour: hour, minute: minute)
             } else {
-                state = try schedule.read()
+                state = try schedule.read(paused: paused)
             }
             var out = state.record
-            out["text"] = ["每日 \(state.time)（\(state.timeZone)）", state.conflictHint]
+            out["enabled"] = !paused
+            let status = paused ? "已暂停" : "已启用"
+            let other = state.unassessed.isEmpty ? "" : "未参与每日冲突检查　" + state.unassessed.joined(separator: "、")
+            out["text"] = ["\(status) · 每日 \(state.time)（\(state.timeZone)）", state.conflictHint, other]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
             return out
 
