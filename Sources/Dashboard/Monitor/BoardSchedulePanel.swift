@@ -6,22 +6,23 @@ extension BoardState {
     func refreshSchedule(ifChanged: Bool = true) {
         guard let profile else { return }
         let job = BoardSchedule(profile: profile)
-        let paused = !job.file.exists
+        let paused = job.isPaused
         let stamp = FileStamp(paused ? job.pausedFile : job.file)
-        if ifChanged && stamp == scheduleStamp && paused == (schedule == nil),
+        // While editing, other jobs may change without touching the board's own file.
+        if ifChanged && tool != .schedule && stamp == scheduleStamp && paused == (pausedSchedule != nil),
            schedule != nil || pausedSchedule != nil || !scheduleIssue.isEmpty { return }
         scheduleStamp = stamp
-        schedule = nil
-        pausedSchedule = nil
-        guard stamp != nil else {
+        var plan: BoardScheduleState?
+        if stamp != nil {
+            do {
+                plan = try job.read(paused: paused)
+                scheduleIssue = ""
+            } catch { scheduleIssue = error.localizedDescription }
+        } else {
             scheduleIssue = config.monitor.schedule == nil ? "本机还没有自动巡检任务。" : "本机未找到巡检任务，排班尚未生效。"
-            return
         }
-        do {
-            let plan = try job.read(paused: paused)
-            if paused { pausedSchedule = plan } else { schedule = plan }
-            scheduleIssue = ""
-        } catch { scheduleIssue = error.localizedDescription }
+        schedule = paused ? nil : plan
+        pausedSchedule = paused ? plan : nil
     }
 
     func saveSchedule(_ plan: BoardScheduleState, enabled: Bool) {
@@ -41,39 +42,37 @@ extension BoardState {
 
 struct BoardSchedulePanel: View {
     let state: BoardState
-    @State private var hour: Int
-    @State private var minute: Int
-    @State private var enabled: Bool
-    @State private var expanded = false
-
-    init(state: BoardState) {
-        self.state = state
-        let plan = state.schedule ?? state.pausedSchedule
-        _hour = State(initialValue: plan?.hour ?? 2)
-        _minute = State(initialValue: plan?.minute ?? 0)
-        _enabled = State(initialValue: state.schedule != nil)
+    private struct Draft: Equatable {
+        var enabled: Bool
+        var hour, minute: Int
+        let timeZone: String?
     }
+
+    @State private var draft = Draft(enabled: false, hour: 2, minute: 0, timeZone: nil)
+    @State private var expanded = false
 
     var body: some View {
         let schedule = state.schedule ?? state.pausedSchedule
+        let saved = Draft(enabled: state.schedule != nil, hour: schedule?.hour ?? 2,
+                          minute: schedule?.minute ?? 0, timeZone: schedule?.timeZone)
         VStack(alignment: .leading, spacing: 13) {
-            ToggleSwitch(title: "自动巡检", value: $enabled).disabled(schedule == nil)
+            ToggleSwitch(title: "自动巡检", value: $draft.enabled).disabled(schedule == nil)
                 .controlID("board-schedule-toggle")
             if let schedule {
-                let plan = schedule.preview(hour: hour, minute: minute)
+                let plan = schedule.preview(hour: draft.hour, minute: draft.minute)
                 HStack(spacing: 6) {
                     Text("每天启动").ui(13, .medium)
                     Text(plan.timeZone).ui(11.5, .regular, Theme.control)
                     Spacer()
-                    timeChoice($hour, end: 24, step: 1, unit: "时").controlID("board-schedule-hour")
-                    timeChoice($minute, end: 60, step: 5, unit: "分").controlID("board-schedule-minute")
-                }.disabled(!enabled)
-                if enabled { timetable(plan) }
+                    timeChoice($draft.hour, end: 24, step: 1, unit: "时").controlID("board-schedule-hour")
+                    timeChoice($draft.minute, end: 60, step: 5, unit: "分").controlID("board-schedule-minute")
+                }.disabled(!draft.enabled)
+                if draft.enabled { timetable(plan) }
                 else { Text("暂停后保留原来的排班和巡检指令。").ui(12, .regular, Theme.control) }
                 HStack(spacing: 8) {
                     Spacer()
                     ActionButton("取消") { state.tool = nil }.controlID("board-schedule-cancel")
-                    ActionButton("保存", kind: .primary) { state.saveSchedule(plan, enabled: enabled) }
+                    ActionButton("保存", kind: .primary) { state.saveSchedule(plan, enabled: draft.enabled) }
                         .controlID("board-schedule-save")
                 }
             } else {
@@ -88,6 +87,7 @@ struct BoardSchedulePanel: View {
             }
         }
         .padding(20).frame(width: 406)
+        .onChange(of: saved, initial: true) { draft = saved }
         .controlID("board-schedule-panel")
     }
 
@@ -110,8 +110,8 @@ struct BoardSchedulePanel: View {
                 Text(plan.conflictHint).ui(12, .medium, Theme.waiting).fixedSize(horizontal: false, vertical: true)
                 if let suggested = plan.suggestion {
                     ActionButton("建议空闲时段　" + suggested.time) {
-                        hour = suggested.hour
-                        minute = suggested.minute
+                        draft.hour = suggested.hour
+                        draft.minute = suggested.minute
                     }.controlID("board-schedule-suggest")
                 } else { Text("本日没有连续的空闲时段").ui(12, .regular, Theme.control) }
             }
