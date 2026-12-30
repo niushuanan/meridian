@@ -28,6 +28,8 @@ import WorkbenchCore
         add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
         if router {
             let client = one(RouterScope.clients.map(\.rawValue))
+            add("probe_workspace", "在启用目录里查一段原文、报错码或代码符号。query 只填一个短词，省略 folder 可跨项目核对。",
+                ["query": text, "folder": text], ["query"])
             add("search_rooms", "按关键词、项目备注或代码标识符搜索路由范围内的对话，返回完整对话摘要。",
                 ["query": text, "client": client, "limit": number], ["query"])
             add("search_context", "按对话主题、关键词或文件夹查找桌面对话和项目。只返回本机真实目标。",

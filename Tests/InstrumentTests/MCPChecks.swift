@@ -9,6 +9,7 @@ extension Core {
         let sample = ContextFixture()
         defer { try? FileManager.default.removeItem(at: sample.profile) }
         try sample.prepare()
+        try Data("let alert = \"连接已过期\"".utf8).write(to: sample.folder.appending(path: "Access.swift"))
         let target = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: sample.codex)
         let summary = ConversationSummary(originAnchor: "出库扫码", milestones: ["接入重连"], currentFocus: "盘点", keywords: ["Scanner"])
         let record = SummaryRecord(target, alias: "", summary: summary, cursor: .init())
@@ -70,9 +71,13 @@ extension Core {
             equal(process.terminationStatus, 0)
         }
         if let router {
-            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context",
+            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_probe_workspace", "meridian_read_transcript", "meridian_search_context",
                   "meridian_search_rooms", "meridian_work_inspect", "meridian_work_list"])
             equal(tools?.allSatisfy { ($0["annotations"] as? Row)?["readOnlyHint"] as? Bool == true }, true)
+            let probe = try call("probe_workspace", ["query": "连接已过期"])["hits"] as? [Row]
+            equal(probe?.first?.text("relativePath"), "Access.swift")
+            equal(probe?.first?.text("folderPath"), "~/Workspace/春 季")
+            equal((try call("probe_workspace", ["query": "连接已过期", "folder": "../"])["hits"] as? [Row])?.count, 0)
             let hits = try call("search_context", ["query": "Scanner"])["candidates"] as? [Row]
             equal(hits?.first?.text("conversationId"), router.ag)
             let messages = try call("read_transcript", ["client": "codex", "conversationId": router.codex])["messages"] as? [Row]
@@ -116,11 +121,15 @@ extension Core {
             equal((closed?["steps"] as? [Row])?.map { $0.text("client") }, ["antigravity"])
             let rejected = try frame("tools/call", ["name": "meridian_codex_relay", "arguments": ["action": "new"]])
             equal((rejected["error"] as? Row)?.number("code"), -32602)
+            try RouterScope().save(profile: root)
+            equal((try call("probe_workspace", ["query": "连接已过期"])["hits"] as? [Row])?.count, 0)
             try finish()
-            print("PASS Router MCP · five scoped read-only probes, cross-client status, no relay or account operations")
+            print("PASS Router MCP · six scoped read-only tools, live revocation, no relay or account operations")
             return
         }
         equal(tools?.count, 10)
+        let unknown = try frame("tools/call", ["name": "meridian_probe_workspace", "arguments": ["query": "alert"]])
+        equal((unknown["error"] as? Row)?.number("code"), -32602)
         let relay = tools?.first { $0.text("name") == "meridian_codex_relay" }
         let properties = (relay?["inputSchema"] as? Row)?["properties"] as? Row
         equal((properties?["allMessages"] as? Row)?.text("type"), "boolean")

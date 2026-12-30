@@ -69,6 +69,9 @@ import WorkbenchCore
         switch name {
         case "meridian_work_list", "meridian_work_inspect", "meridian_digest":
             return try workRecords(name, args)
+        case "meridian_probe_workspace":
+            return ["hits": try ContextProbe(profile: app.profile).probeWorkspace(
+                query: args.text("query"), folder: args.text("folder"))]
         case "meridian_search_rooms":
             return ["candidates": try await ContextProbe(profile: app.profile).searchRooms(
                 query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
