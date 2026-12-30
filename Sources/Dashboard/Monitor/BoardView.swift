@@ -20,7 +20,7 @@ struct BoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(page: .board) { compact in
-                TracklessSeg(items: ["每日推送", "往期沉淀"], selected: $state.tab, compact: compact)
+                InsetSeg(items: ["每日推送", "往期沉淀"], selected: $state.tab, compact: compact)
                     .controlID("board-tabs")
                 Spacer(minLength: 4)
                 if state.tab == 0 {

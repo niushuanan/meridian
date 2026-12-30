@@ -45,7 +45,7 @@ struct AccountsView: View {
 
     private var header: some View {
         PageHeader(page: .accounts) { _ in
-            TracklessSeg(items: ["列表", "卡片"], selected: $state.layout)
+            InsetSeg(items: ["列表", "卡片"], selected: $state.layout)
             Spacer(minLength: 0)
             ActionButton(state.refreshing ? "停止刷新" : "刷新额度", icon: "arrow.clockwise", spinning: state.refreshing) {
                 if state.refreshing { state.stopRefreshing() } else { state.refresh() }

@@ -48,7 +48,7 @@ struct TokenLenses: View {
             HStack(spacing: 10) {
                 FoldHeader(title: title, expanded: expanded) { FoldMotion.toggle(id, in: &state.openInsights) }
                 if expanded, let selected {
-                    TracklessSeg(items: tabs, selected: selected, compact: true)
+                    InsetSeg(items: tabs, selected: selected, compact: true)
                 } else if !compact {
                     Text(caption).ui(11.5, .regular, Theme.control)
                 }
