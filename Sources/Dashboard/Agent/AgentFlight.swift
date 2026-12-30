@@ -30,7 +30,7 @@ import WorkbenchCore
         receipt = result
         if floating {
             refresh()
-            return result.taskID.isEmpty || result.queued ? .seconds(3) : .milliseconds(100)
+            return .milliseconds(100)
         }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let launchTime = Date()
@@ -124,8 +124,8 @@ struct DispatchToast: View {
         HStack(spacing: 9) {
             ClientMark(client: receipt.client)
             Image(systemName: "checkmark").ui(11, .bold, Theme.done)
-            Text(receipt.queued ? "已排队 · " + receipt.destination :
-                 receipt.taskID.isEmpty ? "已发送，任务卡未保存" : "已派发至 " + receipt.destination)
+            Text(receipt.taskID.isEmpty ? (receipt.queued ? "已排队，任务卡未保存" : "已发送，任务卡未保存") :
+                 (receipt.queued ? "已排队 · " : "已派发至 ") + receipt.destination)
                 .ui(12.5, .medium, Theme.ink2).lineLimit(1)
             Hairline(axis: .vertical, color: Theme.line).frame(height: 12)
             Button("前往交付流水线 →", action: open)

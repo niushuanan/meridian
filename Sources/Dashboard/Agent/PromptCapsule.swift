@@ -109,24 +109,24 @@ private struct SendAction: View {
     }
 
     var body: some View {
-        let ready = state.canSend
-        let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
         if case .unknown(.codex, _, let thread, _) = state.pending, let link = CodexLink(thread) {
             Button("查看对话") { NSWorkspace.shared.open(link.url) }
                 .ui(11.5, .semibold, HudPalette.soft).buttonStyle(.plain).focusEffectDisabled()
+        } else if state.canSend {
+            Button(action: state.send) { pill.contentShape(Capsule()) }
+                .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
+                .controlID("agent-send")
         } else {
-            sendButton(ready, color)
+            pill
         }
     }
 
-    private func sendButton(_ ready: Bool, _ color: Color) -> some View {
-        Button(action: state.send) {
-            Text(label).ui(11.5, .semibold, color)
-                .padding(.horizontal, 10).frame(height: 24)
-                .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .disabled(!ready).controlID("agent-send").fixedSize()
+    private var pill: some View {
+        let ready = state.canSend
+        let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
+        return Text(label).ui(11.5, .semibold, color)
+            .padding(.horizontal, 10).frame(height: 24)
+            .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
+            .fixedSize()
     }
 }

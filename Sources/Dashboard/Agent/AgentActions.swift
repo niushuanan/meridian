@@ -118,10 +118,18 @@ extension AgentState {
         sending = false
         pending = nil
         stage = .dispatched
-        pose = .dispatching
+        panel?.pause()
+        let showReceipt = floating && (receipt.queued || receipt.taskID.isEmpty)
+        pose = showReceipt ? .bubblePop(.prompt) : .dispatching
         let delay = flight.launch(receipt, floating: floating)
         closing = Task {
-            do { try await Task.sleep(for: delay) } catch { return }
+            do {
+                if showReceipt {
+                    try await Task.sleep(for: .milliseconds(2900))
+                    pose = .dispatching
+                }
+                try await Task.sleep(for: delay)
+            } catch { return }
             if floating { dismiss() } else { reset() }
         }
     }

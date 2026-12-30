@@ -176,5 +176,26 @@ extension InterfaceChecks {
                     state.pending?.reference == next.deletingPathExtension().lastPathComponent &&
                     state.prompt == prompt && state.attachments == files && state.flight.receipt == nil,
                     "Uncertain creation must retain attachments and block repeat sends")
+        state.stop()
+        let relay = profile.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
+        try FileManager.default.createDirectory(at: relay.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let thread = UUID().uuidString.lowercased()
+        let reply = """
+        import json, sys
+        sys.stdin.read()
+        print(json.dumps(dict(ok=True, thread_id="\(thread)", delivered="unverified_gui_submit")))
+        """
+        try reply.write(to: relay, atomically: true, encoding: .utf8)
+        state.stage = .composing
+        state.prompt = prompt
+        state.attachments = files
+        state.candidates = [RouterCandidate(client: .codex, folderPath: profile.path, conversationId: thread)]
+        state.send()
+        await state.shipment?.value
+        state.send()
+        try require(!state.sending && !state.canSend && !state.retry && state.pending?.reference == thread &&
+                    state.prompt == prompt && state.attachments == files && state.flight.receipt == nil,
+                    "Unverified GUI submission lost the original thread or draft")
+        print("PASS Receipts · uncertain creation and GUI submit retain references, draft and files without a second send")
     }
 }
