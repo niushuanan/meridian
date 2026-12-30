@@ -60,10 +60,21 @@ import WorkbenchCore
         memory = MemoryState(live: profile != nil)
         agent.flight.activeCount = { [weak delivery] in delivery?.activeCount }
         agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
+        board.workspace = self
+        agent.workspace = self
         tour.workspace = self
+        commands.connect(to: config.value.runtime.provider(for: .interactive))
         if autoOnboarding || config.store != nil { page = homePage }
-        config.onChange = { [weak self] _ in self?.applyVisibility() }
+        config.onChange = { [weak self] next in self?.applyConfiguration(next) }
         if autoOnboarding { startOnboarding(replay: false) }
+    }
+
+    private func applyConfiguration(_ next: WorkbenchConfig) {
+        applyVisibility()
+        delivery.configure(next)
+        board.configure(next)
+        agent.configure(next)
+        commands.connect(to: next.runtime.provider(for: .interactive))
     }
 
     private func applyVisibility() {

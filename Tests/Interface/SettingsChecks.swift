@@ -201,8 +201,11 @@ import AppKit
         try require(reset.onboardingDismissed && reset.workflow == WorkflowConfig() && reset.agents.isEmpty,
                     "恢复默认后配置有误或导览重现")
         try await coldLink(store)
+        let emptyStore = try store.update { $0.sidebar = []; $0.home = "settings" }
+        try require(emptyStore.sidebar.isEmpty && emptyStore.home == "settings", "底层未放行空侧栏并切回设置首页")
+        try store.reset(section: "sidebar")
         let sample = Workspace(profile: nil, root: nil)
-        sample.config.save { $0.sidebar = [] }
+        sample.config.save { $0.sidebar = []; $0.home = "settings" }
         try require(sample.page == .settings && sample.visiblePrimaryPages.isEmpty, "全隐藏时未回到设置")
         print("PASS Settings · native scroll, anchors, runtime, loop, preview, monitor, sidebar, JSON, Skill, wide and compact")
     }

@@ -44,7 +44,9 @@ struct SettingsAgentsSection: View {
                     agentEditor(agent).id(agent.id)
                 }
                 ForEach(agents) { agent in
-                    HStack {
+                    HStack(spacing: 8) {
+                        if let brand = logo(agent) { BrandSymbol(brand: brand).frame(width: 16, height: 16) }
+                        else { Image(systemName: "terminal").ui(13, .medium, Theme.control).frame(width: 16, height: 16) }
                         Text(agent.name).ui(13, .medium)
                         Spacer()
                         Text(capabilities(agent)).ui(13)

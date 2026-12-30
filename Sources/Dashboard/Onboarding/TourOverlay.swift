@@ -18,7 +18,7 @@ struct TourOverlay: View {
                         callout(target, hole: hole, height: area.size.height)
                     }
                 } else {
-                    Theme.canvas.opacity(0.78)
+                    Theme.ink.opacity(0.18)
                     shield
                     if tour.phase == .welcome { TourWelcome(tour: tour) }
                     if tour.phase == .finale { TourFinale(model: model) }

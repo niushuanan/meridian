@@ -46,6 +46,8 @@ import SwiftUI
                     try await testTitleAlignment()
                     try await testManualCompletion(work.appending(path: "manual"))
                     try await testRelayControls()
+                    try await SettingsChecks.run(work)
+                    try await OnboardingChecks.run(work)
                     exit(0)
                 }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -91,6 +93,8 @@ import SwiftUI
                     try testViews()
                     try await testAnalysisState()
                     try testPanelFields()
+                    try await SettingsChecks.run(work)
+                    try await OnboardingChecks.run(work)
                     try BrandChecks.run(proof: nil)
                     try await Task.detached {
                         let sample = SampleProcessExecutor(work: work, executable: app)

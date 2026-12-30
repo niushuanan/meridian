@@ -60,7 +60,11 @@ extension InterfaceChecks {
                 if page == .board { try await shot("02a-board-expanded") }
                 if page == .pipeline { try await shot("02-pipeline-expanded") }
             }
-            try require(Capture.frame(window, "sidebar-settings") != nil, "Missing settings control in the footer")
+            try await Capture.click(window, "sidebar-settings")
+            try require(model.page == .settings && !model.sidebarCollapsed, "Footer settings control missed settings")
+            try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+            try await shortcut(",", 43)
+            try require(model.page == .settings, "⌘, did not open settings")
             try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
             try await clickTop("sidebar-toggle")
             try require(model.sidebarCollapsed && Capture.frame(window, "sidebar-name") == nil,

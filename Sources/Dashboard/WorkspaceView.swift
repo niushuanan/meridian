@@ -64,10 +64,6 @@ struct WorkspaceView: View {
         .overlayPreferenceValue(TourAnchorKey.self) { anchors in
             if model.tourActive { TourOverlay(model: model, preferences: anchors) }
         }
-        .onChange(of: model.config.value.workflow) {
-            model.delivery.stageFocus = nil
-            model.delivery.invalidate()
-        }
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()

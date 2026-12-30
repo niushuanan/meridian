@@ -106,7 +106,9 @@ package enum ConfigPatch {
         }
         try check(config.version == 1, "配置版本不受支持。")
         try unique(config.sidebar, "侧栏")
-        try check(config.sidebar.allSatisfy(WorkbenchConfig().sidebar.contains) && config.sidebar.contains(config.home),
+        let allowed = WorkbenchConfig().sidebar
+        try check(config.sidebar.allSatisfy(allowed.contains) &&
+                  (config.sidebar.contains(config.home) || config.home == "settings"),
                   "首页必须在可见的侧栏页面中。")
         let workflow = config.workflow
         let stages = workflow.all

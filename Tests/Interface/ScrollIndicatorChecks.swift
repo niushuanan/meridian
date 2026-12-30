@@ -52,6 +52,8 @@ extension InterfaceChecks {
                 editor.reflectScrolledClipView(editor.contentView)
                 try await Capture.settle(window)
                 try await verifyScroll(editor.contentView, in: window, dy: 160, label: "PromptEditor")
+            } else if page == .settings {
+                try await verifyScroll(pageScrolls[0], in: window, dy: 240, label: "settings")
             }
         }
 

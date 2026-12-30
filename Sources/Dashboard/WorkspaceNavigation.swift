@@ -76,6 +76,7 @@ extension Workspace {
         agent.panel?.pause()
         if commands.visible { return }
         commands.open()
+        commands.connect(to: config.value.runtime.provider(for: .interactive))
     }
 
     func handle(_ message: Message) {
