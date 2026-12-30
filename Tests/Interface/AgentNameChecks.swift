@@ -64,7 +64,6 @@ extension InterfaceChecks {
         try await press("\\", 42, command: true)
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try require(model.board.briefOpen, "Brief lost on a name change")
-        if folder != nil { try await Task.sleep(for: .seconds(1)) } // Let the native scroll indicator fade.
         try snap("name-05-board")
         _ = try headerFrame(window, "晨晨 每日简报")
         _ = try headerFrame(window, "board-brief-summary")

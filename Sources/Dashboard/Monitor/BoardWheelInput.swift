@@ -110,18 +110,18 @@ struct BoardWheelInput: NSViewRepresentable {
         }
 
         private func nestedScroll(at point: CGPoint, along axis: Axis) -> Bool {
-            guard let root = window?.contentView else { return false }
-            var view = root.hitTest(convert(point, to: root.superview))
-            while let current = view {
-                if let scroll = current as? NSScrollView, let document = scroll.documentView {
+            guard let root = window?.contentView,
+                  var scroll = root.hitTest(convert(point, to: root.superview))?.enclosingScrollView else { return false }
+            while true {
+                if let document = scroll.documentView {
                     let size = document.frame.size, viewport = scroll.contentSize
                     if axis == .vertical ? size.height > viewport.height + 1 : size.width > viewport.width + 1 {
                         return true
                     }
                 }
-                view = current.superview
+                guard let parent = scroll.superview?.enclosingScrollView else { return false }
+                scroll = parent
             }
-            return false
         }
     }
 }

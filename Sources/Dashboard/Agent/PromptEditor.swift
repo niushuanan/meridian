@@ -84,6 +84,7 @@ struct PromptEditor: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
         scroll.contentView.drawsBackground = false
         let editor = PromptText(frame: .zero)
         editor.state = state

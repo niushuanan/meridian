@@ -69,7 +69,7 @@ struct RelayTrack: View {
                     }
                 }.padding(.vertical, 1)
             }
-            .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+            .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.trailing, for: .initialOffset)
             if let selected {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {

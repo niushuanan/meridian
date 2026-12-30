@@ -140,12 +140,12 @@ struct UsageSurfaceChecks {
                 try flat(510..<2260, 1144..<1145, 0xE3E3E8)
             }
         case "02-codex-accounts", "07b-compact-accounts":
-            let x = width - 868
+            let x = width - (width == 1920 ? 948 : 1116)
             let first = width == 1920 ? 236 : 246, last = width == 1920 ? 624 : 650
-            try quotaTick(x + 106, first)
-            try flat(x + 8..<x + 84, first - 3..<first + 3, 0x45474E)
-            try flat(x + 164..<x + 188, first - 3..<first + 3, 0xF1F1F4)
-            try flat(x..<x + 192, last - 4..<last + 4, 0xFFFFFF)
+            try quotaTick(x + 139, first)
+            try flat(x + 8..<x + 132, first - 3..<first + 3, 0x45474E)
+            try flat(x + 214..<x + 246, first - 3..<first + 3, 0xF1F1F4)
+            try flat(x..<x + 252, last - 4..<last + 4, 0xFFFFFF)
         case "02a-account-cards", "02g-accounts-cards-relay":
             let relay = name.hasPrefix("02g")
             try pairedCards(rows: relay ? 3 : 2)
@@ -164,9 +164,9 @@ struct UsageSurfaceChecks {
             try require((708..<728).contains { y in (646..<732).contains { color($0, y) == 0x5B8A74 } },
                         "Missing active relay next to name")
         case "02f-account-sparse":
-            for y in [246, 448] { try flat(1492..<1948, y - 4..<y + 4, 0xFFFFFF) }
-            try flat(1492..<1684, 343..<351, 0xFFFFFF)
-            try flat(1762..<1880, 344..<350, 0x45474E)
+            for y in [246, 448] { try flat(1244..<1904, y - 4..<y + 4, 0xFFFFFF) }
+            try flat(1244..<1496, 343..<351, 0xFFFFFF)
+            try flat(1660..<1820, 344..<350, 0x45474E)
         case "07d-compact-memory":
             try require(ink(1740..<1860, 648..<676) > 200, "Missing Finder label")
             try flat(520..<1820, 1226..<1227, 0xECECF0)
