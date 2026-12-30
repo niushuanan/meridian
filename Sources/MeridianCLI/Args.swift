@@ -11,7 +11,7 @@ struct Args {
         "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect",
                   "routes", "schedule", "verify"],
         "digest": ["day", "week", "month"],
-        "open": ["home", "agent", "token", "accounts", "board", "pipeline", "digest", "memory", "commands"],
+        "open": ["home", "agent", "token", "accounts", "board", "pipeline", "digest", "memory", "settings", "commands"],
         "skill": ["check", "install"]
     ]
     static let usage = """
@@ -57,7 +57,7 @@ struct Args {
     act 默认仅改代码。只有 --confirm-prod 授权卡片列明的生产动作，预览请加 --dry-run。
     meridian board schedule [--time HH:MM]
     meridian board verify --id ID --result cleared|recurred [--note 复检结果]
-    meridian open [home|agent|token|accounts|board|pipeline|digest|memory|commands]
+    meridian open [home|agent|token|accounts|board|pipeline|digest|memory|settings|commands]
     meridian skill [install|check] [--target Agent编号|all]
     """
     let group, action, command: String

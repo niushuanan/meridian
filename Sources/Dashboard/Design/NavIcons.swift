@@ -78,6 +78,14 @@ struct NavIcon: View {
                     line(p, 2.4, p, 3.8, weight)
                     line(p, 12.2, p, 13.6, weight)
                 }
+            case .settings:
+                stroke(point(8, 8, 3.7), width: weight)
+                context.fill(point(8, 8, selected ? 1.7 : 1.3), with: .color(ink.opacity(selected ? 1 : 0.4)))
+                for index in 0..<8 {
+                    let angle = Double(index) * (.pi / 4)
+                    let dx = CGFloat(cos(angle)), dy = CGFloat(sin(angle))
+                    line(8 + dx * 4.4, 8 + dy * 4.4, 8 + dx * 6.1, 8 + dy * 6.1, weight)
+                }
             }
         }.accessibilityHidden(true)
     }

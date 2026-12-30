@@ -4,6 +4,7 @@ import WorkbenchCore
 
 @Observable @MainActor final class Workspace {
     let sample: Bool
+    let config: ConfigState
     let token: TokenState
     let accounts: AccountState
     let board: BoardState
@@ -27,11 +28,18 @@ import WorkbenchCore
     @ObservationIgnored private var lastPipelineTick = Date.distantPast
     // The mounted sprite only needs enter/leave events, even when other pages switch rapidly.
     private(set) var agentPageVisible = false
+    var tourActive = false
+    var visiblePrimaryPages: [Page] {
+        let configured = config.value.sidebar.compactMap { Page.fromConfigID($0) }
+        return configured.isEmpty ? Page.primaryCases : configured
+    }
 
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil,
          actions: ConversationActions? = nil) {
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
+        config = ConfigState(profile: profile, root: root)
+        if let root, root.path == LedgerPulse.root.path { WorkbenchConfig.present(config.value) }
         agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
         sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
         token = TokenState(root: root, preferences: preferences)
@@ -53,6 +61,7 @@ import WorkbenchCore
     func start() async {
         guard !sample, !running else { return }
         running = true
+        config.start()
         delivery.start()
         if !delivery.windowVisible { accounts.pending = await accounts.coordinator?.pending ?? "" }
         accounts.reservationChanged = { [weak self] in self?.scheduleClock() }
@@ -143,6 +152,7 @@ import WorkbenchCore
 
     func stop() {
         running = false
+        config.stop()
         clock?.cancel()
         accountRead?.cancel()
         token.setVisible(false)

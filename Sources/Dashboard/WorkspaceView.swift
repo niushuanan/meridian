@@ -104,6 +104,7 @@ struct MountedPages: NSViewRepresentable {
             case .board: mount(BoardView(state: model.board))
             case .pipeline: mount(PipelineView(state: model.delivery))
             case .memory: mount(MemoryBoardView(state: model.memory))
+            case .settings: mount(SettingsView(model: model))
             }
             pages[page.rawValue] = host
             return host

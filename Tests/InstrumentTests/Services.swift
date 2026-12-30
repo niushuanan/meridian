@@ -54,8 +54,10 @@ extension Core {
         }
         equal(HarnessModel.neon.id, "gemini-4-neon")
         equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
-        equal(Page.allCases.count, 6)
+        equal(Page.allCases.count, 7)
         equal(Message.destination("agent")?.page, .agent)
+        equal(Message.destination("settings")?.page, .settings)
+        equal(Message.destination(URL(string: "meridian://settings?section=stages")!)?.id, "section:stages")
         equal(Message.destination("tour")?.id, "tour")
         precondition(Message.destination("dsh") == nil)
         precondition(Message.destination(URL(string: "dsh://session")!) == nil)

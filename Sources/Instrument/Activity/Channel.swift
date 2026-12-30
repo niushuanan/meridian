@@ -1,9 +1,14 @@
 import Foundation
 
 package enum Page: Int, Sendable, Codable, CaseIterable {
-    case agent = 5, token = 0, accounts, board, pipeline, memory
-    package var shortcut: Int { Self.allCases.firstIndex(of: self)! + 1 }
-    package var title: String { ["Token 观测台", "Codex 账号台", "监控画板", "交付流水线", "内存看板", "Super Agent"][rawValue] }
+    case agent = 5, token = 0, accounts, board, pipeline, memory, settings = 6
+    package static let primaryCases: [Page] = [.agent, .token, .accounts, .board, .pipeline, .memory]
+    package var configID: String { ["token", "accounts", "board", "pipeline", "memory", "agent", "settings"][rawValue] }
+    package static func fromConfigID(_ id: String) -> Page? {
+        primaryCases.first { $0.configID == id }
+    }
+    package var shortcut: Int { (Self.primaryCases.firstIndex(of: self) ?? 0) + 1 }
+    package var title: String { ["Token 观测台", "Codex 账号台", "监控画板", "交付流水线", "内存看板", "Super Agent", "系统设置"][rawValue] }
 }
 
 package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
@@ -63,6 +68,7 @@ package struct Message: Sendable, Codable {
         func value(_ key: String) -> String { items.first { $0.name == key }?.value ?? "" }
         if name == "board", !value("id").isEmpty { message.id = "pin:" + value("id") }
         if name == "pipeline", !value("id").isEmpty { message.id = "work:" + value("id") }
+        if name == "settings", !value("section").isEmpty { message.id = "section:" + value("section") }
         if name == "digest", !items.isEmpty {
             let period = ["day", "week", "month"].contains(value("period")) ? value("period") : "day"
             let offset = min(0, Int(value("offset")) ?? 0)
@@ -82,6 +88,7 @@ package struct Message: Sendable, Codable {
         case "pipeline": Message(.open, .pipeline)
         case "digest": Message(.open, .pipeline, id: "digest")
         case "memory": Message(.open, .memory)
+        case "settings": Message(.open, .settings)
         case "commands": Message(.assistant)
         default: nil
         }

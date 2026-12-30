@@ -30,7 +30,7 @@ extension Workspace {
             else if id.hasPrefix("conversation:"), let event = Int64(id.dropFirst("conversation:".count)) {
                 delivery.openEvent(event)
             }
-        case .memory: break
+        case .memory, .settings: break
         }
     }
 
