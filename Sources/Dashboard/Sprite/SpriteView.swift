@@ -49,20 +49,40 @@ struct SidebarSpriteIcon: View {
     var poster: Double?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var blink = 0.0
+    @State private var tilted = false
+    @State private var moving = false
+
+    @ViewBuilder private var icon: some View {
+        if blink == 0 {
+            selected || hovered ? SpriteRenderer.restIcon : SpriteRenderer.mutedIcon
+        } else {
+            SpriteDrawing(size: 16, pose: SpritePose(blink: blink), time: 0)
+                .saturation(selected || hovered ? 1 : 0.88)
+        }
+    }
+
+    @ViewBuilder private func surface(animate: Bool) -> some View {
+        if animate && (hovered || moving) {
+            icon.rotationEffect(.degrees(tilted ? -6 : 0)).scaleEffect(tilted ? 1.07 : 1)
+                .onChange(of: hovered, initial: true) {
+                    moving = true
+                    withAnimation(.spring(duration: 0.38, bounce: 0.22), completionCriteria: .removed) {
+                        tilted = hovered
+                    } completion: {
+                        if !hovered && !tilted { moving = false }
+                    }
+                }
+        } else { icon }
+    }
 
     var body: some View {
         let animate = visible && poster == nil && !reduced && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let tilt = animate && hovered
-        SpriteDrawing(size: 16, pose: SpritePose(blink: animate ? blink : 0), time: 0)
+        surface(animate: animate)
             .frame(width: 16, height: 16)
-            .saturation(selected || hovered ? 1 : 0.88)
-            .rotationEffect(.degrees(tilt ? -6 : 0))
-            .scaleEffect(tilt ? 1.07 : 1)
-            .animation(animate ? .spring(duration: 0.38, bounce: 0.22) : nil, value: tilt)
             .accessibilityHidden(true)
             .task(id: animate) {
                 guard animate else { return }
-                defer { blink = 0 }
+                defer { blink = 0; tilted = false; moving = false }
                 do {
                     while !Task.isCancelled {
                         try await Task.sleep(for: .milliseconds(Int.random(in: 5500...8800)))
@@ -76,7 +96,7 @@ struct SidebarSpriteIcon: View {
     }
 }
 
-private struct SpriteDrawing: View {
+struct SpriteDrawing: View {
     let size: CGFloat
     let pose: SpritePose
     let time: Double

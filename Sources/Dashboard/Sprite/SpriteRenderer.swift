@@ -8,6 +8,8 @@ import SwiftUI
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let hero = bake(mini: false)
     private static let icon = bake(mini: true)
+    static let restIcon = still(saturation: 1)
+    static let mutedIcon = still(saturation: 0.88)
     private static let highlight = gradient([0, 0.58, 1], [white(0.98), white(0.651), white(0)])
     private static let sheen = Gradient(stops: [
         .init(color: .white.opacity(0.98), location: 0),
@@ -24,6 +26,20 @@ import SwiftUI
 
     private static func gradient(_ stops: [CGFloat], _ colors: [CGColor]) -> CGGradient {
         CGGradient(colorsSpace: space, colors: colors as CFArray, locations: stops)!
+    }
+
+    // Use the same tile, eye projection and colour treatment as the animated frames.
+    private static func still(saturation: Double) -> Image {
+        let renderer = ImageRenderer(content: SpriteDrawing(size: 16, pose: SpritePose(), time: 0)
+            .frame(width: 16, height: 16).saturation(saturation))
+        let image = NSImage(size: CGSize(width: 16, height: 16))
+        for scale: CGFloat in [2, 4] {
+            renderer.scale = scale
+            let frame = NSBitmapImageRep(cgImage: renderer.cgImage!)
+            frame.size = image.size
+            image.addRepresentation(frame)
+        }
+        return Image(nsImage: image)
     }
 
     private static func bake(mini: Bool) -> Image {

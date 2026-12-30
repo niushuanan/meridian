@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import Dashboard
 @testable import Instrument
 
@@ -10,6 +11,15 @@ import AppKit
     try require(profile.count == 512 && abs(profile[334].outer - 1.014280) < 0.00001 &&
                 profile.allSatisfy { $0.inset > 0 && $0.inset < $0.outer },
                 "Ceramic highlight or eye clearance moved off the cloud")
+
+    let icon = ImageRenderer(content: SidebarSpriteIcon(selected: true, visible: false))
+    icon.scale = 2
+    guard let image = icon.cgImage, image.width == 32, image.height == 32 else { throw Problem("Invalid sidebar icon size") }
+    let pixels = try BrandChecks.pixels(image)
+    for x in [14, 21] {
+        let eye = (12...19).map { pixels[$0 * image.width + x] }
+        try require(eye.count { $0.a > 245 && min($0.r, $0.g, $0.b) > 235 } >= 4, "Missing resting eye")
+    }
 
     let phases: [SpritePhase] = [.idle, .waking, .listening, .thinking, .bubblePop(.route), .bubblePop(.prompt),
                                  .readyToConfirm, .dragHover, .catchDrop, .dispatching, .dismissing]
