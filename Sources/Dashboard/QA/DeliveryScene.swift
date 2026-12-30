@@ -23,6 +23,7 @@ extension Scenes {
 
     static func completedShift() throws -> FactorySnapshot {
         let start = Calendar.current.startOfDay(for: now)
+        let stages = WorkStage.allCases.filter { $0 != .delivered }
         let histories = try factory().tasks.enumerated().map { index, item in
             var update = WorkUpdate()
             update.id = "shift-\(index)"
@@ -31,7 +32,7 @@ extension Scenes {
             update.client = item.latest.client
             update.conversation = item.latest.source.conversation
             update.conversationTitle = item.title
-            update.stage = WorkStage.allCases[index % WorkStage.allCases.count]
+            update.stage = stages[index % stages.count]
             let date = start.addingTimeInterval(Double(60 * (1 + index * 227 / 14)))
             let first = item.events[0]
             update.note = first.note

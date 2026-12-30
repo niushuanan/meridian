@@ -16,7 +16,7 @@ description: Antigravity 和 Codex 用同一任务 ID 主动汇报进展、贴�
 4. 验完收工。
    `meridian work done --id ID --note "导出的编号和原表一致了。" --deliverable "交班清单导出入口"`
 
-调研、方案、UI 设计和写代码用 `--stage code`。自检复审用 `check`，部署上线用 `deploy`，实测验收用 `verify`，确认拍板用 `ok`（仅等用户本人），送审预检用 `tokyo`，合入交付用 `ci`。汇报和日常事务用 `other`。
+调研、方案、UI 设计和写代码用 `--stage code`。自检复审用 `check`，部署上线用 `deploy`，实测验收用 `verify`，确认拍板用 `ok`（仅等用户本人），送审预检用 `tokyo`，合入交付用 `ci`。收工用 `work done`，自动进入 08 已交付（`delivered`，100%），用 `work list --stage 08` 查询。汇报和日常事务用 `other`。
 录了验收 GIF 或截了关键图，打卡时顺手带上 `--media "路径|一句话说明"`，主人在 Meridian 里点开就能看～`update` 和 `done` 都能贴多张。
 `meridian work update --id ID --stage verify --media "验收.gif|完整流程" --media "详情.png|关键画面"`
 
