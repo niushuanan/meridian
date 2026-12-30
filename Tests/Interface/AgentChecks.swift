@@ -130,5 +130,26 @@ extension InterfaceChecks {
         await state.shipment?.value
         try require(state.stage == .dispatched && state.flight.receipt?.conversationID == "board" &&
                     state.flight.receipt?.taskID.isEmpty == false, "Confirmed request was not linked to its task")
+        state.stop()
+        Scenes.composed(state)
+        state.attachments = files
+        state.select(2)
+        state.send()
+        var next: URL?
+        let timeout = ContinuousClock.now + .seconds(3)
+        while next == nil && ContinuousClock.now < timeout {
+            next = try FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil)
+                .first { $0 != path && $0.pathExtension == "json" }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard let next else { throw Problem("No new conversation request") }
+        try Data(#"{"ok":false,"mode":"conversation-service","error":"新建对话结果未知"}"#.utf8)
+            .write(to: parent.appending(path: next.lastPathComponent), options: .atomic)
+        await state.shipment?.value
+        state.send()
+        try require(!state.sending && !state.canSend && !state.retry && state.stage == .composing &&
+                    state.pending?.reference == next.deletingPathExtension().lastPathComponent &&
+                    state.prompt == prompt && state.attachments == files && state.flight.receipt == nil,
+                    "Uncertain creation must retain attachments and block repeat sends")
     }
 }

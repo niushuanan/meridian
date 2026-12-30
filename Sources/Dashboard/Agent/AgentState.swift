@@ -49,7 +49,7 @@ import WorkbenchCore
     var awaitingText: Bool { promptBusy && !streaming }
     var savingFiles = false
     var sending = false
-    var pending: UUID?
+    var pending: DeliveryPending?
     var issue = ""
     var needsMicrophone = false
     var retry = false
@@ -58,7 +58,7 @@ import WorkbenchCore
     var target: RouterCandidate? { candidates.indices.contains(selected) ? candidates[selected] : nil }
     var locked: Bool { sending || pending != nil || stage == .dispatched }
     var canSend: Bool {
-        stage == .composing && !sending && !promptBusy && !routeBusy && !savingFiles && target != nil &&
+        stage == .composing && !sending && pending?.canCheck != false && !promptBusy && !routeBusy && !savingFiles && target != nil &&
             !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

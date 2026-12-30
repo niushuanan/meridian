@@ -25,7 +25,7 @@ extension Core {
             assert sys.stdin.read() == "先复核\n再继续"
             assert args[-5:] == ["--mode", "execute", "--message", "-", "--json"]
             if args[0] == "new":
-                assert args[:-5] == ["new", "--project", "Meridian", "--no-wait"]
+                assert args[:-5] == ["new", "--project", "Meridian", "--method", "app-server", "--no-wait"]
                 print(json.dumps({"ok": True, "thread_id": "created"}))
             else:
                 assert args[:-5] == ["steer", "--thread", "\#(thread)"]

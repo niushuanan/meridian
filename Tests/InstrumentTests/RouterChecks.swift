@@ -163,7 +163,7 @@ extension Core {
             do {
                 _ = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document], title: "离线投递", mode: "execute")
                 preconditionFailure("Queue writes are not proof of delivery")
-            } catch let pending as RouterDispatcher.Pending { id = pending.request }
+            } catch DeliveryPending.waiting(let key) { id = key }
             let name = id.uuidString.lowercased() + ".json"
             let path = base.appending(path: "queue/" + name)
             guard let row = object(try Data(contentsOf: path)) else { throw Problem("Missing v2 request") }
@@ -178,7 +178,7 @@ extension Core {
             try JSONSerialization.data(withJSONObject: receipt).write(to: receipts.appending(path: name))
             try files.removeItem(at: path)
             let sent = try await dispatcher.send(candidate, prompt: "确认测试", attachments: [image, document],
-                                                 title: "离线投递", mode: "execute", pending: id)
+                                                 title: "离线投递", mode: "execute", pending: .waiting(id))
             equal(sent.conversationID, conversation)
             equal(sent.projectID, "p")
             precondition(!sent.taskID.isEmpty && !path.exists)
@@ -189,10 +189,15 @@ extension Core {
         let stub = #"""
         import json, sys
         args = sys.argv[1:]
-        route = ["new","--project","/sample","--no-wait"] if args[0]=="new" else ["steer","--thread","\#(thread)"]
+        route = ["new","--project","/sample","--method","app-server","--no-wait"] if args[0]=="new" else ["steer","--thread","\#(thread)"]
         assert args == route + ["--image","\#(image.url.path)","--mode","execute","--message","-","--json"]
         assert sys.stdin.read() == "投递测试\n\n附带本地文件\n\#(document.url.path)"
-        print(json.dumps({"ok":True,"thread_id":"\#(thread)","via":"desktop_queue"}))
+        payload = {"ok":True, "thread_id":"\#(thread)", "via":"desktop_queue"}
+        if args[0] == "new":
+            payload.update(turn_id="turn", turn_status="inProgress")
+        else:
+            payload.update(delivered="queued_fallback", queued_in_ui=True, verified_in_rollout=False)
+        print(json.dumps(payload))
         """#
         try stub.write(to: script, atomically: true, encoding: .utf8)
         for id in ["", thread] {
@@ -201,8 +206,63 @@ extension Core {
                                                  title: "同步文件", mode: "execute")
             equal(sent.conversationID, thread)
             equal(sent.mode, "desktop_queue")
+            equal(sent.queued, !id.isEmpty)
             precondition(!sent.taskID.isEmpty)
         }
-        equal(try FactoryLedger(root: root).active().count, 3)
+        let ledger = FactoryLedger(root: root)
+        equal(try ledger.active().count, 3)
+        equal(try ledger.active().filter { $0.note.contains("排队") }.count, 1)
+        try await testUncertainDelivery(dispatcher, fresh: fresh, receipts: receipts, relay: script, thread: thread)
+        equal(try ledger.active().count, 3)
+    }
+
+    private func testUncertainDelivery(_ dispatcher: RouterDispatcher, fresh: RouterCandidate, receipts: URL,
+                                       relay: URL, thread: String) async throws {
+        let queue = receipts.deletingLastPathComponent().appending(path: "queue")
+        func send(_ candidate: RouterCandidate, _ pending: DeliveryPending? = nil) async throws {
+            _ = try await dispatcher.send(candidate, prompt: "只发送一次", attachments: [], title: "", mode: "execute", pending: pending)
+            throw Problem("Unverified delivery counted as success")
+        }
+        let key = UUID()
+        let receipt = receipts.appending(path: key.uuidString.lowercased() + ".json")
+        try Data(#"{"ok":false,"mode":"conversation-service","error":"新建对话结果未知"}"#.utf8).write(to: receipt)
+        do { try await send(fresh, .waiting(key)) }
+        catch let pending as DeliveryPending {
+            equal(pending.reference, key.uuidString.lowercased())
+            equal(pending.canCheck, false)
+            do { try await send(fresh, pending) } catch DeliveryPending.unknown { }
+        }
+        equal(try FileManager.default.contentsOfDirectory(atPath: queue.path).count, 0)
+        let follow = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: thread)
+        let new = RouterCandidate(client: .codex, folderPath: "/sample")
+        let script = #"""
+        import json, sys
+        from pathlib import Path
+        sys.stdin.read()
+        with Path(__file__).with_name('attempts').open('a') as f:
+            f.write('1')
+        print(json.dumps(dict(thread_id="\#(thread)", **RESULT)))
+        """#
+        for (candidate, reply) in [
+            (follow, "dict(ok=True, delivered='unverified_gui_submit')"),
+            (follow, "dict(ok=True, delivered='queued_fallback', queued_in_ui=False, code='QUEUED_MATCH_NOT_FOUND')"),
+            (follow, "dict(ok=True, delivered='steered', verified_in_rollout=False)"),
+            (new, "dict(ok=False, code='MODEL_OR_EFFORT_MISMATCH', turn_id='original')"),
+            (new, "dict(ok=True)")
+        ] {
+            try script.replacingOccurrences(of: "RESULT", with: reply).write(to: relay, atomically: true, encoding: .utf8)
+            do { try await send(candidate) }
+            catch let pending as DeliveryPending {
+                equal(pending.reference.contains(thread), true)
+                equal(pending.canCheck, false)
+                if reply.contains("original") { equal(pending.reference.contains("original"), true) }
+                do { try await send(candidate, pending) } catch DeliveryPending.unknown { }
+            }
+        }
+        equal(try Data(contentsOf: relay.deletingLastPathComponent().appending(path: "attempts")).count, 5)
+        try script.replacingOccurrences(of: "RESULT", with: "dict(ok=False, code='NON_DESKTOP_THREAD')")
+            .write(to: relay, atomically: true, encoding: .utf8)
+        do { try await send(follow) }
+        catch let error as Problem { equal(error.localizedDescription.contains("NON_DESKTOP_THREAD"), true) }
     }
 }

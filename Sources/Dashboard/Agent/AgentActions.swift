@@ -120,9 +120,9 @@ extension AgentState {
                 guard !Task.isCancelled else { return }
                 flight.previousCount = nil
                 sending = false
-                pending = (error as? RouterDispatcher.Pending)?.request
+                pending = error as? DeliveryPending
                 issue = error.localizedDescription
-                retry = true
+                retry = pending == nil
                 pose = .readyToConfirm
             }
         }

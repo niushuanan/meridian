@@ -36,7 +36,8 @@ struct AgentPageView: View {
                         } else if stage == .dispatched, let receipt = flight.receipt {
                             HStack(spacing: 8) {
                                 ClientMark(client: receipt.client)
-                                Text("已派发至 " + receipt.client.name).ui(12.5, .medium, HudPalette.primary)
+                                Text((receipt.queued ? "已排队 · " : "已派发至 ") + receipt.client.name)
+                                    .ui(12.5, .medium, HudPalette.primary)
                             }
                             .frame(width: 176, height: 32).background(HudPalette.surface, in: Capsule())
                             .opacity(flight.start == nil ? 1 : 0)

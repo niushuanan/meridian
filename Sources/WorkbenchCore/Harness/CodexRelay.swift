@@ -26,7 +26,8 @@ package struct CodexRelay {
         let route: [String]
         switch action {
         case "new" where !target.isEmpty && !target.hasPrefix("-"):
-            route = ["new", "--project", target, "--no-wait"]
+            // Auto can create a second conversation via the GUI after a lost app-server reply.
+            route = ["new", "--project", target, "--method", "app-server", "--no-wait"]
         case "steer", "resume":
             guard let thread = CodexLink(target) else { throw Problem("请指定完整的 Codex 线程 ID。") }
             if action == "resume" {
@@ -45,11 +46,20 @@ package struct CodexRelay {
         let result = try invoke(script, route + media + ["--mode", mode, "--message", "-"], input: message)
         var response: [String: Any] = ["action": action, "mode": mode]
         response[action == "new" ? "project" : "thread"] = target
-        for key in ["thread_id", "threadId", "status", "state", "method", "via", "delivered"] where !result.text(key).isEmpty {
+        for key in ["thread_id", "threadId", "status", "state", "method", "via", "delivered", "turn_id",
+                    "turn_status", "code"] where !result.text(key).isEmpty {
             response[key] = Evidence.redact(result.text(key))
         }
-        response["queued_in_ui"] = result["queued_in_ui"] as? Bool
+        for key in ["queued_in_ui", "verified_in_rollout", "delivered"] {
+            if let value = result[key] as? Bool { response[key] = value }
+        }
         return response
+    }
+
+    func uncertain(_ result: [String: Any]) -> DeliveryPending {
+        let thread = [result.text("thread_id"), result.text("threadId")].first { !$0.isEmpty }
+        return .unknown(.codex, request: nil, conversation: thread ?? (action == "new" ? "" : target),
+                        turn: result.text("turn_id"))
     }
 
     private func invoke(_ script: URL, _ arguments: [String], input: String? = nil) throws -> [String: Any] {
@@ -60,12 +70,18 @@ package struct CodexRelay {
         task.standardOutput = output
         task.standardError = FileHandle.standardError
         try task.run()
-        if let input { try source.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
-        try source.fileHandleForWriting.close()
+        // A preflight rejection may close stdin early. Still read the reply and reap the process.
+        if let input { try? source.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
+        source.fileHandleForWriting.closeFile()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         let result = object(data) ?? [:]
-        guard !result.isEmpty, task.terminationStatus == 0, result["ok"] as? Bool != false else {
+        guard !result.isEmpty, task.terminationStatus == 0, input == nil || result["ok"] as? Bool == true else {
+            let refused = ["NON_DESKTOP_THREAD", "THREAD_BUSY", "LEGACY_WORKSPACE_BLOCKED", "TEMP_WORKSPACE_BLOCKED",
+                           "MODEL_PREFLIGHT_FAILED", "MODEL_MISMATCH", "STEER_FAILED"]
+            if input != nil, !refused.contains(result.text("code")), result.text("delivered") != "failed" {
+                throw uncertain(result)
+            }
             let detail = ["code", "message", "error"].map { result.text($0) }.filter { !$0.isEmpty }.joined(separator: " ")
             throw Problem(detail.isEmpty ? "Codex 没有确认接收。请先在原对话核对，避免重复发送。" : Evidence.redact(detail))
         }

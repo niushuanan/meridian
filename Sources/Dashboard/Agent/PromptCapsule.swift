@@ -1,4 +1,5 @@
 import SwiftUI
+import Instrument
 import WorkbenchCore
 
 struct PromptCapsule: View {
@@ -57,11 +58,11 @@ struct PromptCapsule: View {
                     Text(state.issue).ui(11.5, .medium, HudPalette.warning)
                         .lineLimit(1).modifier(EdgeFade()).frame(height: 20)
                 }
-                .buttonStyle(.plain).focusEffectDisabled().help(state.issue)
-                .allowsHitTesting(state.needsMicrophone)
+                .buttonStyle(.plain).focusEffectDisabled()
+                .help([state.issue, state.pending?.reference ?? ""].joined(separator: "\n"))
             } else if state.stage == .dispatched {
                 if state.flight.receipt?.taskID.isEmpty == true {
-                    Text("已发送，任务卡未保存").ui(11.5, .medium, HudPalette.warning)
+                    Text("任务卡未保存").ui(11.5, .medium, HudPalette.warning)
                 }
             } else {
                 PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
@@ -99,9 +100,9 @@ private struct SendAction: View {
     @State private var hovered = false
 
     private var label: String {
-        if state.stage == .dispatched { return "✓ 已发出" }
+        if state.stage == .dispatched { return state.flight.receipt?.queued == true ? "已排队" : "✓ 已发出" }
         if state.sending { return "正在派发" }
-        if state.pending != nil { return "再查回执 ↩" }
+        if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
         if state.routeBusy || state.promptBusy || state.savingFiles { return "等待就绪" }
         return "发送 ↩"
@@ -110,6 +111,15 @@ private struct SendAction: View {
     var body: some View {
         let ready = state.canSend
         let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
+        if case .unknown(.codex, _, let thread, _) = state.pending, let link = CodexLink(thread) {
+            Button("查看对话") { NSWorkspace.shared.open(link.url) }
+                .ui(11.5, .semibold, HudPalette.soft).buttonStyle(.plain).focusEffectDisabled()
+        } else {
+            sendButton(ready, color)
+        }
+    }
+
+    private func sendButton(_ ready: Bool, _ color: Color) -> some View {
         Button(action: state.send) {
             Text(label).ui(11.5, .semibold, color)
                 .padding(.horizontal, 10).frame(height: 24)

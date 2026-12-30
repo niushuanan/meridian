@@ -7,6 +7,7 @@ struct ContextFixture {
     let profile = Core.scratch.appending(path: UUID().uuidString)
     let ag = UUID().uuidString.lowercased(), codex = UUID().uuidString.lowercased()
     let archived = UUID().uuidString.lowercased(), bridge = UUID().uuidString.lowercased()
+    let cli = UUID().uuidString.lowercased()
     var folder: URL { profile.appending(path: "Workspace/春 季") }
 
     func prepare() throws {
@@ -71,6 +72,7 @@ struct ContextFixture {
               ('\(codex)','修复重连',NULL,0),('\(archived)','已归档',NULL,1),
               ('review','内部','guardian_review',0),('child','开发助手','subagent',0),
               ('init','会话初始化确认：仅回复 OK',NULL,0);
+            INSERT INTO threads(id,title,source,updated_at_ms) VALUES ('\(cli)','终端重连','cli',1900000000000);
             CREATE INDEX idx_threads_interactive_updated_at_ms ON threads(archived,updated_at_ms DESC,id DESC)
               WHERE archived=0 AND preview<>'' AND attached_thread_parent_id IS NULL
               AND source IN ('cli','vscode','{"custom":"atlas"}','{"custom":"chatgpt"}');
@@ -130,9 +132,11 @@ extension Core {
         equal(hits.map { $0["conversationId"] }, [sample.ag])
         equal(hits.first?["snippet"]?.contains("checkout"), true)
         equal(try probe.search(query: "商品页", client: "codex").first?["projectId"], "beta")
+        equal(try probe.search(query: "重连", client: "codex", limit: 1).first?["conversationId"], sample.codex)
         let past = ContextSnapshot(candidates: [], profile: sample.profile)
         equal(await past.resolve(client: .antigravity, conversationId: sample.ag)?.lastUserQuestion, "扫码 失败")
         equal(await past.resolve(client: .codex, conversationId: sample.archived), nil)
+        equal(await past.resolve(client: .codex, conversationId: sample.cli), nil)
         equal(await past.resolve(client: .antigravity, conversationId: sample.bridge), nil)
         let turns = try probe.messages(client: "antigravity", conversationId: sample.ag)
         equal(turns.compactMap { $0["role"] }, ["user", "assistant"])

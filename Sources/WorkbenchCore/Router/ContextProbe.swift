@@ -187,11 +187,12 @@ private extension ContextProbe {
                 }.joined(separator: " OR ") + ")"
             }
             withHistory { history in
-                // This order and source predicate select the desktop's interactive index.
+                // Match the partial index verbatim, then exclude CLI sessions before ranking.
                 try? db.query("""
                     SELECT id, updated_at_ms, cwd, coalesce(nullif(name,''),title), rollout_path
                     FROM threads WHERE archived = 0 AND preview <> '' AND attached_thread_parent_id IS NULL
                     AND source IN ('cli','vscode','{"custom":"atlas"}','{"custom":"chatgpt"}')
+                    AND source <> 'cli'
                     AND coalesce(thread_source,'') NOT IN ('subagent','guardian_review')
                     \(filter) ORDER BY updated_at_ms DESC, id DESC LIMIT \(request.limit)
                     """, binding: request.keyword ?? request.id) { row in
