@@ -21,6 +21,17 @@ extension InterfaceChecks {
             if page == .agent {
                 Scenes.composed(model.agent)
                 model.agent.prompt = (1...24).map { "第 \($0) 行长文本用于验证提示词编辑器的滚动与无滑条表现。" }.joined(separator: "\n")
+            } else if page == .board {
+                let today = model.board.snapshot.today
+                let extra = (1...5).map { i in
+                    BoardPin(id: "scroll-brief-\(i)", day: today, environment: "Limix 主站", kind: .perf,
+                             title: "第 \(i) 条巡检发现用于验证简报列表超出 280pt 时隐藏滚动条并正常滚动",
+                             createdAt: Scenes.now.addingTimeInterval(Double(100 + i)))
+                }
+                model.board.snapshot = BoardSnapshot(
+                    pins: model.board.snapshot.entries.map(\.pin) + extra,
+                    runs: model.board.snapshot.runs, now: Scenes.now
+                )
             }
             try await Capture.settle(window)
             let visible = stack.subviews.filter { !$0.isHidden && $0.alphaValue > 0 }
