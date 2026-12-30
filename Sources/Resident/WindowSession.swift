@@ -93,30 +93,71 @@ import Instrument
 
     func notify(_ message: Message) { live?.send(message) }
 
-    func request(_ action: Message.Action, page: Page? = nil) {
+    func request(_ action: Message.Action, page: Page? = nil, id: String = "") {
         guard arguments.isEmpty || (action == .refresh && arguments.contains("--measure-root")) else { return }
-        let request = Message(action, page)
+        let request = Message(action, page, id: id)
         if let live, !live.closing { live.send(request); return }
         let quota = page == .accounts
+        let auto = quota && id == "auto"
         if quick != nil {
-            if action == .cancel || (quota && nextQuick?.action != .cancel) { nextQuick = request }
+            if action == .cancel || (quota && !auto && nextQuick?.action != .cancel) || (auto && nextQuick == nil) {
+                nextQuick = request
+            }
             return
         }
         do {
-            quick = try WindowSession(arguments: ["--panel", action.rawValue] + (quota ? ["--quota"] : []) + arguments) { [weak self] value in
+            var flags = ["--panel", action.rawValue]
+            if quota { flags.append("--quota") }
+            if auto { flags.append("--auto") }
+            quick = try WindowSession(arguments: flags + arguments) { [weak self] value in
                 self?.receive(value)
             } finished: { [weak self] pid, status in
                 guard let self else { return }
                 quick = nil
-                if status != 0 { failed("账号摘要暂时不可用，请重试。") }
-                if let next = nextQuick { nextQuick = nil; self.request(next.action, page: next.page) }
+                if status != 0 && !auto { failed("账号摘要暂时不可用，请重试。") }
+                if let next = nextQuick { nextQuick = nil; self.request(next.action, page: next.page, id: next.id) }
             }
-        } catch { failed("无法读取账号摘要。") }
+        } catch { if !auto { failed("无法读取账号摘要。") } }
     }
 
     func close() {
         pendingOpen = nil
         nextQuick = nil
         live?.send(Message(.close))
+    }
+}
+
+extension ResidentApp {
+    func configureLink() {
+        if link.arguments.isEmpty { hotkey.start(link) }
+        link.receive = { [weak self] message in
+            guard let self else { return }
+            switch message.action {
+            case .keyCapture, .keyResume: hotkey.capture(message.action == .keyCapture)
+            case .status: updateAccounts(message)
+            case .batch: updateSummary(message)
+            case .quit:
+                control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
+                quit()
+            case .ready:
+                hotkey.report()
+                var reply = message
+                reply.sequence = UInt64(link.pid ?? 0)
+                control?.send(reply)
+            default: break
+            }
+        }
+        link.failed = { [weak self] in self?.connectionFailed($0) }
+        link.exited = { [weak self] pid, status in
+            guard let self else { return }
+            if control == nil && !link.running { hotkey.capture(false) }
+            control?.send(Message(.close, id: "\(status)", sequence: UInt64(pid)))
+            if terminating {
+                Task {
+                    await self.control?.finish()
+                    self.finishTermination()
+                }
+            }
+        }
     }
 }

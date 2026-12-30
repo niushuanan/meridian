@@ -12,13 +12,14 @@ import MenuPanel
     private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
     private var summary = MenuSummary()
     let link = WindowLink()
-    private let hotkey = HotkeyTap()
+    let hotkey = HotkeyTap()
     private(set) var control: Channel?
     var terminating = false
     private var checking: Timer?
     private var refresh: Timer?
     private var panelTimer: Timer?
-    private var accountRead = Date.distantPast
+    var quota = MenuQuota()
+    var accountRead = Date.distantPast
     var sampled = false
     private var tasks: MenuTasks?
     private var errors = ""
@@ -46,19 +47,19 @@ import MenuPanel
             control?.send(Message(.ready))
             return
         }
-        if control == nil { hotkey.start(link) }
         installAppMenu()
         engine = Engine(root: root, fixture: fixture) { [weak self] result in
             Task { @MainActor in self?.accept(result) }
         }
         engine?.start()
         refresh = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.feed.renew() }
+            Task { @MainActor in self?.feed.renew(); self?.tickAutoQuota() }
         }
         refresh?.tolerance = 5
         if control == nil && root.appending(path: "Accounts/pending.json").exists { link.request(.check) }
         if args.contains("--commands") { link.open(Message(.assistant)) }
         else if control == nil && !args.contains("--background") { link.open(Message(.open)) }
+        else if control == nil { tickAutoQuota() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -80,59 +81,36 @@ import MenuPanel
         status.button?.toolTip = "Meridian"
     }
 
-    private func configureLink() {
-        link.receive = { [weak self] message in
-            guard let self else { return }
-            switch message.action {
-            case .keyCapture, .keyResume: hotkey.capture(message.action == .keyCapture)
-            case .status:
-                if let values = message.accounts {
-                    data.accounts = values
-                    accountRead = Date()
-                }
-                data.pending = message.id
-                if message.status == .failed { errors = "预约未完成，请到账号台核对登录。" }
-                if message.status == .changed || message.status == .cancelled { errors = "" }
-                watchReservation()
-                render()
-            case .batch:
-                if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
-                    data.unit = unit
-                    if data.pulse.isReady { status.button?.title = " " + data.reading }
-                }
-                if let forecast = message.forecast {
-                    data.remaining = forecast
-                    data.cost = message.cost
-                    summary.received = message.totals
-                }
-                if message.unit != nil || message.forecast != nil { render() }
-            case .quit:
-                control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
-                quit()
-            case .ready:
-                hotkey.report()
-                var reply = message
-                reply.sequence = UInt64(link.pid ?? 0)
-                control?.send(reply)
-            default: break
-            }
+    func connectionFailed(_ text: String) {
+        errors = text
+        render()
+        control?.send(Message(.status, id: "failed"))
+    }
+
+    func updateAccounts(_ message: Message) {
+        if let values = message.accounts {
+            data.accounts = values
+            accountRead = Date()
         }
-        link.failed = { [weak self] text in
-            self?.errors = text
-            self?.render()
-            self?.control?.send(Message(.status, id: "failed"))
+        data.pending = message.id
+        if message.status == .failed { errors = "预约未完成，请到账号台核对登录。" }
+        if message.status == .changed || message.status == .cancelled { errors = "" }
+        watchReservation()
+        render()
+        if message.accounts != nil { tickAutoQuota() }
+    }
+
+    func updateSummary(_ message: Message) {
+        if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
+            data.unit = unit
+            if data.pulse.isReady { status.button?.title = " " + data.reading }
         }
-        link.exited = { [weak self] pid, status in
-            guard let self else { return }
-            if control == nil && !link.running { hotkey.capture(false) }
-            control?.send(Message(.close, id: "\(status)", sequence: UInt64(pid)))
-            if terminating {
-                Task {
-                    await self.control?.finish()
-                    self.finishTermination()
-                }
-            }
+        if let forecast = message.forecast {
+            data.remaining = forecast
+            data.cost = message.cost
+            summary.received = message.totals
         }
+        if message.unit != nil || message.forecast != nil { render() }
     }
 
     private func accept(_ result: Result<LedgerPulse, Error>) {
@@ -232,7 +210,6 @@ import MenuPanel
                 render()
             }
             reloadPanel(force: false)
-            // Only the open panel needs a ticking countdown. Quotas are never fetched here.
             panelTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.panel != nil else { return }
@@ -257,8 +234,10 @@ import MenuPanel
         readMemory()
         feed.renew()
         if summary.needsRead(data.pulse, opening: true, force: force || Date().timeIntervalSince(accountRead) > 60) {
+            if force && control == nil { quota.noteRequested() }
             link.request(.refresh, page: force && control == nil ? .accounts : nil)
         }
+        if !force { tickAutoQuota() }
         tasks?.reload()
     }
 

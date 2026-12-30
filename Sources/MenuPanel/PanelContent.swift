@@ -99,3 +99,33 @@ package enum PanelAction: Equatable {
         }
     }
 }
+
+package struct MenuQuota: Sendable {
+    package static let interval: TimeInterval = 300
+    package static let grace: TimeInterval = 20
+    private var lastRequest = Date.distantPast
+
+    package init() {}
+
+    package mutating func shouldRefresh(accounts: [QuickAccount], loaded: Bool, now: Date = Date()) -> Bool {
+        let limit = Self.interval - Self.grace
+        guard now.timeIntervalSince(lastRequest) >= limit else { return false }
+        if !loaded {
+            lastRequest = now
+            return true
+        }
+        guard !accounts.isEmpty else { return false }
+        let stale = accounts.contains { card in
+            if card.available(at: now).isEmpty { return true }
+            guard let stamp = card.stamp else { return true }
+            return now.timeIntervalSince(stamp) >= limit
+        }
+        guard stale else { return false }
+        lastRequest = now
+        return true
+    }
+
+    package mutating func noteRequested(_ now: Date = Date()) {
+        lastRequest = now
+    }
+}
