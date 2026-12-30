@@ -1,9 +1,11 @@
 import Foundation
+import SQLite3
 @testable import Instrument
 @testable import WorkbenchCore
 
 extension Core {
     func testBoard() throws {
+        try checkBoardPlacement()
         let dir = Self.scratch.appending(path: "board-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -16,7 +18,7 @@ extension Core {
         var fe = BoardPinInput()
         fe.title = "对话长任务等待缺乏阶段提示"
         fe.environment = "客户集群"
-        fe.kind = .frontend
+        fe.kind = .ux
         fe.day = "2026-12-29"
         fe.summary = "42 次卡顿 · 18.4s"
         fe.metrics = [.init("42 次", "昨日触发"), .init("18.4s", "平均等待")]
@@ -25,14 +27,13 @@ extension Core {
         fe.proposal = "嵌入阶段胶囊"
         let savedFE = try ledger.add(fe, now: now)
         try require(savedFE.origin == fe.origin, "Origin explanation should persist")
-        let legacyJSON = #"{"id":"old1","day":"2026-12-28","environment":"线上主站","kind":"backend","title":"旧记录"}"#
-        let decodedLegacy = try JSONDecoder().decode(BoardPin.self, from: Data(legacyJSON.utf8))
-        try require(decodedLegacy.origin.isEmpty && decodedLegacy.title == "旧记录", "Legacy pins decode without origin")
+        try require(savedFE.posX == 0 && savedFE.posY == 0, "New pins must wait for the canvas size")
+        try checkLegacyPins(ledger)
 
         var be = BoardPinInput()
         be.title = "并发导出连接池阻塞"
         be.environment = "线上主站"
-        be.kind = .backend
+        be.kind = .perf
         be.day = "2026-12-27"
         be.modules = "export-worker"
         let savedBE = try ledger.add(be, now: now)
@@ -40,14 +41,18 @@ extension Core {
         let run = try ledger.startRun(environments: ["客户集群"], windows: ["昨晚全天"], now: now)
         _ = try ledger.finishRun(id: run.id, status: "done", pinCount: 2, now: now)
 
-        let snap = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(), workItems: [], now: now)
+        let snap = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(), now: now)
         try require(snap.shouldShowWelcome, "First day visit with unread pins shows welcome")
-        try require(snap.unreadToday.count == 1 && snap.unreadToday[0].id == savedFE.id, "Unread today matches")
-        let oldEntry = try requireValue(snap.entries.first { $0.id == savedBE.id })
-        try require(oldEntry.faded && oldEntry.ageDays == 2, "2-day unread pin enters faded state")
+        let today = snap.canvasEntries(day: snap.today, environment: "")
+        try require(today.map(\.id) == [savedFE.id], "Today's pins")
+        try require(today.first?.labels(limit: 3) == ["客户集群", "42 次 昨日触发", "18.4s 平均等待"], "Metric chips")
+        try require(snap.canvasEntries(day: nil, environment: "线上主站").map(\.id) == [savedBE.id], "Weekly environment")
+        try require(try ledger.unreadCount(since: snap.weekStart) == snap.unreadCount, "Sidebar and canvas disagree")
+        let moved = try ledger.update(savedFE.id) { $0.posX = 0.18; $0.posY = 1.75 }
+        try require(try ledger.pin(id: moved.id)?.posY == 1.75, "A scrolled drop was clamped to the first screen")
 
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-29")
-        let snap2 = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(), workItems: [],
+        let snap2 = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(),
                                   seenWelcomeDay: try ledger.meta("welcomeSeenDay") ?? "", now: now)
         try require(!snap2.shouldShowWelcome, "Welcome card hides after first visit")
 
@@ -57,6 +62,11 @@ extension Core {
         }
         let declined = try ledger.pins(status: .declined)
         try require(declined.count == 1 && declined[0].declinedReason == "不叠多余弹窗", "Declined memory saved")
+        let displayed = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
+        try require(displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
+        let remembered = try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true)
+        try require(remembered.count == 4, "Selected older day or avoided issues missing")
+        try checkLinkedProgress(FactoryLedger(root: dir), pin: savedFE, now: now)
 
         let dispatcher = BoardDispatcher(profile: dir, root: dir, workspace: dir.path)
         let dry = try dispatcher.dispatchExecute(pin: savedFE, userNote: "放右侧", dryRun: true)
@@ -66,11 +76,93 @@ extension Core {
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
         try require(Message.destination(URL(string: "meridian://board?id=abc")!)?.id == "pin:abc", "URL routes pin")
-        print("PASS Board · SQLite ledger, fading, welcome memory, declined rules, dry-run dispatch")
+        print("PASS Board · legacy SQLite, positions, chips, brief, progress, dry-run dispatch")
     }
 
-    private func requireValue<T>(_ value: T?, line: UInt = #line) throws -> T {
-        guard let value else { throw Problem("Missing value at line \(line)") }
-        return value
+    private func checkBoardPlacement() throws {
+        func check(_ frames: [CGRect], width: CGFloat) throws {
+            for (i, frame) in frames.enumerated() {
+                try require(frame.minX >= 0 && frame.maxX <= width && frame.minY >= BoardPlacement.top,
+                            "Off-canvas card at \(frame)")
+                for other in frames.prefix(i) {
+                    try require(!frame.insetBy(dx: -18, dy: -18).intersects(other), "Collision \(frame) vs \(other)")
+                }
+            }
+        }
+        for width: CGFloat in [748, 968, 1300] {
+            for count in [6, 45] {
+                let viewport = CGSize(width: width, height: 660)
+                let layout = BoardPlacement(viewport: viewport, count: count)
+                var pins = (0..<count).map { i in
+                    BoardPin(id: String(i), day: "2026-12-29", environment: "示例", kind: .perf,
+                             title: i.isMultiple(of: 2) ? "根盘告警" : "任务并发量快速上涨，多个会话占用了全部连接池",
+                             posX: i > 5 ? 0.5 : 0, posY: i > 5 ? 0.35 : 0)
+                }
+                let sizes = pins.enumerated().map { i, pin in
+                    CGSize(width: layout.width(for: pin), height: CGFloat(118 + i % 4 * 15))
+                }
+                let frames = layout.frames(pins: pins, sizes: sizes)
+                try require(frames.count == count && frames[0].width < frames[1].width, "Lost cards or natural widths")
+                if count == 6 {
+                    try require(frames[0].minY != frames[1].minY, "No stagger on an empty canvas")
+                } else {
+                    try require(frames[0].maxY < viewport.height && frames[1].maxY < viewport.height,
+                                "Repeated legacy positions displaced new cards below the first screen")
+                }
+                try check(frames, width: width)
+                let from = frames[0], to = frames[1]
+                let offset = CGSize(width: to.midX - from.midX, height: to.midY - from.midY)
+                let point = layout.drop(from, translation: offset, among: Array(frames.dropFirst()))
+                var dropped = frames
+                dropped[0].origin = CGPoint(x: point.x * width - from.width / 2,
+                                            y: point.y * viewport.height - from.height / 2)
+                try check(dropped, width: width)
+                pins[0].posX = point.x
+                pins[0].posY = point.y
+                let restored = layout.frames(pins: pins, sizes: sizes)
+                try require(abs(restored[0].midX - dropped[0].midX) < 1 && abs(restored[0].midY - dropped[0].midY) < 1,
+                            "Reopen lost saved position")
+                try check(restored, width: width)
+                if count > 6, let last = frames.max(by: { $0.maxY < $1.maxY }) {
+                    let moved = layout.drop(last, translation: .zero, among: frames.filter { $0 != last })
+                    try require(moved.y > 1 && abs(moved.y * viewport.height - last.midY) < 1,
+                                "Bottom card jumped into a previous row")
+                }
+            }
+        }
+    }
+
+    private func checkLegacyPins(_ ledger: BoardLedger) throws {
+        var db: OpaquePointer?
+        try require(sqlite3_open(ledger.file.path, &db) == SQLITE_OK, "Missing test ledger")
+        defer { sqlite3_close(db) }
+        for (wire, kind) in [("backend", BoardPinKind.error), ("frontend", .ux)] {
+            let legacy = """
+                {"id":"\(wire)","day":"2026-11-29","environment":"示例","kind":"\(wire)","title":"旧记录","posX":0.4,"posY":0.2}
+                """
+            let sql = "INSERT INTO pins VALUES ('\(wire)', '2026-11-29', 'unread', 0, CAST('\(legacy)' AS BLOB))"
+            try require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, "Failed to seed \(wire)")
+            let pin = try ledger.pin(id: wire)
+            try require(pin?.kind == kind && pin?.origin == "" && pin?.posX == 0.4, "Legacy \(wire) did not decode")
+            try ledger.update(wire) { $0.posY = 0.8 }
+            try require(try ledger.pin(id: wire)?.kind == kind, "Legacy \(wire) did not survive a move")
+        }
+    }
+
+    private func checkLinkedProgress(_ factory: FactoryLedger, pin: BoardPin, now: Date) throws {
+        var update = WorkUpdate()
+        update.project = "示例"
+        update.title = pin.title
+        update.client = .codex
+        let first = try factory.append(update)
+        update.id = first.taskID
+        update.progress = 65
+        try factory.append(update)
+        var linked = pin
+        linked.linkedTaskID = first.taskID
+        linked.status = .active
+        let events = try factory.latest(for: [first.taskID])
+        let snap = BoardSnapshot(pins: [linked], runs: [], latest: events, now: now)
+        try require(events.count == 1 && snap.entries.first?.deliveryLabel == "处理中 65%", "Wrong linked progress")
     }
 }

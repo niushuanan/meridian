@@ -54,12 +54,13 @@ struct NavIcon: View {
                 line(9.6, 6.7, 12.2, 6.7, 1.3)
                 line(9.6, 9.3, 12.2, 9.3, 1.3)
             case .board:
-                let frame = rounded(2.0, 2.8, 12.0, 10.4, 2.5)
-                if selected { context.fill(frame, with: .color(ink.opacity(0.08))) }
-                stroke(frame, width: weight)
-                context.fill(point(6.1, 7.6, 1.8), with: .color(ink))
-                context.fill(point(10.6, 6.2, 1.15), with: .color(ink.opacity(0.45)))
-                context.fill(point(9.8, 10.0, 1.15), with: .color(ink.opacity(0.45)))
+                stroke(rounded(1.4, 2.0, 13.2, 9.6, 2.2), width: weight)
+                var pulse = Path()
+                pulse.addLines([CGPoint(x: 3.6, y: 6.6), CGPoint(x: 5.5, y: 6.6), CGPoint(x: 6.8, y: 4.8),
+                                CGPoint(x: 8.7, y: 8.6), CGPoint(x: 10, y: 6.6), CGPoint(x: 12.4, y: 6.6)])
+                stroke(pulse, width: 1.2)
+                line(8, 12, 8, 14, weight)
+                line(5.6, 14, 10.4, 14, weight)
             case .pipeline:
                 let nodes: [(CGFloat, CGFloat)] = [(10, 5.2), (5.8, 10.8)]
                 for (x, y) in nodes {

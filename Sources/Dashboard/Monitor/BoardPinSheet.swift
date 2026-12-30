@@ -1,244 +1,191 @@
 import SwiftUI
 import Instrument
-import MenuPanel
 import WorkbenchCore
 
 struct BoardPinSheet: View {
     let state: BoardState
     let entry: BoardPinEntry
-    let openPipeline: (String) -> Void
-    @State private var noteMode = false
-    @State private var declineMode = false
-    @State private var userNote = ""
-    @State private var declineReason = ""
-    @State private var showRawSample = false
-    @State private var mediaIndex = 0
-    @State private var player = MediaPlayer()
+    let viewport: CGSize
+    let origin: CGPoint
+    let width: CGFloat
+    let maxHeight: CGFloat
+    private enum Decision { case note, decline }
+    @Environment(Workspace.self) private var workspace
+    @State private var decision: Decision?
+    @State private var draft = ""
+    @State private var logs = false
+    @State private var moved: CGSize = .zero
+    @State private var dragStart: CGSize?
 
     private var pin: BoardPin { entry.pin }
-    private var currentMedia: WorkMedia? {
-        guard !pin.media.isEmpty else { return nil }
-        return pin.media[min(mediaIndex, pin.media.count - 1)]
+    private var height: CGFloat { min(maxHeight, pin.media.isEmpty ? 346 : 450) }
+
+    private var position: CGPoint {
+        let x = min(viewport.width - width - 10, max(10, origin.x + moved.width))
+        let y = min(viewport.height - height - 69, max(12, origin.y + moved.height))
+        return CGPoint(x: x, y: y)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(pin.title).ui(17, .semibold).fixedSize(horizontal: false, vertical: true)
-                    evidenceBlock
-                    if !pin.origin.isEmpty { originBlock }
-                    visualStage
-                    if showRawSample && !pin.rawSample.isEmpty {
-                        Text(pin.rawSample).ui(11.5, .regular, Theme.control)
-                            .textSelection(.enabled).padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .insetWell(radius: 8, color: Theme.inset)
-                    }
-                    if let flow = entry.flow {
-                        flowBanner(flow)
-                    }
-                }.padding(20)
+            HStack(alignment: .top, spacing: 10) {
+                Text(pin.title).ui(16, .semibold).lineSpacing(2)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                    .contentShape(Rectangle()).gesture(moveTitle)
+                    .controlID("board-sheet-title-" + entry.id)
+                ActionButton("", icon: "xmark") { state.close(entry.id) }
+                    .controlLabel("关闭详情").controlID("board-close-" + entry.id)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: pin.media.isEmpty ? 340 : 450)
-            Hairline()
-            decisionFooter
-        }
-        .frame(width: 720)
-        .fixedSize(horizontal: false, vertical: true)
-        .surfaceCard(radius: 14).contentShape(Rectangle())
-        .controlID("board-pin-sheet")
-        .onChange(of: currentMedia?.path, initial: true) { _, _ in
-            if let file = currentMedia {
-                player.load(file, pixels: 1360, animate: false, autoplay: false)
-            } else { player.clear() }
-        }
-        .onDisappear { player.clear() }
-    }
-
-    private var header: some View {
-        let wash = pin.kind == .frontend ? WorkState.needsYou.wash : BoardPalette.indigoWash
-        let ink = pin.kind == .frontend ? WorkState.needsYou.ink : BoardPalette.indigoInk
-        return HStack(spacing: 10) {
-            Text("\(pin.kind.label) · \(pin.environment)")
-                .ui(11.5, .medium, ink).padding(.horizontal, 8).frame(height: 22)
-                .insetWell(radius: 6, color: wash)
-            Text("\(BoardClock.shortLabel(pin.day, today: state.snapshot.today)) 03:00 推送")
-                .ui(12, .regular, Theme.muted)
-            Spacer(minLength: 0)
-            if let file = currentMedia {
-                ActionButton("在访达显示", icon: "folder", kind: .outline) { state.reveal(file.path) }
-            }
-            ActionButton("", icon: "xmark") { state.selectedPinID = nil }.controlLabel("关闭画板详情")
-        }.padding(.horizontal, 18).frame(height: 46).ruled()
-    }
-
-    private var evidenceBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !pin.metrics.isEmpty {
-                HStack(spacing: 18) {
-                    ForEach(pin.metrics) { metric in
-                        HStack(spacing: 5) {
-                            Text(metric.value).ui(13.5, .semibold, Theme.ink)
-                            Text(metric.label).ui(12, .regular, Theme.control)
+            .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 10)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        BoardLabels(entry: entry, limit: 4)
+                        let fact = pin.media.isEmpty && pin.summary.isEmpty ? "" : pin.evidence
+                        let facts = [fact, pin.origin].filter { !$0.isEmpty }.joined(separator: "\n")
+                        if !facts.isEmpty {
+                            Text(facts).ui(13, .regular, Theme.ink2).lineSpacing(5)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if pin.media.isEmpty { comparison }
+                        else { BoardProposal(pin: pin) { comparison } }
+                        if logs {
+                            Text(pin.rawSample).font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Theme.control).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .controlID("board-log-" + entry.id).id("log")
                         }
                     }
+                    .padding(.horizontal, 17).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: logs) { _, show in if show { reader.scrollTo("log", anchor: .top) } }
+            }
+            Hairline()
+            footer
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .boardSurface(pin.kind, spread: 182)
+        .controlID("board-sheet-" + entry.id)
+        .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .onChanged { _ in state.focus(entry.id) })
+        .offset(x: position.x, y: position.y)
+    }
+
+    private var moveTitle: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .onChanged { value in
+                if dragStart == nil {
+                    dragStart = CGSize(width: position.x - origin.x, height: position.y - origin.y)
+                }
+                if let dragStart {
+                    moved = CGSize(width: dragStart.width + value.translation.width,
+                                   height: dragStart.height + value.translation.height)
                 }
             }
-            if !pin.evidence.isEmpty {
-                Text(pin.evidence).ui(12.5, .regular, Theme.ink2).lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+            .onEnded { _ in dragStart = nil }
+    }
+
+    @ViewBuilder private var comparison: some View {
+        let current = pin.summary.isEmpty ? pin.evidence : pin.summary
+        if !current.isEmpty || !pin.proposal.isEmpty {
+            VStack(alignment: .leading, spacing: 11) {
+                if !current.isEmpty { row("现状", current, proposed: false) }
+                if !pin.proposal.isEmpty { row("拟改", pin.proposal, proposed: true) }
+            }
+            .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+            .insetWell(radius: 9, color: BoardPalette.canvas)
+        }
+    }
+
+    private func row(_ label: String, _ text: String, proposed: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).ui(11, .semibold, proposed ? BoardPalette.sage : Theme.failed)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(proposed ? BoardPalette.sageWash : Theme.failed.opacity(0.09), in: Capsule())
+                .fixedSize()
+            Text(text).ui(12.5, .regular, Theme.ink).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                if let label = entry.deliveryLabel {
+                    ActionButton(label, icon: "arrow.up.right", kind: .outline, tint: BoardPalette.sage) {
+                        workspace.navigate(.pipeline, id: "work:" + pin.linkedTaskID)
+                    }.controlID("board-delivery-" + pin.id)
+                } else if entry.status == .unread {
+                    ActionButton("OK，直接执行", kind: decision == nil ? .primary : .outline, tint: Theme.ink) {
+                        state.execute(pin)
+                    }.controlID("board-execute-" + pin.id)
+                    ActionButton("补充意见", kind: .outline) { toggle(.note) }
+                        .controlID("board-note-" + pin.id)
+                    ActionButton("暂不同意", kind: .outline) { toggle(.decline) }
+                        .controlID("board-decline-" + pin.id)
+                } else {
+                    Text(entry.status.label).ui(12.5, .medium, Theme.control)
+                }
+                Spacer(minLength: 0)
+                if !pin.rawSample.isEmpty {
+                    ActionButton(logs ? "收起日志" : "日志") { logs.toggle() }
+                        .controlID("board-logs-" + pin.id)
+                }
+            }
+            if let decision {
+                let note = decision == .note
+                HStack(spacing: 8) {
+                    WorkbenchTextField(note ? "写下补充意见" : "写下原因，方便下次巡检避开（可选）",
+                                       text: $draft, icon: nil, focusOnAppear: true,
+                                       submit: submit, cancel: { self.decision = nil })
+                    ActionButton(note ? "补充并执行" : "确认不同意", kind: note ? .primary : .remove,
+                                 action: submit).controlID("board-confirm-" + pin.id)
+                }
             }
         }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .insetWell(radius: 10, color: Theme.inset)
+        .padding(.horizontal, 16).padding(.vertical, 13)
     }
 
-    private var originBlock: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("代码溯源")
-                .ui(11, .medium, Theme.control).padding(.horizontal, 7).frame(height: 21)
-                .insetWell(radius: 5, color: Theme.inset)
-            Text(pin.origin).ui(12.5, .regular, Theme.ink2).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .surfaceCard(radius: 10)
+    private func toggle(_ next: Decision) {
+        draft = ""
+        decision = next == decision ? nil : next
     }
 
-    @ViewBuilder
-    private var visualStage: some View {
+    private func submit() {
+        if decision == .note { state.execute(pin, note: draft) }
+        else if decision == .decline { state.decline(pin, reason: draft) }
+    }
+}
+
+private struct BoardProposal<Fallback: View>: View {
+    let pin: BoardPin
+    @ViewBuilder let fallback: () -> Fallback
+    @Environment(Workspace.self) private var workspace
+    @State private var player = MediaPlayer()
+    @State private var index = 0
+
+    var body: some View {
+        let file = pin.media[min(index, pin.media.count - 1)]
+        let visible = workspace.page == .board && workspace.delivery.windowVisible
         VStack(alignment: .leading, spacing: 10) {
             if pin.media.count > 1 {
-                HStack(spacing: 6) {
-                    ForEach(pin.media.indices, id: \.self) { idx in
-                        let selected = idx == mediaIndex
-                        Button { mediaIndex = idx } label: {
-                            Text(pin.media[idx].caption).ui(11.5, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
-                                .padding(.horizontal, 9).frame(height: 24)
-                                .insetWell(radius: 6, color: selected ? Theme.canvas : .clear)
-                        }.buttonStyle(.plain).focusEffectDisabled()
-                    }
-                }.padding(3).insetWell(radius: 8, color: Theme.inset)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    InsetSeg(items: pin.media.map(\.caption), selected: $index, compact: true)
+                }
             }
             if let image = player.image {
                 Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: 230)
-                    .padding(8).surfaceCard(radius: 10)
-            } else if pin.kind == .backend {
-                backendDiagram
-            } else if !pin.proposal.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("优化方案摘要").ui(12, .semibold, Theme.ink)
-                    Text(pin.proposal).ui(12.5, .regular, Theme.ink2).lineSpacing(3)
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading).surfaceCard(radius: 10)
-            }
-            if !pin.modules.isEmpty {
-                Text("涉及模块：" + pin.modules).ui(11.5, .regular, Theme.muted)
-            } else if pin.kind == .frontend && !pin.media.isEmpty {
-                Text("✓ 已预生成设计基准，点击执行将跳过重复出图").ui(11.5, .regular, Theme.control)
+                    .frame(maxWidth: .infinity).controlID("board-image-" + pin.id)
+            } else if player.failed {
+                fallback()
+                Text("方案图暂时无法打开").ui(12, .regular, Theme.control)
             }
         }
-    }
-
-    private var backendDiagram: some View {
-        let steps = pin.proposal.split(separator: "→").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("当前卡点").ui(11, .medium, BoardPalette.roseInk)
-                    .padding(.horizontal, 8).frame(height: 22).insetWell(radius: 6, color: BoardPalette.roseWash)
-                Text(pin.evidence.isEmpty ? pin.summary : pin.evidence)
-                    .ui(12, .regular, Theme.ink2).lineLimit(2)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .surfaceCard(radius: 8, edge: BoardPalette.roseEdge)
-            }
-            HStack {
-                Spacer()
-                Text("↓ 拟改架构思路").ui(11, .regular, Theme.muted)
-                Spacer()
-            }
-            HStack(spacing: 8) {
-                Text("拟改方案").ui(11, .medium, Theme.done)
-                    .padding(.horizontal, 8).frame(height: 22).insetWell(radius: 6, color: WorkState.done.wash)
-                if steps.count >= 2 {
-                    ForEach(steps.indices, id: \.self) { i in
-                        Text(steps[i]).ui(11.5, .medium, Theme.ink).lineLimit(2)
-                            .padding(.horizontal, 9).padding(.vertical, 7)
-                            .frame(maxWidth: .infinity)
-                            .surfaceCard(radius: 8, edge: i == steps.count - 1 ? Theme.done.opacity(0.45) : Theme.line)
-                        if i < steps.count - 1 {
-                            Image(systemName: "arrow.right").ui(10, .medium, Theme.muted)
-                        }
-                    }
-                } else {
-                    Text(pin.proposal.isEmpty ? "对照源码定位根因并补充回归单测" : pin.proposal)
-                        .ui(12, .medium, Theme.ink).padding(.horizontal, 10).padding(.vertical, 7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .surfaceCard(radius: 8, edge: Theme.done.opacity(0.45))
-                }
-            }
+        .onChange(of: visible ? file.path : nil, initial: true) { _, path in
+            if path != nil { player.load(file, pixels: 1080, animate: false, autoplay: false) }
+            else { player.clear() }
         }
-        .padding(14).insetWell(radius: 10, color: BoardPalette.canvasBg).hairline(radius: 10)
-    }
-
-    private func flowBanner(_ flow: BoardFlowLink) -> some View {
-        HStack(spacing: 10) {
-            ClientLine(sources: flow.sources, size: 16)
-            Text("已汇入交付流水线 · \(flow.stageLabel) · \(flow.statusLine)").ui(12, .medium, Theme.done)
-            Spacer()
-            ActionButton("在交付流水线查看", icon: "arrow.up.right", kind: .outline) { openPipeline(flow.taskID) }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .insetWell(radius: 9, color: WorkState.done.wash)
-    }
-
-    private var decisionFooter: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                ActionButton("OK，直接执行", brand: .antigravity, kind: noteMode ? .outline : .primary) {
-                    state.execute(pin)
-                }.controlID("board-act-direct")
-                ActionButton("采纳并补充意见", icon: "text.bubble", kind: .outline) {
-                    declineMode = false
-                    noteMode.toggle()
-                }.controlID("board-act-note")
-                ActionButton("不同意", kind: .ghost, tint: Theme.control) {
-                    noteMode = false
-                    declineMode.toggle()
-                }.controlID("board-act-decline")
-                Spacer()
-                if !pin.rawSample.isEmpty {
-                    ActionButton(showRawSample ? "收起原始样本" : "查看脱敏错误样本", icon: "doc.text", kind: .ghost) {
-                        showRawSample.toggle()
-                    }
-                }
-            }
-            if noteMode {
-                HStack(spacing: 8) {
-                    WorkbenchTextField("输入你的补充意见（例如：把按钮收到右侧，先只改主组件）",
-                                       text: $userNote, height: 32, focusOnAppear: true,
-                                       submit: { state.execute(pin, note: userNote) },
-                                       cancel: { noteMode = false })
-                    ActionButton("发给新 Antigravity 对话", icon: "arrow.up.right", kind: .primary, height: 32) {
-                        state.execute(pin, note: userNote)
-                    }.controlID("board-send-note")
-                }
-            } else if declineMode {
-                HStack(spacing: 8) {
-                    WorkbenchTextField("留一句不同意的理由，下次巡检自动避开同类建议（可选）",
-                                       text: $declineReason, height: 32, focusOnAppear: true,
-                                       submit: { state.decline(pin, reason: declineReason) },
-                                       cancel: { declineMode = false })
-                    ActionButton("确认不同意", kind: .remove, height: 32) {
-                        state.decline(pin, reason: declineReason)
-                    }.controlID("board-confirm-decline")
-                }
-            }
-        }
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .onDisappear { player.clear() }
     }
 }

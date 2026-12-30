@@ -43,6 +43,16 @@ package struct FactoryLedger: Sendable {
             """, afterSeq: afterSeq)
     }
 
+    package func latest(for taskIDs: [String]) throws -> [WorkEvent] {
+        guard !taskIDs.isEmpty, hasLedger else { return [] }
+        let db = try Connection(file, writing: false)
+        let keys = Array(repeating: "?", count: taskIDs.count).joined(separator: ",")
+        let last = "SELECT max(seq) FROM events WHERE task IN (\(keys)) GROUP BY task"
+        var rows = [WorkEvent]()
+        try db.events("SELECT seq, body FROM events WHERE seq IN (\(last))", taskIDs) { row, _ in rows.append(row) }
+        return rows
+    }
+
     package func activeHistories() throws -> [[WorkEvent]] {
         guard hasLedger else { return [] }
         let db = try Connection(file, writing: false)

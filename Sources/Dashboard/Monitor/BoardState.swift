@@ -1,251 +1,260 @@
 import AppKit
-import SwiftUI
+import Observation
 import Instrument
 import WorkbenchCore
 
-enum BoardPalette {
-    static let canvasBg = Color(nsColor: NSColor(rgb: 0xFAFAFC))
-    static let gridMark = Color(nsColor: NSColor(rgb: 0xD4D8DF))
-    static let amber = Color(nsColor: NSColor(rgb: 0xE5A33A))
-    static let indigo = Color(nsColor: NSColor(rgb: 0x6272D8))
-    static let indigoInk = Color(nsColor: NSColor(rgb: 0x4552B0))
-    static let indigoWash = Color(nsColor: NSColor(rgb: 0xEEF1FD))
-    static let teal = Color(nsColor: NSColor(rgb: 0x47B49B))
-    static let roseInk = Color(nsColor: NSColor(rgb: 0xB84A4A))
-    static let roseWash = Color(nsColor: NSColor(rgb: 0xFDF2F2))
-    static let roseEdge = Color(nsColor: NSColor(rgb: 0xEBC4C4))
-    static let quietMist = Color(nsColor: NSColor(rgb: 0xA4A9B4))
-}
-
 @Observable @MainActor final class BoardState {
-    let sample: Bool
-    private let root, profile: URL?
+    enum Tool { case collector, memories }
+    struct Review: Identifiable, Equatable {
+        let id: String
+        let slot: Int
+    }
+
+    private let profile: URL?
     private let ledger: BoardLedger?
     private let factory: FactoryLedger?
     private let dispatcher: BoardDispatcher?
-    @ObservationIgnored private var observer: NSObjectProtocol?
-    @ObservationIgnored private var workObserver: NSObjectProtocol?
+    @ObservationIgnored private var observers = [NSObjectProtocol]()
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-
+    @ObservationIgnored private var positionWrite: Task<Void, Never>?
+    @ObservationIgnored private var requestedPin: String?
     @ObservationIgnored private var visible = false
-    @ObservationIgnored private var loadedOnce = false
-    var now: Date
-    var tab = 0
-    var kindFilter: BoardPinKind?
-    var envFilter = ""
-    var selectedDay: String
-    var panorama = false
-    var selectedPinID: String?
-    var collectorOpen = false
-    var welcomeHidden = false
+    private var initialBadge: Int?
+    var snapshot: BoardSnapshot
+    var selectedDay: String?
+    var environment = "" {
+        didSet {
+            if environment != oldValue { reviews.removeAll(); tool = nil }
+        }
+    }
+    var tool: Tool?
+    private var wantsBrief = false
+    var briefOpen: Bool { wantsBrief && selectedDay == snapshot.today }
+    private(set) var reviews = [Review]()
     var notice = ""
     var noticeError = false
-    var snapshot: BoardSnapshot
-
-    var collectEnvs = ["线上主站", "客户集群"]
-    var collectWindows = ["昨晚全天（00:00–24:00）"]
+    var collectEnvs: [String]
+    var collectWindows = [BoardRun.yesterday]
     var customWindow = ""
 
     init(root: URL?, profile: URL?, now: Date = Date()) {
-        self.root = root
         self.profile = profile
-        sample = root == nil
-        self.now = now
-        selectedDay = BoardClock.dayKey(now)
         ledger = root.map(BoardLedger.init)
         factory = root.map(FactoryLedger.init)
-        dispatcher = (root != nil && profile != nil) ? BoardDispatcher(profile: profile!, root: root!) : nil
-        let envs = sample ? ["客户集群", "线上主站"] : BoardDispatcher.configuredEnvironments(profile: profile ?? home)
+        if let root, let profile { dispatcher = BoardDispatcher(profile: profile, root: root) }
+        else { dispatcher = nil }
+        let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
         collectEnvs = envs
-        snapshot = sample ? BoardSample.snapshot(now: now)
-            : BoardSnapshot(pins: [], runs: [], workItems: [], configuredEnvironments: envs, now: now)
+        selectedDay = BoardClock.dayKey(now)
+        snapshot = BoardSnapshot(pins: [], runs: [], configuredEnvironments: envs, now: now)
     }
 
     var badgeText: String {
-        let n = snapshot.unreadCount
+        let n = initialBadge ?? snapshot.unreadCount
         return n > 0 ? String(n) : ""
     }
 
-    var showingWelcome: Bool {
-        tab == 0 && !panorama && selectedDay == snapshot.today && snapshot.shouldShowWelcome && !welcomeHidden
+    var canvasEntries: [BoardPinEntry] {
+        snapshot.canvasEntries(day: selectedDay, environment: environment)
     }
 
-    var selectedEntry: BoardPinEntry? {
-        guard let id = selectedPinID else { return nil }
-        return snapshot.entries.first { $0.id == id }
-    }
-
-    var visibleCanvasEntries: [BoardPinEntry] {
-        snapshot.canvasEntries(day: selectedDay, panorama: panorama, kind: kindFilter,
-                               environment: envFilter.isEmpty ? nil : envFilter)
+    var briefEntries: [BoardPinEntry] {
+        snapshot.canvasEntries(day: snapshot.today, environment: environment)
     }
 
     func setVisible(_ active: Bool) {
         guard visible != active else { return }
         visible = active
-        guard !sample else { return }
-        if active {
-            startObserving()
-            reload()
-        } else {
-            stopObserving()
-            refreshTask?.cancel()
-            refreshTask = nil
-        }
-    }
-
-    func refreshBadgeIfNeeded() {
-        guard !sample, !loadedOnce else { return }
-        loadedOnce = true
+        guard active else { stop(); return }
+        guard let ledger, let factory else { return }
+        observers = [ledger.observe { [weak self] in self?.reload() },
+                     factory.observe { [weak self] in
+                         guard let self, snapshot.entries.contains(where: { !$0.pin.linkedTaskID.isEmpty }) else { return }
+                         reload()
+                     }]
         reload()
     }
 
     func stop() {
-        stopObserving()
+        for token in observers { DistributedNotificationCenter.default().removeObserver(token) }
+        observers.removeAll()
         refreshTask?.cancel()
         noticeTask?.cancel()
+        notice = ""
+        visible = false
     }
 
-    func reload() {
-        guard !sample, let ledger, let factory else { return }
-        refreshTask?.cancel()
-        let stamp = Date()
-        let currentProfile = profile ?? home
+    // The sidebar needs a count, not the board bodies or the delivery history.
+    func refreshBadgeIfNeeded() {
+        guard !visible, refreshTask == nil, let ledger else { return }
+        let start = snapshot.weekStart
         refreshTask = Task {
-            let loaded = await Task.detached(priority: .utility) { () -> BoardSnapshot in
-                let pins = (try? ledger.pins(limit: 240)) ?? []
-                let runs = (try? ledger.runs(limit: 24)) ?? []
-                let seen = (try? ledger.meta("welcomeSeenDay")) ?? ""
-                let histories = (try? factory.histories()) ?? []
-                let items = FactorySnapshot(histories).items(project: "")
-                let envs = BoardDispatcher.configuredEnvironments(profile: currentProfile)
-                return BoardSnapshot(pins: pins, runs: runs, workItems: items,
-                                     seenWelcomeDay: seen, configuredEnvironments: envs, now: stamp)
-            }.value
+            let count = await Task.detached(priority: .utility) { try? ledger.unreadCount(since: start) }.value
+            if !Task.isCancelled { initialBadge = count }
+        }
+    }
+
+    private func reload() {
+        guard visible, let ledger, let factory else { return }
+        refreshTask?.cancel()
+        let day = selectedDay ?? snapshot.today
+        let memories = tool == .memories
+        let requested = requestedPin
+        let profile = profile
+        let saving = positionWrite
+        refreshTask = Task {
+            await saving?.value
             guard !Task.isCancelled else { return }
-            now = stamp
-            snapshot = loaded
-            if let id = selectedPinID, !loaded.entries.contains(where: { $0.id == id }) {
-                selectedPinID = nil
+            do {
+                let loaded = try await Self.read(ledger, factory, profile, day, memories, requested)
+                guard !Task.isCancelled else { return }
+                if selectedDay == snapshot.today { selectedDay = loaded.today }
+                initialBadge = nil
+                if snapshot != loaded { snapshot = loaded }
+                reviews.removeAll { review in !loaded.entries.contains { $0.id == review.id && $0.status != .declined } }
+                if let requested {
+                    requestedPin = nil
+                    if loaded.entries.contains(where: { $0.id == requested }) { openPin(requested) }
+                    else { flash("找不到这条发现", isError: true) }
+                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, reviews.isEmpty {
+                    wantsBrief = true
+                }
+            } catch {
+                if !Task.isCancelled { flash(error.localizedDescription, isError: true) }
             }
         }
     }
 
-    func dismissWelcome() {
-        welcomeHidden = true
-        guard !sample, let ledger else { return }
-        let day = snapshot.today
-        try? ledger.setMeta("welcomeSeenDay", value: day)
+    nonisolated private static func read(_ ledger: BoardLedger, _ factory: FactoryLedger, _ profile: URL?,
+                                        _ day: String, _ memories: Bool, _ requested: String?) async throws -> BoardSnapshot {
+        let now = Date()
+        let week = BoardClock.shifted(BoardClock.dayKey(now), by: -6)
+        let selected = try requested.flatMap { try ledger.pin(id: $0)?.day } ?? day
+        let pins = try ledger.canvasPins(since: week, day: selected, memories: memories)
+        let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
+        let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
+        return try BoardSnapshot(pins: pins, runs: ledger.runs(), latest: factory.latest(for: ids),
+                                 seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
+                                 configuredEnvironments: envs, now: now)
     }
 
-    func selectDay(_ day: String) {
-        panorama = false
+    func showBrief() {
+        tool = nil
+        if selectedDay != snapshot.today { selectDay(snapshot.today) }
+        wantsBrief = true
+    }
+
+    func dismissBrief() {
+        wantsBrief = false
+        guard snapshot.shouldShowWelcome else { return }
+        snapshot.seenWelcomeDay = snapshot.today
+        do { try ledger?.setMeta("welcomeSeenDay", value: snapshot.today) }
+        catch { flash(error.localizedDescription, isError: true) }
+    }
+
+    func toggle(_ next: Tool) {
+        tool = tool == next ? nil : next
+        if tool == .memories { reload() }
+    }
+
+    func selectDay(_ day: String?) {
+        if let day, day > snapshot.today { return }
+        tool = nil
+        guard day != selectedDay else { return }
+        let wasOlder = selectedDay.map { $0 < snapshot.weekStart } ?? false
         selectedDay = day
-        selectedPinID = nil
-    }
-
-    func stepDay(_ delta: Int) {
-        guard let base = BoardClock.date(from: selectedDay),
-              let moved = Calendar(identifier: .gregorian).date(byAdding: .day, value: delta, to: base) else { return }
-        let next = BoardClock.dayKey(moved)
-        if next <= snapshot.today { selectDay(next) }
+        reviews.removeAll()
+        if wasOlder || (day ?? snapshot.today) < snapshot.weekStart { reload() }
     }
 
     func openPin(_ id: String) {
-        welcomeHidden = true
-        collectorOpen = false
-        if let entry = snapshot.entries.first(where: { $0.id == id }) {
-            if !panorama && entry.pin.day != selectedDay { selectedDay = entry.pin.day }
-            selectedPinID = id
-        }
-    }
-
-    func movePin(_ id: String, x: Double, y: Double) {
-        let cx = min(0.84, max(0.14, x)), cy = min(0.80, max(0.16, y))
-        if sample {
-            let updated = snapshot.entries.map { item -> BoardPin in
-                var p = item.pin
-                if p.id == id { p.posX = cx; p.posY = cy }
-                return p
-            }
-            snapshot = BoardSnapshot(pins: updated, runs: snapshot.runs, workItems: [],
-                                     seenWelcomeDay: snapshot.seenWelcomeDay, now: now)
+        guard let entry = snapshot.entries.first(where: { $0.id == id }) else {
+            requestedPin = id
+            reload()
             return
         }
-        _ = try? ledger?.update(id) { $0.posX = cx; $0.posY = cy }
+        tool = nil
+        if selectedDay != nil && selectedDay != entry.pin.day { selectedDay = entry.pin.day }
+        if reviews.contains(where: { $0.id == id }) { focus(id); return }
+        let slot = (0...reviews.count).first { slot in !reviews.contains { $0.slot == slot } } ?? reviews.count
+        reviews.append(Review(id: id, slot: slot))
+    }
+
+    func focus(_ id: String) {
+        guard reviews.last?.id != id, let i = reviews.firstIndex(where: { $0.id == id }) else { return }
+        var ordered = reviews
+        let review = ordered.remove(at: i)
+        ordered.append(review)
+        reviews = ordered
+    }
+
+    func close(_ id: String) { reviews.removeAll { $0.id == id } }
+
+    func shortcut(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53 else { return false }
+        if tool != nil { tool = nil; return true }
+        if let top = reviews.last { close(top.id); return true }
+        return false
+    }
+
+    func movePin(_ id: String, to point: CGPoint) {
+        guard let i = snapshot.entries.firstIndex(where: { $0.id == id }) else { return }
+        var pin = snapshot.entries[i].pin
+        pin.posX = point.x
+        pin.posY = point.y
+        snapshot.entries[i].pin = pin
+        guard let ledger else { return }
+        refreshTask?.cancel()
+        let previous = positionWrite
+        positionWrite = Task {
+            await previous?.value
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try ledger.update(id) { $0.posX = point.x; $0.posY = point.y }
+                }.value
+            } catch { flash("位置未保存，" + error.localizedDescription, isError: true); reload() }
+        }
     }
 
     func execute(_ pin: BoardPin, note: String = "") {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sample {
-            let updated = snapshot.entries.map { item -> BoardPin in
-                var p = item.pin
-                if p.id == pin.id { p.status = .active; p.userNote = trimmed }
-                return p
-            }
-            snapshot = BoardSnapshot(pins: updated, runs: snapshot.runs, workItems: [],
-                                     seenWelcomeDay: snapshot.today, now: now)
-            selectedPinID = nil
-            flash("已发送至新 Antigravity 对话，转入交付流水线")
-            return
-        }
-        guard let dispatcher else { return }
         do {
-            let receipt = try dispatcher.dispatchExecute(pin: pin, userNote: trimmed)
-            selectedPinID = nil
-            flash("\(receipt.summary) · 任务 \(receipt.taskID)")
-            reload()
-        } catch {
-            flash(error.localizedDescription, isError: true)
-        }
+            if let dispatcher {
+                let receipt = try dispatcher.dispatchExecute(pin: pin, userNote: trimmed)
+                flash(receipt.summary)
+                reload()
+            } else if ledger == nil {
+                try update(pin.id) { $0.status = .active; $0.userNote = trimmed }
+                flash("已在样本中采纳")
+            }
+            close(pin.id)
+        } catch { flash(error.localizedDescription, isError: true) }
+    }
+
+    private func update(_ id: String, _ change: (inout BoardPin) -> Void) throws {
+        if let ledger { try ledger.update(id, mutate: change) }
+        if let i = snapshot.entries.firstIndex(where: { $0.id == id }) { change(&snapshot.entries[i].pin) }
     }
 
     func decline(_ pin: BoardPin, reason: String) {
-        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        if sample {
-            let updated = snapshot.entries.map { item -> BoardPin in
-                var p = item.pin
-                if p.id == pin.id { p.status = .declined; p.declinedReason = trimmed }
-                return p
-            }
-            snapshot = BoardSnapshot(pins: updated, runs: snapshot.runs, workItems: [],
-                                     seenWelcomeDay: snapshot.today, now: now)
-            selectedPinID = nil
-            flash("已记入「往期沉淀」避坑记忆")
-            return
-        }
         do {
-            _ = try ledger?.update(pin.id) { item in
-                item.status = .declined
-                item.declinedReason = trimmed
+            try update(pin.id) {
+                $0.status = .declined
+                $0.declinedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            selectedPinID = nil
-            flash("已标记不同意并记入避坑记忆")
-            reload()
-        } catch {
-            flash(error.localizedDescription, isError: true)
-        }
+            close(pin.id)
+            flash("已加入「已避坑」")
+        } catch { flash(error.localizedDescription, isError: true) }
     }
 
     func restore(_ pin: BoardPin) {
-        if sample {
-            let updated = snapshot.entries.map { item -> BoardPin in
-                var p = item.pin
-                if p.id == pin.id { p.status = .unread; p.declinedReason = ""; p.day = snapshot.today }
-                return p
-            }
-            snapshot = BoardSnapshot(pins: updated, runs: snapshot.runs, workItems: [],
-                                     seenWelcomeDay: snapshot.today, now: now)
-            flash("已放回今日画布")
-            return
-        }
+        let today = snapshot.today
         do {
-            _ = try ledger?.update(pin.id) { item in
-                item.status = .unread; item.declinedReason = ""; item.day = BoardClock.dayKey()
-            }
-            flash("已重新放回今日画布")
-            reload()
+            try update(pin.id) { $0.status = .unread; $0.declinedReason = ""; $0.day = today }
+            if environment != pin.environment { environment = "" }
+            selectDay(today)
+            flash("已放回今日画布")
         } catch { flash(error.localizedDescription, isError: true) }
     }
 
@@ -254,35 +263,19 @@ enum BoardPalette {
         let custom = customWindow.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { windows.append(custom) }
         guard !collectEnvs.isEmpty, !windows.isEmpty else {
-            flash("请至少选择一个监测环境和时间段", isError: true)
+            flash("请至少选择一个环境和一个时段", isError: true)
             return
         }
-        collectorOpen = false
-        if sample {
-            let run = BoardRun(id: "sample-run", day: snapshot.today, environments: collectEnvs, windows: windows)
-            snapshot = BoardSnapshot(pins: snapshot.entries.map(\.pin), runs: [run] + snapshot.runs,
-                                     workItems: [], seenWelcomeDay: snapshot.today, now: now)
-            flash("已发给 Antigravity 立即采集上板")
-            return
-        }
-        guard let dispatcher else { return }
         do {
-            let receipt = try dispatcher.dispatchCollect(environments: collectEnvs, windows: windows)
-            flash(receipt.summary + "，完成后节点会自动贴上画布")
-            reload()
+            if let dispatcher {
+                _ = try dispatcher.dispatchCollect(environments: collectEnvs, windows: windows)
+                reload()
+            } else if ledger == nil {
+                let run = BoardRun(id: "sample-run", day: snapshot.today, environments: collectEnvs, windows: windows)
+                snapshot.runs.insert(run, at: 0)
+            }
+            tool = nil
         } catch { flash(error.localizedDescription, isError: true) }
-    }
-
-    func reveal(_ path: String) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-    }
-
-    func shortcut(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 53 else { return false }
-        if selectedPinID != nil { selectedPinID = nil; return true }
-        if collectorOpen { collectorOpen = false; return true }
-        if showingWelcome { dismissWelcome(); return true }
-        return false
     }
 
     private func flash(_ text: String, isError: Bool = false) {
@@ -291,22 +284,7 @@ enum BoardPalette {
         noticeTask?.cancel()
         noticeTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            notice = ""
+            if !Task.isCancelled { notice = "" }
         }
     }
-
-    private func startObserving() {
-        guard observer == nil, let ledger, let factory else { return }
-        observer = ledger.observe { [weak self] in self?.reload() }
-        workObserver = factory.observe { [weak self] in self?.reload() }
-    }
-
-    private func stopObserving() {
-        if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
-        if let workObserver { DistributedNotificationCenter.default().removeObserver(workObserver) }
-        observer = nil
-        workObserver = nil
-    }
 }
-

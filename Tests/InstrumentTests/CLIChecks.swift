@@ -42,6 +42,10 @@ extension Core {
         }
 
         equal(try run(["--version"]).text("version"), "8.0")
+        for (kind, canonical) in [("backend", "error"), ("perf", "perf"), ("frontend", "ux")] {
+            equal(try run(["board", "add", "--title", "巡检样本", "--kind", kind]).text("kind"), canonical)
+            equal(try run(["board", "list", "--kind", canonical]).number("count"), 1)
+        }
         _ = try f.desktopLimit()
         let limit = try run(["accounts", "check-limit", "--thread", "desktop"])
         equal(limit.text("source"), "rollout")

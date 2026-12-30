@@ -13,6 +13,8 @@ import WorkbenchCore
         model.token.install(ledger())
         model.accounts.list = accounts()
         model.delivery.data = factory()
+        model.board.snapshot = BoardSample.snapshot(now: now, latest: model.delivery.data.tasks.map(\.latest))
+        if model.board.snapshot.shouldShowWelcome { model.board.showBrief() }
         model.delivery.installed = [.antigravity, .codex]
         model.delivery.visible = Capture.needsControlFrames
         model.commands.options = [primary, HarnessModel(id: "gemini-helium", provider: "Gemini", model: "Gemini Helium")]
