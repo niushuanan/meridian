@@ -130,7 +130,7 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-results") != nil, "Last receipt did not complete review")
         try await checkBoardLinks(model, window, spy: spy, delivered: delivered, approved: approved, root: root, snap: snap)
-        try await checkCollection(model, window, sample: sample, bridge: bridge, ledger: ledger)
+        try await checkCollection(model, window, sample: sample, bridge: bridge, ledger: ledger, snap: snap)
     }
 
     private func checkBoardSchedule(_ state: BoardState, _ window: NSWindow, profile: URL,
@@ -235,7 +235,7 @@ extension InterfaceChecks {
     }
 
     private func checkCollection(_ model: Workspace, _ window: NSWindow, sample: ContextFixture, bridge: URL,
-                                 ledger: BoardLedger) async throws {
+                                 ledger: BoardLedger, snap: (String) throws -> Void) async throws {
         var input = BoardPinInput()
         input.title = "新增巡检发现"
         input.route = BoardRoutePlan(workspace: sample.folder.path, conversationID: sample.codex, collab: .agSolo, agentID: "codex")
@@ -266,11 +266,12 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(state.current?.id == selected && state.collectEnvs == ["新站"] && state.tool == .collector &&
                     state.workspacePath == sample.folder.path, "Target change moved the review or closed the collection form")
+        let windowText = try await checkBoardRange(state, window, snap: snap)
         try await Capture.click(window, "board-collect-submit")
         _ = try await boardReply(bridge, conversation: sample.ag)
         try await Capture.settle(window)
         let run = try ledger.runs().first
-        try require(run?.environments == ["新站"] && run?.conversationID == sample.ag && state.tool == nil &&
+        try require(run?.environments == ["新站"] && run?.windows == [windowText] && run?.conversationID == sample.ag && state.tool == nil &&
                     Capture.frame(window, "board-inspecting") != nil, "Collection lost its targets or the receipt")
     }
 

@@ -6,7 +6,6 @@ struct SettingsWorkspaceSection: View {
     let columns: Bool
     @State private var presetID = ""
     private var config: ConfigState { model.config }
-    private var monitor: MonitorConfig { config.value.monitor }
 
     var body: some View {
         let layout = columns ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
@@ -20,8 +19,6 @@ struct SettingsWorkspaceSection: View {
                 projects
             }.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
-                monitoring
-                Hairline()
                 sidebar
             }.frame(maxWidth: .infinity)
         }
@@ -161,48 +158,6 @@ struct SettingsWorkspaceSection: View {
                     }
                 }
             }
-        }
-    }
-
-    private var monitoring: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ToggleSwitch(title: "启用监控", value: Binding(get: { monitor.enabled }, set: { enabled in
-                config.save { $0.monitor.enabled = enabled }
-            })).controlID("monitor-enabled")
-            HStack {
-                Text("监控工作区").ui(13)
-                SettingField(title: "目录路径", value: monitor.defaultWorkspace) { path in
-                    config.save { $0.monitor.defaultWorkspace = path }
-                }
-            }
-            HStack {
-                Text("目标环境").ui(14, .medium)
-                Spacer()
-                ActionButton("添加环境", icon: "plus", kind: .outline) {
-                    config.save { draft in
-                        let name = "环境 \(draft.monitor.targets.count + 1)"
-                        draft.monitor.targets.append(.init(id: UUID().uuidString.lowercased(), name: name, enabled: false))
-                    }
-                }.controlID("monitor-add")
-            }
-            ForEach(monitor.targets) { target in
-                HStack {
-                    SettingField(title: "环境名称", value: target.name) { name in
-                        updateTarget(target.id) { $0.name = name }
-                    }.controlID("target-name-\(target.id)")
-                    ToggleSwitch(title: "启用", value: Binding(get: { target.enabled }, set: { active in
-                        updateTarget(target.id) { $0.enabled = active }
-                    })).frame(width: 74).controlID("target-enabled-\(target.id)")
-                    remove("移除环境") { config.save { draft in draft.monitor.targets.removeAll { $0.id == target.id } } }
-                }
-            }
-        }
-    }
-
-    private func updateTarget(_ id: String, _ edit: (inout MonitorTarget) -> Void) {
-        config.save { draft in
-            guard let i = draft.monitor.targets.firstIndex(where: { $0.id == id }) else { return }
-            edit(&draft.monitor.targets[i])
         }
     }
 

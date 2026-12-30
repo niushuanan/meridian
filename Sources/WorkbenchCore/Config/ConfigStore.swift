@@ -20,6 +20,7 @@ extension WorkbenchConfig {
 package struct ConfigStore: Sendable {
     package let profile, root: URL
     package var file: URL { source.url }
+    package var monitorFile: URL { MonitorFiles(profile: profile).file }
     private var source: ConfigFile { ConfigFile(root: root) }
     package var revision: String {
         guard let stamp = FileStamp(file) else { return "0" }

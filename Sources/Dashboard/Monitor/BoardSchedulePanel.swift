@@ -87,7 +87,7 @@ struct BoardSchedulePanel: View {
                 }.controlID("board-schedule-setup")
             }
         }
-        .padding(18).frame(width: 366).floatingPanel(radius: Theme.cardRadius)
+        .padding(20).frame(width: 406)
         .controlID("board-schedule-panel")
     }
 

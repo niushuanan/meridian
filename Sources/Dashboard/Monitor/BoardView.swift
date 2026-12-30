@@ -23,7 +23,10 @@ struct BoardView: View {
                 Spacer(minLength: 2)
                 if state.snapshot.hasHistory { BoardDateControl(state: state, compact: compact) }
                 SelectMenu(value: state.environment, options: [SelectOption("", "全部环境")] +
-                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 94 : 148) {
+                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 94 : 148,
+                           footer: SelectFooter(title: "管理监控环境…", id: "board-env-manage") {
+                               state.tool = .environments
+                           }) {
                     state.environment = $0
                     state.tool = nil
                 }.controlID("board-env-filter")
@@ -42,9 +45,14 @@ struct BoardView: View {
                         .allowsHitTesting(state.tool == nil)
                         .accessibilityHidden(state.tool != nil)
                     if let tool = state.tool {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { state.tool = nil }
+                        Theme.canvas.opacity(0.74).contentShape(Rectangle()).onTapGesture { state.tool = nil }
                             .accessibilityHidden(true)
-                        panel(tool).padding(.top, 8).padding(.trailing, 16)
+                        HStack(alignment: .top, spacing: 0) {
+                            Hairline(axis: .vertical)
+                            panel(tool)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .background(Theme.canvas)
                     }
                 }
                 .background(BoardPalette.canvas)
@@ -110,7 +118,8 @@ struct BoardView: View {
     @ViewBuilder private func panel(_ tool: BoardState.Tool) -> some View {
         switch tool {
         case .memories: BoardMemories(state: state)
-        case .collector: BoardCollectorCard(state: state)
+        case .collector: BoardCollectorPanel(state: state)
+        case .environments: BoardEnvManager(state: state)
         case .schedule: BoardSchedulePanel(state: state)
         }
     }

@@ -5,7 +5,7 @@ import Instrument
 struct MonitorFiles {
     private typealias Row = [String: Any]
     let profile: URL
-    private var file: URL { DesktopBridge(profile: profile).directory.appending(path: "targets.json") }
+    var file: URL { DesktopBridge(profile: profile).directory.appending(path: "targets.json") }
 
     private func document() throws -> Row {
         guard (FileStamp(file)?.size ?? 0) > 0 else { return [:] }

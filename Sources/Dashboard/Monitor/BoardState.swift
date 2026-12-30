@@ -4,7 +4,7 @@ import Instrument
 import WorkbenchCore
 
 @Observable @MainActor final class BoardState {
-    enum Tool { case collector, memories, schedule }
+    enum Tool { case collector, environments, memories, schedule }
     enum Mode: Int { case brief, carousel }
     enum Editor { case note, reason }
 
@@ -58,7 +58,7 @@ import WorkbenchCore
     var noticeError = false
     var collectEnvs: [String]
     var collectWindows = [BoardRun.yesterday]
-    var customWindow = ""
+    var customWindow: BoardRange?
 
     init(root: URL?, profile: URL?, now: Date = Date()) {
         self.profile = profile
@@ -195,7 +195,7 @@ import WorkbenchCore
                     requestedPin = nil
                     if loaded.entries.contains(where: { $0.id == requested }) { openPin(requested) }
                     else { flash("找不到这条发现", isError: true) }
-                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, selection == nil, !sending {
+                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, selection == nil, tool == nil, !sending {
                     showBrief()
                 } else if let selection, !sending, !cards.contains(where: { $0.id == selection }) {
                     resetReview()

@@ -7,9 +7,9 @@ struct SettingsView: View {
     @State private var atEnd = false
     @State private var confirmReset = false
     private var config: ConfigState { model.config }
-    private let labels = ["AI 基座", "协作 Agent", "交付环节", "工作区与监控", "CLI 与自检"]
+    private let labels = ["AI 基座", "协作 Agent", "交付环节", "工作区与预设", "CLI 与自检"]
     private let headings = ["AI 核心底座", "协作 Agent 与多 Agent 循环", "交付环节与实时预览",
-                            "工作区、项目归并与监控", "CLI 与健康自检"]
+                            "工作区、预设与侧栏", "CLI 与健康自检"]
 
     var body: some View {
         VStack(spacing: 0) {

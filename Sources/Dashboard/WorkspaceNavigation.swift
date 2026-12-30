@@ -13,13 +13,17 @@ extension Workspace {
         case "runtime": 1
         case "agents", "collaboration": 2
         case "stages", "workflow": 3
-        case "workspaces", "workspace", "projects", "monitor", "routing", "sidebar": 4
+        case "workspaces", "workspace", "projects", "routing", "sidebar": 4
         case "protocol", "cli", "skills", "health": 5
         default: Int(name).flatMap { (1...5).contains($0) ? $0 : nil }
         }
     }
 
     func navigate(_ target: Page, id: String = "") {
+        if target == .settings && id.lowercased() == "section:monitor" {
+            navigate(.board, id: "environments")
+            return
+        }
         delivery.cancelFinish()
         if commands.visible { commands.close() }
         if target != .agent && agent.routing.presented { agent.routing.close() }
@@ -38,6 +42,7 @@ extension Workspace {
                 accounts.choose(card)
             }
         case .board:
+            if id == "environments" { board.tool = .environments }
             if id.hasPrefix("pin:") { board.openPin(String(id.dropFirst(4))) }
         case .pipeline:
             if id == "digest" { delivery.tab = .digest }

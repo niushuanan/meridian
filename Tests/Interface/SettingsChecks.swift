@@ -19,7 +19,7 @@ import AppKit
             config.monitor.targets = [.init(id: "live", name: "主站")]
         }
         let external = DesktopBridge(profile: profile).directory.appending(path: "targets.json")
-        let fixture = #"{"targets":[{"id":"live","name":"主站","enabled":true,"hosts":["fixture.invalid"]}]}"#
+        let fixture = #"{"targets":[{"id":"live","name":"主站","enabled":true,"hosts":["fixture.invalid"],"password":"fixture"}]}"#
         try Data(fixture.utf8).write(to: external)
         let model = Workspace(profile: profile, root: store.root, actions: Scenes.inertConversations)
         let config = model.config
@@ -149,13 +149,44 @@ import AppKit
         try snap("settings-presets-wide")
         try await click("preset-delete")
         try require(try store.load().routing.presets.isEmpty && model.agent.presets.isEmpty, "路由预设未删除")
-        try await jump(4)
+        try require(Capture.frame(window, "monitor-enabled") == nil, "工作区仍有监控表单")
+        model.navigate(.board)
+        try await Capture.settle(window)
+        try await click("board-env-filter")
+        try snap("board-env-menu-wide")
+        try await click("board-env-manage")
+        try require(model.board.tool == .environments && Capture.frame(window, "board-env-manager") != nil, "环境管理未打开")
+        try await edit("board-env-path", "~/Projects/Service")
+        try await choose("board-env-workspaces", row: 0)
+        try require(config.value.monitor.defaultWorkspace == "~/Projects/Studio", "未应用已有工作区")
+        try await click("monitor-enabled")
+        try require(model.board.snapshot.configuredEnvironments.isEmpty, "关闭监控后仍可补采")
+        try await click("monitor-enabled")
+        try await click("monitor-add")
+        guard let added = config.value.monitor.targets.last, added.id != "live" else { throw Problem("没有添加环境") }
+        try await edit("target-name-" + added.id, "测试站")
+        try await click("target-enabled-" + added.id)
         try await edit("target-name-live", "生产站")
+        try require(model.board.collectEnvs == ["生产站", "测试站"], "补采列表没有跟随环境变更")
+        try snap("board-env-manager-wide")
         try await click("target-enabled-live")
         let raw = try Data(contentsOf: external)
         let target = (object(raw)?["targets"] as? [[String: Any]])?.first
         try require(target?["hosts"] as? [String] == ["fixture.invalid"] && target?.text("name") == "生产站" &&
                     target?["enabled"] as? Bool == false, "监控目标连接信息丢失或公开字段未更新")
+        try await click("target-remove-live")
+        let after = try Data(contentsOf: external)
+        let removed = (object(after)?["targets"] as? [[String: Any]])?.first
+        try require(removed?.text("password") == "fixture" && removed?["enabled"] as? Bool == false &&
+                    removed?["hosts"] as? [String] == ["fixture.invalid"] && config.value.monitor.targets.count == 1,
+                    "移除目标时覆盖了本地连接配置")
+        try await click("board-env-done")
+        try await click("board-collect-trigger")
+        try await click("board-collector-manage")
+        try require(model.board.tool == .environments, "未从补采直达环境配置")
+        model.navigate(.settings, id: "section:workspaces")
+        try await Capture.settle(window)
+        try await jump(4)
         config.save { $0.home = "settings" }
         try await click("settings-visible-agent")
         try require(try store.load().home == "settings", "侧栏操作覆盖了设置首页")
@@ -236,12 +267,15 @@ import AppKit
     private static func coldLink(_ store: ConfigStore) async throws {
         let model = Workspace(profile: store.profile, root: store.root, actions: Scenes.inertConversations)
         model.handle(Message.destination(URL(string: "meridian://settings?section=monitor")!)!)
-        try require(model.page == .settings && model.settingsSection == 4 && !model.tourActive, "深链未保留首次定位")
+        try require(model.page == .board && model.board.tool == .environments && !model.tourActive, "深链未保留首次定位")
         let controller = DashboardWindow(model, size: CGSize(width: 1040, height: 740))
         let window = controller.window
         defer { window.close() }
         controller.show(activate: false)
         Capture.isolatePointer(in: window)
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-env-manager") != nil, "旧深链没有打开看板环境管理")
+        model.navigate(.settings, id: "section:workspaces")
         try await Capture.settle(window)
         guard let heading = Capture.frame(window, "settings-step-4") else { throw Problem("首次打开未显示指定分区") }
         try require(heading.minY < 100 && Capture.frame(window, "settings-anchor-4") != nil, "1040 点窗口定位或目录有误")

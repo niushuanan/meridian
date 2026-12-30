@@ -192,10 +192,12 @@ extension BoardState {
     func triggerCollect() {
         guard !collecting else { return }
         var windows = collectWindows
-        let custom = customWindow.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !custom.isEmpty { windows.append(custom) }
+        if let customWindow {
+            guard let label = customWindow.label else { flash("请选择有效的起止时间", isError: true); return }
+            windows.append(label)
+        }
         guard !snapshot.configuredEnvironments.isEmpty else {
-            flash("请先在监控配置中启用采集环境", isError: true)
+            flash("请先启用监控环境", isError: true)
             return
         }
         guard !collectEnvs.isEmpty, !windows.isEmpty else {
