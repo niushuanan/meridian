@@ -1,6 +1,7 @@
 import AppKit
 @testable import Dashboard
 @testable import Instrument
+@testable import MenuPanel
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
@@ -26,12 +27,27 @@ extension InterfaceChecks {
                     state.workflow.all.count == 4 && state.data.tasks.count == 4, "Default workflow did not render four stages")
         guard let root = window.contentView?.superview else { throw Problem("Missing workflow window") }
         try Capture.save(root, work, "workflow-four-compact")
+        try await Capture.click(window, "focus-done")
         var expanded = Scenes.expandedConfig(34)
         expanded.workflow.stages[32].id = "approve"
         expanded.workflow.stages[33].id = "shipped"
+        expanded.workflow.stages[33].name = "已签收"
         expanded.workflow.outside = .init(id: "support", name: "日常支持", progress: 30)
         model.config.save { $0 = expanded }
         try await Capture.settle(window)
+        try require(state.stageFocusID == "shipped" && state.workflow.columns(for: state.overviewItems) == state.workflow.all &&
+                    state.overviewItems.map(\.latest.stage) == [state.workflow.terminal],
+                    "切换流程后，今日搞定仍停在旧终态或多出历史列")
+        try Capture.save(root, work, "workflow-shipped-compact")
+        try await Capture.click(window, "stage-demo-delivered")
+        guard let step = state.inspected?.steps.last else { throw Problem("未找到收工节点") }
+        try require(step.stage == state.workflow.terminal && step.displayName(in: state.workflow) == "已签收" &&
+                    step.stamp(at: state.now, workflow: state.workflow) == Display.date(step.start, "HH:mm"),
+                    "收工节点没有显示新终态和收工时间")
+        try await Capture.closeDrawer(window, state)
+        try await Capture.click(window, "focus-done")
+        try require(!state.workflow.columns(for: state.overviewItems).contains { $0.id == "delivered" },
+                    "取消筛选后出现旧交付列")
         state.data = Scenes.dynamicFactory(expanded)
         try await Capture.settle(window)
         try require(Capture.frame(window, "34 环节") != nil && state.workflow.all.count == 35 &&
