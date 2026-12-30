@@ -35,13 +35,16 @@ package struct RouterDispatcher: Sendable {
 
     package func send(_ target: RouterCandidate, prompt: String, attachments: [RouterAttachment],
                       title: String, mode: String, preset: RouterPreset? = nil,
-                      pending: DeliveryPending? = nil) async throws -> DispatchReceipt {
+                      pending: DeliveryPending? = nil, feedback: RouterFeedback? = nil) async throws -> DispatchReceipt {
         let core = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !core.isEmpty else { throw Problem("请先写下要发送的内容。") }
         let preset = preset.flatMap { $0.matches(target) ? $0 : nil }
         let text = RouterPresetStore.compose(prompt: core, preset: preset)
         let subject = String(Evidence.redact(title.isEmpty ? core : title).prefix(22))
         if let pending, !pending.canCheck || target.client != .antigravity { throw pending }
+        if pending == nil, let scope = try RouterScope.read(profile), !scope.allows(target.client, target.folderPath) {
+            throw Problem("该项目已移出路由范围，请重新选择对话。")
+        }
         let delivery: Delivery
         switch target.client {
         case .antigravity:
@@ -67,6 +70,7 @@ package struct RouterDispatcher: Sendable {
             do { task = try FactoryLedger(root: root).append(update).taskID }
             catch { task = "" } // Delivery succeeded. The UI reports the missing card without resending.
         }
+        feedback?.record(profile: profile, target: target, prompt: core)
         return DispatchReceipt(client: target.client, folderName: target.folderName, conversationID: delivery.conversation,
                                projectID: delivery.project, mode: delivery.method, taskID: task, queued: delivery.queued)
     }

@@ -8,15 +8,21 @@ package struct ContextProbe: Sendable {
     package init(profile: URL = home) { self.profile = profile.standardizedFileURL }
 
     enum Request {
-        case recent, one(String), match(String, Int)
+        case index, one(String), match(String, Int)
 
         var limit: Int {
             switch self {
-            case .recent: 20
+            case .index: Int.max
             case .one: 1
             case .match(_, let count): count
             }
         }
+
+        var catalogOnly: Bool {
+            if case .index = self { return true }
+            return false
+        }
+
         var keyword: String? {
             if case .match(let term, _) = self { return term }
             return nil
@@ -28,17 +34,42 @@ package struct ContextProbe: Sendable {
     }
 
     struct Hit: Sendable {
-        let candidate: RouterCandidate
+        var candidate: RouterCandidate
         var snippet = ""
         var rollout = ""
     }
 
-    func rows(_ client: WorkClient, _ request: Request) -> [Hit] {
+    func rows(_ client: WorkClient, _ request: Request, scope: RouterScope? = nil) -> [Hit] {
         switch client {
-        case .antigravity: antigravity(request)
-        case .codex: codex(request)
+        case .antigravity: antigravity(request, scope)
+        case .codex: codex(request, scope)
         default: []
         }
+    }
+
+    // An initialization prompt can remain the thread title even after the user starts real work.
+    // Only consult transcripts for missing labels, after applying both client and directory filters.
+    func labeled(_ hits: [Hit]) -> [Hit] {
+        func missing(_ hit: Hit) -> Bool { !hit.candidate.isNew && hit.candidate.lastUserQuestion.isEmpty }
+        guard hits.contains(where: missing) else { return hits }
+        return withHistory { history in
+            hits.compactMap { hit in
+                guard missing(hit) else { return hit }
+                let item = hit.candidate
+                let turns = item.client == .codex
+                    ? transcript.codex(item.conversationId, path: hit.rollout, db: history)
+                    : transcript.antigravity(item.conversationId)
+                guard let question = turns.first?["text"] else { return nil }
+                var entry = hit
+                entry.candidate.lastUserQuestion = question
+                return entry
+            }
+        }
+    }
+
+    func scope() throws -> RouterScope {
+        if let stored = try RouterScope.read(profile) { return stored }
+        return try RouterCatalog(profile: profile).scope
     }
 
     package func search(query: String, client: String = "", limit: Int = 6) throws -> [[String: String]] {
@@ -47,7 +78,8 @@ package struct ContextProbe: Sendable {
         let request = Request.match(term, min(20, max(1, limit)))
         let clients = [WorkClient.antigravity, .codex].filter { client.isEmpty || $0.rawValue == client }
         guard !clients.isEmpty else { throw Problem("请选择 Antigravity 或 Codex。") }
-        return clients.flatMap { rows($0, request) }
+        let scope = try scope()
+        return clients.flatMap { rows($0, request, scope: scope) }
             .sorted { $0.candidate.updatedAt > $1.candidate.updatedAt }
             .prefix(request.limit)
             .map {
@@ -57,9 +89,25 @@ package struct ContextProbe: Sendable {
             }
     }
 
+    package func searchRooms(query: String, client: String = "", limit: Int = 6) async throws -> [[String: String]] {
+        let snapshot = await ContextSnapshot.capture(profile: profile)
+        let candidates = snapshot.candidates.filter { client.isEmpty || $0.client.rawValue == client }
+        let count = min(20, max(1, limit))
+        let rooms = try RouterMap(profile: profile).matches(query, candidates: candidates, limit: count)
+        return rooms.map { $0.record(profile: profile) }
+    }
+
+    package func scopedWork() throws -> (WorkItem) -> WorkItem? {
+        let catalog = try RouterCatalog(profile: profile)
+        return { task in
+            let events = task.events.filter { catalog.contains($0.source) }
+            return events.count == task.events.count ? task : WorkItem(events)
+        }
+    }
+
     package func messages(client: String, conversationId: String, lastN: Int = 6) throws -> [[String: String]] {
         guard !conversationId.isEmpty, let client = WorkClient(rawValue: client),
-              let thread = rows(client, .one(conversationId)).first else { throw Problem("找不到这条桌面对话。") }
+              let thread = rows(client, .one(conversationId), scope: try scope()).first else { throw Problem("找不到这条桌面对话。") }
         let count = min(max(1, lastN), 12)
         if client == .antigravity { return transcript.antigravity(conversationId, lastN: count) }
         return withHistory { transcript.codex(conversationId, path: thread.rollout, db: $0, lastN: count) }
@@ -92,10 +140,10 @@ private extension ContextProbe {
         }
     }
 
-    func folders(_ client: WorkClient, _ projects: [Project], _ request: Request) -> [Hit] {
+    func folders(_ client: WorkClient, _ projects: [Project], _ request: Request, _ scope: RouterScope?) -> [Hit] {
         if request.id != nil { return [] }
         return projects.compactMap { item in
-            guard !item.sidecar, !item.path.isEmpty else { return nil }
+            guard !item.sidecar, !item.path.isEmpty, scope?.allows(client, item.path) != false else { return nil }
             if let q = request.keyword, !item.path.localizedCaseInsensitiveContains(q),
                !item.name.localizedCaseInsensitiveContains(q) { return nil }
             return Hit(candidate: RouterCandidate(client: client, folderPath: item.path, projectId: item.id,
@@ -103,10 +151,10 @@ private extension ContextProbe {
         }
     }
 
-    func antigravity(_ request: Request) -> [Hit] {
+    func antigravity(_ request: Request, _ scope: RouterScope?) -> [Hit] {
         let projects = projects()
         let file = profile.appending(path: ".gemini/antigravity/conversation_summaries.db")
-        var result = [Hit]()
+        var result = [Hit](), seen = [String: Bool]()
         if file.exists {
             try? Database.readSQLite(.file(file)) { db in
                 func fetch(_ match: String?) throws {
@@ -119,14 +167,14 @@ private extension ContextProbe {
                     }
                     var sql = """
                         SELECT c.conversation_id, c.project_id, c.workspace_uris, c.title,
-                               unixepoch(c.last_modified_time) AS updated\(projection)
+                               round(unixepoch(c.last_modified_time,'subsec') * 1000) AS updated\(projection)
                         FROM conversation_summaries c \(join)
                         WHERE c.parent_conversation_id = '' AND c.nesting_depth = 0 AND c.killed = 0
                         AND coalesce(c.source,'') != 'CORTEX_TRAJECTORY_SOURCE_CLI' AND c.project_id != 'default-cli-project'
-                        \(filter) ORDER BY c.last_modified_time DESC LIMIT \(request.limit * 2)
+                        \(filter) ORDER BY c.last_modified_time DESC
                         """
                     if match != nil {
-                        // Generate excerpts only for the newest hits, not every matching text chunk.
+                        // Apply the client scope before counting hits. Disabled folders must not consume the result budget.
                         sql = """
                             WITH hits AS MATERIALIZED (\(sql))
                             SELECT h.*, snippet(conversations_fts,-1,'','',' ',20)
@@ -137,17 +185,18 @@ private extension ContextProbe {
                     try db.query(sql, binding: match ?? request.keyword ?? request.id) { row in
                         let id = row.text(0), project = projects.first { $0.id == row.text(1) }
                         guard result.count < request.limit, !id.isEmpty, project?.sidecar != true,
-                              !result.contains(where: { $0.candidate.conversationId == id }) else { return }
+                              seen[id] == nil else { return }
                         let roots = try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8)) as? [String]
                         var path = Self.path(roots?.first ?? "")
                         if path.isEmpty { path = project?.path ?? "" }
-                        guard !path.isEmpty else { return }
+                        guard !path.isEmpty, scope?.allows(.antigravity, path) != false else { return }
+                        seen[id] = true
                         let title = ContextTranscript.title(row.text(3))
-                        let question = transcript.antigravity(id).first?["text"] ?? title
-                        guard !question.isEmpty else { return }
+                        let question = request.catalogOnly ? title : transcript.antigravity(id).first?["text"] ?? title
+                        guard request.catalogOnly || !question.isEmpty else { return }
                         let candidate = RouterCandidate(client: .antigravity, folderPath: path, projectId: row.text(1),
                                                         conversationId: id, lastUserQuestion: question,
-                                                        updatedAt: Date(timeIntervalSince1970: Double(row.number(4))), title: title)
+                                                        updatedAt: Date(timeIntervalSince1970: Double(row.number(4)) / 1000), title: title)
                         let snippet = match == nil ? "" : ContextTranscript.excerpt(row.text(6))
                         result.append(Hit(candidate: candidate, snippet: snippet))
                     }
@@ -159,7 +208,7 @@ private extension ContextProbe {
                 if result.count < request.limit { try fetch(nil) }
             }
         }
-        return result + folders(.antigravity, projects, request)
+        return result + folders(.antigravity, projects, request, scope)
     }
 
     func withHistory<T>(_ read: (Database?) -> T) -> T {
@@ -168,7 +217,7 @@ private extension ContextProbe {
         return read(nil)
     }
 
-    func codex(_ request: Request) -> [Hit] {
+    func codex(_ request: Request, _ scope: RouterScope?) -> [Hit] {
         let state = profile.appending(path: ".codex/state_5.sqlite")
         guard state.exists else { return [] }
         var projects = [Project](), result = [Hit]()
@@ -186,29 +235,32 @@ private extension ContextProbe {
                     "instr(lower(\($0)),lower(?1))>0"
                 }.joined(separator: " OR ") + ")"
             }
-            withHistory { history in
+            func fetch(_ history: Database?) {
                 // Match the partial index verbatim, then exclude CLI sessions before ranking.
                 try? db.query("""
-                    SELECT id, updated_at_ms, cwd, coalesce(nullif(name,''),title), rollout_path
+                    SELECT id, updated_at_ms, cwd, coalesce(nullif(name,''),title), rollout_path, first_user_message
                     FROM threads WHERE archived = 0 AND preview <> '' AND attached_thread_parent_id IS NULL
                     AND source IN ('cli','vscode','{"custom":"atlas"}','{"custom":"chatgpt"}')
                     AND source <> 'cli'
                     AND coalesce(thread_source,'') NOT IN ('subagent','guardian_review')
-                    \(filter) ORDER BY updated_at_ms DESC, id DESC LIMIT \(request.limit)
+                    \(filter) ORDER BY updated_at_ms DESC, id DESC
                     """, binding: request.keyword ?? request.id) { row in
                     let id = row.text(0), path = Self.path(row.text(2)), file = row.text(4)
-                    guard !id.isEmpty, !path.isEmpty else { return }
+                    guard !id.isEmpty, !path.isEmpty, result.count < request.limit,
+                          scope?.allows(.codex, path) != false else { return }
                     let project = projects.first { $0.path == path }
                     let title = ContextTranscript.title(row.text(3))
-                    let question = transcript.codex(id, path: file, db: history).first?["text"] ?? title
-                    guard !question.isEmpty else { return }
+                    let label = title.isEmpty ? ContextTranscript.title(row.text(5)) : title
+                    let question = request.catalogOnly ? label : transcript.codex(id, path: file, db: history).first?["text"] ?? label
+                    guard request.catalogOnly || !question.isEmpty else { return }
                     let candidate = RouterCandidate(client: .codex, folderPath: path, projectId: project?.id ?? "",
                                                     conversationId: id, lastUserQuestion: question,
                                                     updatedAt: Date(timeIntervalSince1970: Double(row.number(1)) / 1000), title: title)
                     result.append(Hit(candidate: candidate, rollout: file))
                 }
             }
+            if request.catalogOnly { fetch(nil) } else { withHistory(fetch) }
         }
-        return result + folders(.codex, projects, request)
+        return result + folders(.codex, projects, request, scope)
     }
 }

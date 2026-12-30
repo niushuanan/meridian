@@ -31,39 +31,4 @@ enum TranscriptSanitizer {
         default: return "，！？：；（）“”‘’".contains(character)
         }
     }
-
-    static func mixed(_ text: String) -> Bool {
-        var alternations = 0
-        var last: Bool?
-        for ch in text where ch.isLetter {
-            let cjk = isCJK(ch)
-            if let last, last != cjk { alternations += 1 }
-            if alternations >= 4 { return true }
-            last = cjk
-        }
-        return false
-    }
-}
-
-struct VoiceTranscript {
-    private(set) var text = ""
-    private var confidence = 0.0
-    var failed = false
-    var needsAudio: Bool {
-        failed || text.isEmpty || confidence < 0.65 || TranscriptSanitizer.mixed(text)
-    }
-
-    @discardableResult
-    mutating func accept(_ raw: String, confidence: Double, final: Bool) -> Bool {
-        let next = TranscriptSanitizer.clean(raw)
-        guard !next.isEmpty else {
-            if final { failed = true }
-            return false
-        }
-        guard final || next.count * 2 >= text.count else { return false }
-        self.confidence = confidence
-        guard text != next else { return false }
-        text = next
-        return true
-    }
 }

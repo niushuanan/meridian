@@ -3,20 +3,40 @@ import Instrument
 import WorkbenchCore
 
 extension AgentState {
+    func scopeChanged() {
+        snapshot?.cancel()
+        snapshot = nil
+        guard !locked else { return }
+        stopLocating()
+        plan = nil
+        expanded = false
+        let current = target
+        candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
+        selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
+        if current != target {
+            pinned = false
+            clearSuggestion()
+            reconcilePreset()
+        }
+        if stage == .composing, !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
+    }
+
     func beginSnapshot() -> Task<ContextSnapshot, Never> {
         if let snapshot { return snapshot }
         let clean = attachments.isEmpty && !savingFiles
-        let job = Task { [profile, store] in
+        let job = Task { [profile, store, routing] in
             guard let profile else { return ContextSnapshot(candidates: []) }
             if clean, let store { Task.detached(priority: .utility) { store.prune() } }
-            return await ContextSnapshot.capture(profile: profile)
+            let result = await ContextSnapshot.capture(profile: profile)
+            if !Task.isCancelled, !routing.presented { routing.overview.scope = result.scope }
+            return result
         }
         snapshot = job
         return job
     }
 
     enum RouteInput {
-        case snapshot, edit, request(Data?)
+        case snapshot, edit, request(VoiceAudio?)
     }
 
     func clearSuggestion() {
@@ -73,22 +93,23 @@ extension AgentState {
             }
             let snapshot = await source.value
             guard !Task.isCancelled, !pinned else { return }
-            let wav: Data?
+            let audio: VoiceAudio?
             switch input {
-            case .request(let audio): wav = audio
+            case .request(let clip): audio = clip
             case .snapshot, .edit:
-                candidates = snapshot.fallback(for: text)
-                selected = 0
-                // A provisional folder must not discard a manual choice before the router replies.
+                if target == nil {
+                    candidates = snapshot.fallback(for: text)
+                    selected = 0
+                }
                 guard case .edit = input, router != nil,
                       text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else {
                     reconcilePreset()
                     return
                 }
+                routeBusy = !expanded
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
                 guard !pinned, prompt == text else { return }
-                routeBusy = !expanded
-                wav = nil
+                audio = nil
             }
             guard let router else {
                 candidates = snapshot.fallback(for: text)
@@ -96,15 +117,29 @@ extension AgentState {
                 reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, wav: wav, presets: presets)
+            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets)
             guard !Task.isCancelled, !pinned else { return }
-            candidates = plan.candidates
-            title = plan.title
-            mode = plan.mode
-            selected = 0
-            if !presetPinned { selectedPresetID = plan.presetId }
-            reconcilePreset()
-            pose = .bubblePop(.route)
+            if case .edit = input, expanded { return }
+            guard audio != nil else { suggest(plan); return }
+            if plan.matched { suggest(plan) }
+            await polishing?.value
+            guard !Task.isCancelled, !pinned, !expanded else { return }
+            let reviewed = await router.review(plan, transcript: prompt, snapshot: snapshot)
+            guard !Task.isCancelled, !pinned, !expanded else { return }
+            if plan.matched { self.plan = reviewed }
+            else { suggest(reviewed) }
         }
+    }
+
+    private func suggest(_ plan: RoutePlan) {
+        self.plan = plan
+        let changed = target != plan.candidates.first
+        candidates = plan.candidates
+        title = plan.title
+        mode = plan.mode
+        selected = 0
+        if !presetPinned { selectedPresetID = plan.presetId }
+        reconcilePreset()
+        if changed { pose = .bubblePop(.route) }
     }
 }

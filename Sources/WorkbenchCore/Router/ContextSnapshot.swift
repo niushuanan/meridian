@@ -3,55 +3,65 @@ import Instrument
 
 package struct ContextSnapshot: Sendable {
     package let candidates: [RouterCandidate]
-    private let profile: URL
-    private let tasks: [[String: String]]
-    private let board: [[String: String]]
+    let profile: URL
+    let index: RoutingIndex
+    package let contextualStrings: [String]
+    package let scope: RouterScope
 
     package init(candidates: [RouterCandidate], profile: URL = home,
-                 tasks: [[String: String]] = [], board: [[String: String]] = []) {
+                 tasks: [[String: String]] = [], board: [[String: String]] = [],
+                 scope: RouterScope = .init(), mapVersion: Int64 = 0, corrections: [String] = []) {
+        self.scope = scope
         self.candidates = candidates
         self.profile = profile.standardizedFileURL
-        self.tasks = tasks
-        self.board = board
+        index = RoutingIndex(candidates, profile: profile, scope: scope, version: mapVersion, tasks: tasks, board: board)
+        var terms = [String]()
+        func add(_ term: String) {
+            guard (1...60).contains(term.count), !term.contains("〔已隐藏〕"), Evidence.redact(term) == term,
+                  !terms.contains(term) else { return }
+            terms.append(term)
+        }
+        for folder in index.folders { add(folder.name); add(folder.alias) }
+        for word in corrections { add(word) }
+        for row in candidates where row.active && terms.count < 256 {
+            for term in row.summary?.keywords.reversed() ?? [] { add(term) }
+        }
+        contextualStrings = terms
     }
 
     package static func capture(profile: URL = home) async -> Self {
-        let source = ContextProbe(profile: profile)
-        async let ag = source.rows(.antigravity, .recent)
-        async let codex = source.rows(.codex, .recent)
-        async let work = activeTasks(profile)
-        async let board = coordination(profile)
-        let tasks = await work
-        var rows = await (ag + codex).map(\.candidate)
-        for i in rows.indices where !rows[i].isNew {
-            rows[i].meridianTaskId = tasks.first { $0["conversationId"] == rows[i].conversationId }?["id"] ?? ""
+        guard let catalog = try? RouterCatalog(profile: profile) else { return Self(candidates: [], profile: profile) }
+        let map = (try? RouterMap(profile: profile).read(catalog.scope)) ?? .init()
+        var rows = catalog.hits.map(\.candidate)
+        var available = [String: Bool]()
+        for item in rows where !item.isNew { available[item.key] = true }
+        let tasks = activeTasks(profile).filter {
+            available[($0["client"] ?? "") + ":" + ($0["conversationId"] ?? "")] == true
         }
-        rows.sort { $0.updatedAt > $1.updatedAt }
-        return await Self(candidates: rows, profile: profile, tasks: tasks, board: board)
-    }
-
-    package var modelInput: String {
-        let data: [String: Any] = ["candidates": candidates.map { $0.record(profile: profile) },
-                                   "activeTasks": tasks, "coordination": board]
-        guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: [.withoutEscapingSlashes]) else { return "{}" }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    package var contextualStrings: [String] {
-        var terms = [String]()
-        func add(_ text: String) {
-            guard (2...48).contains(text.count), terms.count < 40, !terms.contains(text), !text.contains("〔已隐藏〕") else { return }
-            terms.append(text)
-        }
-        for row in candidates { add(row.folderName) }
-        for item in tasks { add(item["project"] ?? "") }
-        for text in tasks.compactMap({ $0["title"] }) + candidates.map(\.lastUserQuestion) where terms.count < 40 {
-            text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { word, _, _, stop in
-                if let word { add(word) }
-                if terms.count == 40 { stop = true }
+        let board = coordination(profile).filter { item in
+            ["thread_id", "owner", "holder"].contains { field in
+                guard let id = item[field] else { return false }
+                return RouterScope.clients.contains { available[$0.rawValue + ":" + id] == true }
             }
         }
-        return terms
+        for i in rows.indices {
+            rows[i].alias = catalog.scope.alias(rows[i])
+            guard !rows[i].isNew else { continue }
+            let id = rows[i].conversationId, client = rows[i].client.rawValue
+            rows[i].meridianTaskId = tasks.first { $0["conversationId"] == id && $0["client"] == client }?["id"] ?? ""
+            if let record = map.records[rows[i].key], record.path == rows[i].folderPath {
+                rows[i].summary = record.summary
+            }
+        }
+        rows.sort { $0.updatedAt > $1.updatedAt }
+        let corrections = (try? RouterVocabulary(profile: profile).read()) ?? []
+        return Self(candidates: rows, profile: profile, tasks: tasks, board: board, scope: catalog.scope,
+                    mapVersion: map.version, corrections: corrections)
+    }
+
+    func hints(for text: String) -> [RouterCandidate] {
+        guard !text.isEmpty else { return [] }
+        return (try? RouterMap(profile: profile).matches(text, candidates: candidates, limit: 4)) ?? []
     }
 
     package func resolve(client: WorkClient, conversationId: String, projectId: String = "",
@@ -65,16 +75,18 @@ package struct ContextSnapshot: Sendable {
             }
         }
         if let known = candidates.first(where: { $0.client == client && $0.conversationId == conversationId }) { return known }
-        guard var item = ContextProbe(profile: profile).rows(client, .one(conversationId)).first?.candidate else { return nil }
-        item.meridianTaskId = tasks.first { $0["conversationId"] == conversationId }?["id"] ?? ""
+        let probe = ContextProbe(profile: profile)
+        guard let allowed = try? probe.scope(),
+              var item = probe.rows(client, .one(conversationId), scope: allowed).first?.candidate else { return nil }
+        item.meridianTaskId = index.tasks.first { $0["conversationId"] == conversationId && $0["client"] == client.rawValue }?["id"] ?? ""
         return item
     }
 
-    package func fallback(for text: String) -> [RouterCandidate] {
+    package func fallback(for text: String, hints: [RouterCandidate] = []) -> [RouterCandidate] {
         let codex = text.localizedCaseInsensitiveContains(WorkClient.codex.name)
         let preferred: WorkClient = codex ? .codex : .antigravity
         func mentions(_ value: String) -> Bool { !value.isEmpty && text.localizedCaseInsensitiveContains(value) }
-        let matches = candidates.filter { mentions($0.folderName) || mentions($0.title) }
+        let matches = candidates.filter { mentions($0.folderName) || mentions($0.alias) || mentions($0.title) }
         let siblings = candidates.filter { row in
             row.client == preferred && matches.contains { $0.folderPath == row.folderPath }
         }
@@ -85,6 +97,7 @@ package struct ContextSnapshot: Sendable {
         }
         add(candidates.first { mentions($0.conversationId) })
         add(pool.first { $0.client == preferred && mentions($0.meridianTaskId) })
+        for hit in hints where !codex || hit.client == preferred { add(hit) }
         let recent = pool.first { $0.client == preferred } ?? pool.first
         add(recent)
         if let recent {
@@ -99,17 +112,18 @@ private extension ContextSnapshot {
     static func activeTasks(_ profile: URL) -> [[String: String]] {
         let file = FactoryLedger(root: profile.appending(path: "Library/Application Support/BigBrother")).file
         guard file.exists else { return [] }
-        // Keep every participant in a live handoff, using only the current state of the card.
+        // Keep each participant's latest note without copying another client's conversation into the scope.
         return (try? Database.readSQLite(.file(file)) { db in
             var tasks = [[String: String]]()
             try db.query("""
                 WITH ends AS (SELECT max(seq) AS last FROM events GROUP BY task)
-                SELECT e.task, e.project, h.conversation, e.state, e.body
+                SELECT e.task, h.project, h.conversation, e.state, h.body,
+                       json_extract(h.body, '$.source.client') AS client, max(h.seq)
                 FROM ends JOIN events e ON e.seq = ends.last JOIN events h ON h.task = e.task
-                WHERE e.state != 'done' GROUP BY e.task, h.conversation ORDER BY e.seq DESC
+                WHERE e.state != 'done' GROUP BY e.task, h.conversation, 6 ORDER BY e.seq DESC
                 """) { row in
                 let body = object(Data(row.text(4).utf8)) ?? [:]
-                tasks.append(["id": row.text(0), "project": Evidence.redact(row.text(1)), "conversationId": row.text(2),
+                tasks.append(["id": row.text(0), "project": Evidence.redact(row.text(1)), "conversationId": row.text(2), "client": row.text(5),
                               "state": row.text(3), "title": Evidence.redact(body.text("title")), "stage": body.text("stage"),
                               "note": String(Evidence.redact(body.text("note")).prefix(96))])
             }

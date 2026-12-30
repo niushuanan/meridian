@@ -9,6 +9,10 @@ extension Core {
         let sample = ContextFixture()
         defer { try? FileManager.default.removeItem(at: sample.profile) }
         try sample.prepare()
+        let target = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: sample.codex)
+        let summary = ConversationSummary(originAnchor: "出库扫码", milestones: ["接入重连"], currentFocus: "盘点", keywords: ["Scanner"])
+        let record = SummaryRecord(target, alias: "", summary: summary, cursor: .init())
+        try RouterMap(profile: sample.profile).save(record, replacing: nil)
         try runMCP(binary: binary, root: sample.profile, forbidden: forbidden, archivedID: archivedID, router: sample)
     }
 
@@ -66,17 +70,54 @@ extension Core {
             equal(process.terminationStatus, 0)
         }
         if let router {
-            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context", "meridian_work_list"])
+            equal(tools?.map { $0.text("name") }.sorted(), ["meridian_read_transcript", "meridian_search_context",
+                  "meridian_search_rooms", "meridian_work_inspect", "meridian_work_list"])
             equal(tools?.allSatisfy { ($0["annotations"] as? Row)?["readOnlyHint"] as? Bool == true }, true)
             let hits = try call("search_context", ["query": "Scanner"])["candidates"] as? [Row]
             equal(hits?.first?.text("conversationId"), router.ag)
             let messages = try call("read_transcript", ["client": "codex", "conversationId": router.codex])["messages"] as? [Row]
             equal(messages?.last?.text("text"), "已调整")
             equal((try call("work_list")["tasks"] as? [Row])?.first?.text("id"), "ongoing")
+            let found = try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row]
+            equal(found?.first?.text("summary").contains("接入重连"), true)
+            let scope = RouterScope(folders: [.init(.antigravity, path: router.folder.path)])
+            try scope.save(profile: root)
+            equal((try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row])?.count, 0)
+            let tasks = try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row]
+            equal((tasks?.first?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
+            try call("work_inspect", ["id": "earlier"], fails: true)
+            let ledger = FactoryLedger(root: root.appending(path: "Library/Application Support/BigBrother"))
+            var update = WorkUpdate()
+            update.id = "ongoing"
+            update.client = .codex
+            update.conversation = router.codex
+            update.note = "范围外的接力进展"
+            update.state = .blocked
+            update.progress = 70
+            try ledger.append(update)
+            equal((try call("work_list", ["state": "working"])["tasks"] as? [Row])?.count, 0)
+            let blocked = try call("work_list", ["state": "blocked"])["tasks"] as? [Row]
+            equal(blocked?.first?.text("state"), "blocked")
+            equal(blocked?.first?.number("progress"), 70)
+            update.state = .done
+            try ledger.append(update, closing: true)
+            equal((try call("work_list")["tasks"] as? [Row])?.count, 0)
+            let done = try call("work_list", ["state": "done"])["tasks"] as? [Row]
+            equal(done?.map { $0.text("id") }, ["ongoing"])
+            equal(done?.first?.text("state"), "done")
+            let delivered = try call("work_list", ["stage": "08"])["tasks"] as? [Row]
+            equal(delivered?.map { $0.text("id") }, ["ongoing"])
+            equal(delivered?.first?.text("stage"), "delivered")
+            let closed = (try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row])?.first
+            equal(closed?.text("state"), "done")
+            equal(closed?.number("progress"), 100)
+            equal(closed?.text("note"), tasks?.first?.text("note"))
+            equal((closed?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
+            equal((closed?["steps"] as? [Row])?.map { $0.text("client") }, ["antigravity"])
             let rejected = try frame("tools/call", ["name": "meridian_codex_relay", "arguments": ["action": "new"]])
             equal((rejected["error"] as? Row)?.number("code"), -32602)
             try finish()
-            print("PASS Router MCP · only 3 read-only probes, no relay or account operations")
+            print("PASS Router MCP · five scoped read-only probes, cross-client status, no relay or account operations")
             return
         }
         equal(tools?.count, 10)

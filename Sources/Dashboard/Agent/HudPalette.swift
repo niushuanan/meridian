@@ -76,30 +76,18 @@ struct HudSurface: ViewModifier {
     var edge = HudPalette.rim
     var busy = false
     var active = false
-    @State private var glint = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    var poster: Double?
 
     func body(content: Content) -> some View {
-        // Match the panel's circular hit path, including the full semicircles on a short capsule.
         let outline = RoundedRectangle(cornerRadius: radius, style: .circular)
         content
             .background(fill, in: outline)
             .overlay {
-                outline.strokeBorder(active ? HudPalette.accent.opacity(0.7) : glint ? HudPalette.soft.opacity(0.48) : edge,
-                                     lineWidth: active ? 1 : Theme.pixel)
-                    .animation(reduced ? nil : .easeOut(duration: glint ? 0.06 : 0.42), value: glint)
+                outline.strokeBorder(active ? HudPalette.accent.opacity(0.7) : edge, lineWidth: active ? 1 : Theme.pixel)
                     .allowsHitTesting(false)
+                if busy { CapsuleSheen(poster: poster).clipShape(outline) }
             }
             .background { if floating { HudFootprint(radius: radius) } }
-            .scaleEffect(reduced ? 1 : busy ? 0.965 : glint ? 1.018 : 1)
-            .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.38), value: glint)
-            .task(id: glint) {
-                if !busy && glint {
-                    do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
-                    glint = false
-                }
-            }
-            .onChange(of: busy) { _, loading in if !loading { glint = true } }
     }
 }
 
@@ -118,27 +106,10 @@ struct EdgeFade: ViewModifier {
 
 struct VoicePulse: View {
     let state: AgentState
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
     var body: some View {
         Button(action: state.stopListening) {
             HStack(spacing: 10) {
-                TimelineView(.animation(minimumInterval: 1 / 60, paused: reduced || state.poster != nil)) { tick in
-                    let time = state.poster ?? (reduced ? 0 : tick.date.timeIntervalSinceReferenceDate)
-                    let energy = state.rms
-                    Canvas { ctx, size in
-                        let gradient = Gradient(colors: [HudPalette.soft, HudPalette.accent])
-                        let paint = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero,
-                                                                          endPoint: CGPoint(x: 0, y: size.height))
-                        for i in 0..<5 {
-                            let weight = [0.34, 0.78, 1.0, 0.73, 0.43][i]
-                            let wave = 0.5 + 0.5 * sin(time * (3 + energy * 8) + Double(i) * 1.3)
-                            let h = 4 + min(12, 2.4 * wave + weight * energy * (11 + 5 * wave))
-                            let rect = CGRect(x: 0.6 + Double(i) * 5.6, y: (size.height - h) / 2, width: 2.4, height: h)
-                            ctx.fill(Path(roundedRect: rect, cornerRadius: 1.2), with: paint)
-                        }
-                    }.frame(width: 26, height: 18)
-                }
+                VoiceBars(state: state, listening: true)
                 Text("正在聆听").ui(13, .medium, HudPalette.primary).tracking(0.1)
             }
             .frame(width: state.floating ? 148 : 162, height: state.floating ? 40 : 44)
@@ -154,28 +125,5 @@ struct VoicePulse: View {
                 .offset(y: 26)
             }
         }
-    }
-}
-
-struct BusyLine: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var spin = false
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Canvas { ctx, size in
-                var arc = Path()
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                arc.addArc(center: center, radius: 6, startAngle: .zero, endAngle: .degrees(200), clockwise: false)
-                let glow = Gradient(colors: [HudPalette.accent.opacity(0.1), HudPalette.soft, HudPalette.accent])
-                ctx.stroke(arc, with: .conicGradient(glow, center: center), style: .init(lineWidth: 1.5, lineCap: .round))
-            }
-            .frame(width: 14, height: 14).rotationEffect(.degrees(spin ? 360 : 0))
-            Text(text).ui(12.5, .medium, HudPalette.muted)
-            Spacer()
-            Capsule().fill(Color.white.opacity(spin ? 0.12 : 0.06)).frame(width: 44, height: 6)
-        }
-        .onAppear { if !reduced { withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) { spin = true } } }
     }
 }

@@ -20,10 +20,11 @@ enum AgentFixture {
 
     private static let source = #"""
     #!/usr/bin/python3 -B
-    import json, sys, os
+    import base64, json, sys, os
     assert sys.argv[1:] == ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
     sessions, prompts = {}, {}
     stopped = retry = peer = None
+    incomplete = True
     last = 0
 
     def emit(**fields):
@@ -70,8 +71,11 @@ enum AgentFixture {
             last += 1
             sid = str(last)
             role = "polish" if not p["mcpServers"] else ("route" if p["mcpServers"][0]["args"] == ["mcp","--router"] else "command")
-            assert p["_meta"]["antigravity"]["systemPrompt"]["append"]
-            sessions[sid] = dict(role=role, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
+            prefix = p["_meta"]["antigravity"]["systemPrompt"]["append"]
+            assert prefix
+            if role == "route" and "对话索引" in prefix or role == "polish" and "术语表" in prefix:
+                with open("prefixes","a") as out: print(json.dumps([role,sid,prefix],ensure_ascii=False),file=out)
+            sessions[sid] = dict(role=role, prefix=prefix, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
             answer(i, sessionId=sid, configOptions=options(sid))
         elif method == "session/set_config_option":
             assert p["configId"] in sessions[sid]["values"]
@@ -83,22 +87,54 @@ enum AgentFixture {
             assert cfg["mode"] == "default"
             prompts[sid] = i
             text = p["prompt"][0]["text"]
+            if role == "route" and "本地检索线索" in text:
+                with open("turns","a") as out: print(json.dumps([sid,text],ensure_ascii=False),file=out)
+            if role == "polish" and text.startswith("旧摘要\n"):
+                assert cfg["model"] == "gemini-helium" and cfg["thought_level"] == "xhigh"
+                prior, recent = text.split("\n新增问答\n")
+                old = json.loads(prior.split("\n")[1])
+                with open("summaries","a") as out:
+                    print(json.dumps(json.loads(recent),ensure_ascii=False,sort_keys=True),file=out)
+                if incomplete and "追加检查" in recent:
+                    incomplete = False
+                    chunk(sid, '{"current_focus":"缺少其余字段"}')
+                    answer(prompts.pop(sid),stopReason="end_turn")
+                    continue
+                chunk(sid, json.dumps(dict(origin_anchor="其他" if old else "追踪进展",
+                                            milestones=["完成复测" if old else "确认范围"],
+                                            current_focus="已完成" if old else "排查中", keywords=["Scanner"])))
+                answer(prompts.pop(sid),stopReason="end_turn")
+                continue
+            if role == "route" and text == "verify":
+                sessions[sid]["checking"] = True
+                challenge(sid, "call_mcp_tool", dict(ServerName="meridian", ToolName="meridian_search_rooms",
+                                                      Arguments=dict(query="盘点")))
+                continue
             if role == "route" and text == "parallel":
                 peer = sid
                 chunk(peer, "still ")
                 continue
             if role == "route" and len(p["prompt"]) == 1 and "改动测试" in text:
                 with open("routes","a") as out: print(text.splitlines()[-1], file=out)
-                item = dict(rank=1, client="antigravity", action="send", conversationId="c2")
-                chunk(sid, json.dumps(dict(candidates=[item], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                item = dict(rank=1, client="antigravity", action="send", conversationId="c2", confidence=.96,
+                            reason="指定了库存盘点", evidenceTier="explicit_target",intentRisk="read_or_discuss")
+                other = dict(rank=2, client="antigravity", action="send", conversationId="c1", confidence=.21,
+                             reason="主题相似",evidenceTier="weak_guess",intentRisk="normal_edit")
+                chunk(sid, json.dumps(dict(candidates=[item,other], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
                 answer(prompts.pop(sid), stopReason="end_turn")
                 continue
             if role == "route" and text.endswith("匹配排班任务"):
-                options_json = json.loads(text.split("可用预设\n")[1].splitlines()[0])
-                assert [p["id"] for p in options_json] == ["weekly"]
-                assert options_json[0]["hint"] == "按周整理排班" and "只在发送时追加" not in text
-                items = [dict(rank=1,client="antigravity",action="send",conversationId="c2",topic="门店排班按周导出重构"),
-                         dict(rank=2,client="antigravity",action="new",projectId="p",topic="  排班汇总导出页面表头在紧凑模式下的留白  "),
+                prefix = sessions[sid]["prefix"]
+                options_json = json.loads(prefix.split("可用预设\n")[1].splitlines()[0])
+                assert [option["id"] for option in options_json] == ["weekly"]
+                assert options_json[0]["hint"] == "按周整理排班" and "可用预设" not in text
+                assert "只在发送时追加" not in prefix + text
+                if text.endswith("原音匹配排班任务"):
+                    assert p["prompt"][1]["mimeType"] == "audio/mp4"
+                items = [dict(rank=1,client="antigravity",action="send",conversationId="c2",topic="门店排班按周导出重构",
+                              confidence=.97, evidenceTier="explicit_target", intentRisk="read_or_discuss"),
+                         dict(rank=2,client="antigravity",action="new",projectId="p",confidence=.21,
+                              topic="  排班汇总导出页面表头在紧凑模式下的留白  "),
                          dict(rank=3,client="antigravity",action="send",conversationId="c1",topic="跟进排班数据核对")]
                 chunk(sid, json.dumps(dict(candidates=items, recommendedPresetId="weekly")))
                 answer(prompts.pop(sid), stopReason="end_turn")
@@ -115,7 +151,7 @@ enum AgentFixture {
             if "timeout" in text: continue
             if "invalid" in text:
                 chunk(sid,"{}")
-                answer(i,stopReason="end_turn")
+                answer(prompts.pop(sid),stopReason="end_turn")
                 continue
             if role == "command" and text == "reject":
                 sessions[sid]["role"] = "reject"
@@ -127,8 +163,18 @@ enum AgentFixture {
                 continue
             assert cfg["thought_level"] == "low"
             assert cfg["model"] == ("gemini-4-hydrogen" if role=="route" else "gemini-helium")
-            assert p["prompt"][1] == dict(type="audio",data="UklGRg==",mimeType="audio/wav")
+            audio = p["prompt"][1]
+            assert audio["type"] == "audio" and audio["mimeType"] == "audio/mp4"
+            payload = base64.b64decode(audio["data"])
+            if role == "polish" and payload == b"partial":
+                chunk(sid,"只写了半句")
+                answer(prompts.pop(sid),stopReason="max_tokens")
+                continue
+            assert payload[4:8] == b"ftyp"
+            sessions[sid]["audio"] = audio
             if len(prompts) == 2:
+                first, second = [sessions[key] for key in prompts]
+                assert first["audio"] == second["audio"] and first["role"] != second["role"]
                 for key in list(prompts): challenge(key,"write_file",dict(TargetFile="test"))
         elif method is None:
             sid = i[4:]
@@ -144,6 +190,13 @@ enum AgentFixture {
                     stopped = retry = peer = None
                 continue
             role = sessions[sid]["role"]
+            if sessions[sid].pop("checking", False):
+                assert req["result"]["outcome"] == {"outcome":"selected","optionId":"yes-"+sid}
+                import time
+                time.sleep(.45)
+                chunk(sid,"checked")
+                answer(prompts.pop(sid),stopReason="end_turn")
+                continue
             prefix = "yes-" if role == "command" else "no-"
             assert req["result"]["outcome"] == {"outcome":"selected","optionId":prefix+sid}
             update(sid,"tool_call_update",toolCallId="op-"+sid,status="in_progress")

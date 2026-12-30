@@ -164,6 +164,7 @@ import MenuPanel
     func navigate(_ target: Page, id: String = "") {
         delivery.cancelFinish()
         if commands.visible { commands.close() }
+        if target != .agent && agent.routing.presented { agent.routing.close() }
         if target != .token && token.filtersOpen { token.filtersOpen = false }
         if target != .accounts { accounts.dismissPrompt() }
         if target != .memory { memory.cancelConfirmation() }
@@ -237,6 +238,7 @@ import MenuPanel
 
     func handle(_ message: Message) {
         switch message.action {
+        case .routerSync: agent.routing.update()
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
             agent.handle(message.action, onPage: agentPageVisible)
         case .keyEnabled, .keyDisabled:
@@ -284,7 +286,17 @@ import MenuPanel
             if event.keyCode == 53 { memory.cancelConfirmation(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
-        if page == .agent, agentNameDraft == nil, !agent.floating, !commands.visible, agent.shortcut(event) { return true }
+        if page == .agent, agentNameDraft == nil, agent.routing.presented, !commands.visible {
+            if event.keyCode == 53 {
+                if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+                if agent.routing.editing != nil { agent.routing.finishAlias(save: false) }
+                else { agent.routing.close() }
+                return true
+            }
+            if !event.modifierFlags.contains(.command) { return false }
+        }
+        if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented,
+           !commands.visible, agent.shortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""

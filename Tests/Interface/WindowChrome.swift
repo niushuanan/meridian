@@ -106,8 +106,18 @@ extension InterfaceChecks {
         model.delivery.project = "Limix"
         try await clickTop("时间线")
         try await checkDrawer(window, model.delivery)
-        try await Capture.click(window, "expand-work-0")
-        try await Capture.click(window, "today-fold")
+        // The drawer and the card can still be moving after the standard capture delay.
+        for id in ["expand-work-0", "today-fold"] {
+            let deadline = ContinuousClock.now + .seconds(1)
+            while Capture.frame(window, "decision-drawer") != nil || Capture.frame(window, id) == nil {
+                guard ContinuousClock.now < deadline else {
+                    try await shot("timeline-" + id)
+                    throw Problem("Timeline control did not appear after transition: \(id)")
+                }
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            try await Capture.click(window, id)
+        }
         for collapsed in [true, false] {
             try await clickTop("sidebar-toggle")
             try require(model.sidebarCollapsed == collapsed && (Capture.frame(window, "broadcast-feed") != nil) == collapsed,

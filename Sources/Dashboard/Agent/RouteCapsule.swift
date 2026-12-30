@@ -53,31 +53,43 @@ private struct RouteCapsule: View {
 
     var body: some View {
         let height: CGFloat = state.floating ? 40 : 42
-        Button(action: state.showCandidates) {
+        let needsScope = state.target == nil && state.routing.count == 0 && !state.routing.overview.scope.folders.isEmpty
+        Button {
+            if needsScope && !state.floating && !state.routeBusy { state.routing.presented = true }
+            else { state.showCandidates() }
+        } label: {
             HStack(spacing: 8) {
-                if state.routeBusy {
-                    BusyLine(text: "正在定位目标对话")
+                if state.routeBusy && state.target == nil {
+                    CapsuleProgress(state: state)
                 } else {
                     if let row = state.target {
                         ClientMark(client: row.client)
                         RouteLabel(row: row, compact: false)
                     } else {
-                        Text("找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
+                        let tip = state.floating ? "请在助手页的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
+                        Text(needsScope ? tip : "找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
                         Spacer()
                     }
-                    Image(systemName: state.target == nil ? "arrow.clockwise" : "chevron.down")
-                        .ui(10, .semibold, HudPalette.muted).rotationEffect(.degrees(state.expanded ? 180 : 0))
-                        .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
+                    if state.routeBusy {
+                        MatchingArc(state: state, compact: true).accessibilityLabel("正在复核对话")
+                    } else {
+                        let emptyIcon = needsScope && !state.floating ? "folder" : "arrow.clockwise"
+                        Image(systemName: state.target == nil ? emptyIcon : "chevron.down")
+                            .ui(10, .semibold, HudPalette.muted).frame(width: 12)
+                            .rotationEffect(.degrees(state.expanded ? 180 : 0))
+                            .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
+                    }
                 }
             }
             .padding(.horizontal, 14).frame(height: height)
             .modifier(HudSurface(floating: state.floating, radius: height / 2,
-                                 fill: hovered ? HudPalette.hover : HudPalette.surface, busy: state.routeBusy))
+                                 fill: hovered ? HudPalette.hover : HudPalette.surface,
+                                 busy: state.routeBusy && state.target == nil, poster: state.poster))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
-        .accessibilityLabel(state.target?.displayLabel ?? "选择对话")
-        .help(state.target?.preview ?? "")
+        .help(state.target?.preview ?? "选择对话")
+        .accessibilityLabel(state.target?.displayLabel ?? (state.routeBusy ? "正在匹配对话" : "选择对话"))
         .onHover { hovered = $0 }
     }
 }
@@ -134,9 +146,19 @@ private struct CandidateRow: View {
         Button { state.select(index) } label: {
             HStack(alignment: .center, spacing: 10) {
                 ClientMark(client: item.client)
-                RouteLabel(row: item, compact: true)
-                if !item.isNew && item.updatedAt != .distantPast {
-                    Text(ago).ui(10.5, .regular, HudPalette.muted).fixedSize()
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        RouteLabel(row: item, compact: true)
+                        if !item.isNew && item.updatedAt != .distantPast {
+                            Text("·").ui(10.5, .regular, HudPalette.faint)
+                            Text(ago).ui(10.5, .regular, HudPalette.muted).fixedSize()
+                        }
+                    }
+                    let detail = item.summaryText
+                    if !item.isNew, !detail.isEmpty, detail != item.displayTopic, detail != item.lastUserQuestion {
+                        Text(detail).ui(11.5, .regular, HudPalette.muted)
+                            .lineLimit(1).modifier(EdgeFade()).frame(height: 16)
+                    }
                 }
                 if current { Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft) }
                 Text("\(index + 1)").ui(10.5, .medium, HudPalette.muted)

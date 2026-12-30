@@ -68,6 +68,9 @@ import WorkbenchCore
         switch name {
         case "meridian_work_list", "meridian_work_inspect", "meridian_digest":
             return try workRecords(name, args)
+        case "meridian_search_rooms":
+            return ["candidates": try await ContextProbe(profile: app.profile).searchRooms(
+                query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
         case "meridian_search_context":
             return ["candidates": try ContextProbe(profile: app.profile).search(
                 query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
@@ -114,16 +117,21 @@ import WorkbenchCore
             }
             items = try FactorySnapshot(app.ledger.histories()).summary(window, project: project)
         } else if name == "meridian_work_inspect" {
-            guard let task = try FactorySnapshot(app.ledger.histories()).tasks.first(where: { $0.id == args.text("id") }) else { throw Failure.missing }
-            items = [task]
+            let id = args.text("id")
+            var histories = try app.ledger.histories()
+            if router { histories = histories.filter { $0.first?.taskID == id } }
+            items = FactorySnapshot(histories).tasks.filter { $0.id == id }
         } else {
             items = try app.workList(project: project, state: args["state"] as? String,
                                      stage: args["stage"] as? String)
         }
-        let rows = items.map { item -> Record in
+        // Filter by the full task state before hiding events from out-of-scope conversations.
+        let visible: (WorkItem) -> WorkItem? = router ? try ContextProbe(profile: app.profile).scopedWork() : { $0 }
+        let rows = items.compactMap { task -> Record? in
+            guard let item = visible(task) else { return nil }
             var row: Record = ["id": item.id, "project": Output.safe(item.project), "title": Output.safe(item.title),
-                               "state": item.state.rawValue, "progress": item.latest.progress,
-                               "stage": item.latest.stage.rawValue, "stageLabel": item.latest.stage.label,
+                               "state": task.state.rawValue, "progress": task.latest.progress,
+                               "stage": task.latest.stage.rawValue, "stageLabel": task.latest.stage.label,
                                "note": Output.safe(item.latest.note), "ask": Output.safe(item.latest.ask),
                                "deliverable": Output.safe(item.deliverable)]
             if router {
@@ -141,10 +149,11 @@ import WorkbenchCore
                 row["steps"] = item.steps.map { ["step": Output.safe($0.name), "client": $0.source.client.rawValue,
                                                   "stage": $0.stage.rawValue, "stageLabel": $0.stage.label,
                                                   "outcome": $0.outcome.rawValue, "note": Output.safe($0.note),
-                                                  "media": $0.media.map(\.safeRecord)] }
+                                                  "media": router ? [] : $0.media.map(\.safeRecord)] }
             }
             return row
         }
+        if name == "meridian_work_inspect" && rows.isEmpty { throw Failure.missing }
         return ["tasks": rows]
     }
 }

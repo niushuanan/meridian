@@ -13,17 +13,20 @@ struct InsetSeg<Separator: View>: View {
     let items: [String]
     @Binding var selected: Int
     let counts: [Int?]
+    let brands: [BrandLogos?]
     let compact: Bool
     let itemWidth: CGFloat?
     let separator: (Int) -> Separator
     @Namespace private var slider
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    init(items: [String], selected: Binding<Int>, counts: [Int?] = [], compact: Bool = false,
-         itemWidth: CGFloat? = nil, @ViewBuilder separator: @escaping (Int) -> Separator = { _ in EmptyView() }) {
+    init(items: [String], selected: Binding<Int>, counts: [Int?] = [], brands: [BrandLogos?] = [],
+         compact: Bool = false, itemWidth: CGFloat? = nil,
+         @ViewBuilder separator: @escaping (Int) -> Separator = { _ in EmptyView() }) {
         self.items = items
         _selected = selected
         self.counts = counts
+        self.brands = brands
         self.compact = compact
         self.itemWidth = itemWidth
         self.separator = separator
@@ -34,6 +37,7 @@ struct InsetSeg<Separator: View>: View {
             ForEach(items.indices, id: \.self) { i in
                 if i > 0 { separator(i) }
                 SegmentChoice(title: items[i], count: counts.indices.contains(i) ? counts[i] : nil,
+                              brand: brands.indices.contains(i) ? brands[i] : nil,
                               active: i == selected, compact: compact, width: itemWidth) { selected = i }
                     .background {
                         if selected == i { SegmentThumb().matchedGeometryEffect(id: "thumb", in: slider) }
@@ -55,6 +59,7 @@ private struct SegmentThumb: View {
 private struct SegmentChoice: View {
     let title: String
     var count: Int?
+    let brand: BrandLogos?
     let active: Bool
     let compact: Bool
     var width: CGFloat?
@@ -64,6 +69,9 @@ private struct SegmentChoice: View {
         let size: CGFloat = compact ? 11.5 : 12.5
         Button(action: choose) {
             HStack(spacing: 4) {
+                if let brand {
+                    BrandSymbol(brand: brand).frame(width: 14, height: 14).accessibilityHidden(true)
+                }
                 Text(title).font(.ui(size, .semibold)).hidden().overlay {
                     Text(title).ui(size, active ? .semibold : .regular,
                                    active ? Theme.ink : hover ? Theme.ink2 : Theme.control).fixedSize()

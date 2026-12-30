@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import WorkbenchCore
 
 // AUHAL must run at the input device's sample rate. Conversion and allocation stay off its callback.
 final class VoiceResampler {
@@ -45,16 +46,12 @@ final class VoiceResampler {
     }
 }
 
-struct VoiceDraft: Sendable {
-    let text: String
-    let wav: Data?
-}
-
 // Window boundaries follow samples, independent of the sound card's buffer size and display cadence.
 struct VoiceMeter {
     private var squareSum: Float = 0
     private var window = 0
-    private(set) var voiced = 0
+    private var voiced = 0
+    private(set) var leading = 0
     private(set) var quiet = 0
     private(set) var frames = 0
     private(set) var level = 0.0
@@ -64,13 +61,15 @@ struct VoiceMeter {
         window += 1
         guard window == 320 else { return }
         let rms = Double(sqrt(squareSum / 320))
-        if rms > 0.006 {
-            voiced += 1
-            quiet = 0
-        } else {
+        if rms > 0.006 { voiced += 1 }
+        // Only near-silence counts toward trimming. Soft words can be below the prewarm threshold.
+        if rms < 0.001 {
+            if leading == frames { leading += 1 }
             quiet += 1
+        } else {
+            quiet = 0
         }
-        let peak = pow(min(1, max(0, rms - 0.004) * 8), 0.65)
+        let peak = pow(min(1, max(0, rms - 0.004) * 8), 2.0 / 3)
         level += (peak - level) * (peak > level ? 0.8 : 0.28)
         frames += 1
         squareSum = 0
@@ -78,13 +77,13 @@ struct VoiceMeter {
     }
 
     var heardSpeech: Bool { voiced >= 6 }
-    var shortSilence: Bool { frames < 75 && !heardSpeech }
 }
 
 final class VoiceSamples {
     private var memory = Data()
     private var spill: FileHandle?
     private var bytes = 0
+    private var hasSignal = false
     private(set) var meter = VoiceMeter()
 
     func append(_ buffer: AVAudioPCMBuffer) throws {
@@ -97,14 +96,13 @@ final class VoiceSamples {
                 let value = max(-1, min(1, samples[i]))
                 meter.push(value)
                 pcm[i] = Int16(value * 32767).littleEndian
+                if !hasSignal && pcm[i] != 0 { hasSignal = true }
             }
         }
         bytes += chunk.count
         if bytes > 1_920_000, spill == nil {
             // Long dictation uses a private, immediately unlinked file. No recording survives the process.
-            let temporary = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0) }
-                ?? FileManager.default.temporaryDirectory
-            var pattern = temporary.appending(path: "voice.XXXXXX").path.utf8CString
+            var pattern = VoiceFile.temporary.appending(path: "voice.XXXXXX").path.utf8CString
             let stream = try pattern.withUnsafeMutableBufferPointer { path in
                 let descriptor = mkstemp(path.baseAddress!)
                 guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -123,35 +121,40 @@ final class VoiceSamples {
         }
     }
 
-    func draft(_ transcript: VoiceTranscript) throws -> VoiceDraft? {
-        guard meter.frames > 0 else { throw VoiceError.input }
-        guard !meter.shortSilence, meter.voiced > 0 else { return nil }
-        return VoiceDraft(text: transcript.text, wav: transcript.needsAudio ? try wave() : nil)
-    }
+    var duration: Double { Double(bytes) / 32_000 }
 
-    private func wave() throws -> Data {
-        var output = Data(capacity: bytes + 44)
-        func append<T: FixedWidthInteger>(_ value: T) {
-            withUnsafeBytes(of: value.littleEndian) { output.append(contentsOf: $0) }
+    func draft() throws -> VoiceAudio? {
+        guard meter.frames > 0 else { throw VoiceError.input }
+        guard hasSignal else { return nil }
+        // Quiet speech still goes online. Only trim when a speech boundary is clear, keeping 160 ms on each side.
+        let hasBoundary = meter.leading < meter.frames
+        let start = hasBoundary && meter.leading > 15 ? (meter.leading - 8) * 640 : 0
+        let end = hasBoundary && meter.quiet > 15 ? (meter.quiet - 8) * 640 : 0
+        let length = bytes - start - end
+        func read(_ write: (Data) throws -> Void) throws {
+            if let spill {
+                try spill.seek(toOffset: UInt64(start))
+                var remaining = length
+                while remaining > 0 {
+                    guard let chunk = try spill.read(upToCount: min(64_000, remaining)), !chunk.isEmpty else {
+                        throw VoiceError.input
+                    }
+                    try write(chunk)
+                    remaining -= chunk.count
+                }
+            } else {
+                try write(memory[start..<(bytes - end)])
+            }
         }
-        output.append(contentsOf: "RIFF".utf8)
-        append(UInt32(bytes + 36))
-        output.append(contentsOf: "WAVEfmt ".utf8)
-        append(UInt32(16))
-        append(UInt16(1))
-        append(UInt16(1))
-        append(UInt32(16_000))
-        append(UInt32(32_000))
-        append(UInt16(2))
-        append(UInt16(16))
-        output.append(contentsOf: "data".utf8)
-        append(UInt32(bytes))
-        if let spill {
-            try spill.seek(toOffset: 0)
-            while let part = try spill.read(upToCount: 64_000), !part.isEmpty { output.append(part) }
-        } else {
-            output.append(memory)
+        let data: Data, format: VoiceAudio.Format
+        do {
+            data = try VoiceEncoder.m4a(duration: Double(length) / 32_000, read: read)
+            format = .m4a
+        } catch {
+            data = try VoiceEncoder.wave(bytes: length, read: read)
+            format = .wav
         }
-        return output
+        return VoiceAudio(data: data, format: format, duration: duration,
+                          trimmedStart: Double(start) / 32_000, trimmedEnd: Double(end) / 32_000)
     }
 }

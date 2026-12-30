@@ -14,7 +14,19 @@ import WorkbenchCore
         if let value = ProcessInfo.processInfo.environment["MERIDIAN_TEST_HOME"] {
             let directory = URL(fileURLWithPath: value).resolvingSymlinksInPath()
             let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            guard directory.path.hasPrefix(temp.path + "/"), directory.exists,
+            var privateRoot = directory.path.hasPrefix(temp.path + "/")
+            #if DEBUG
+            // The fast suite lives next to this checkout's own SwiftPM build, outside the OS temp folder.
+            let work = directory.deletingLastPathComponent()
+            let suite = work.deletingLastPathComponent()
+            let scratch = suite.deletingLastPathComponent()
+            if work.lastPathComponent == "work", suite.lastPathComponent.hasPrefix("meridian-checks."),
+               scratch.lastPathComponent == ".build",
+               Bundle.main.executableURL?.resolvingSymlinksInPath().path.hasPrefix(scratch.path + "/fast/") == true {
+                privateRoot = true
+            }
+            #endif
+            guard privateRoot, directory.exists,
                   directory.appending(path: ".codex").resolvingSymlinksInPath().path.hasPrefix(directory.path + "/")
             else { throw Failure(4, "invalid_sandbox", "测试目录必须独立。", "请使用系统临时目录。") }
             profile = directory; isolated = true
@@ -25,6 +37,13 @@ import WorkbenchCore
 
     func run() async throws -> Record {
         switch args.group {
+        case "router":
+            let bridge = HarnessBridge(home: profile)
+            let changes: Int
+            do { changes = try await RoomSummarizer(profile: profile, bridge: bridge).sync() }
+            catch { await bridge.shutdown(); throw error }
+            await bridge.shutdown()
+            return ["updated": changes, "text": changes == 0 ? "没有新增问答。" : "已更新 \(changes) 条对话摘要。"]
         case "status": return try await status()
         case "token": return try await token()
         case "accounts": return try await accounts()

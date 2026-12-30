@@ -4,7 +4,7 @@ import WorkbenchCore
 
 extension AgentState {
     func showCandidates() {
-        guard !locked, !routeBusy, stage == .composing else { return }
+        guard !locked, !routeBusy || target != nil, stage == .composing else { return }
         presetMenuOpen = false
         if candidates.isEmpty {
             snapshot = nil
@@ -131,7 +131,8 @@ extension AgentState {
         shipment = Task {
             do {
                 let receipt = try await dispatcher.send(target, prompt: prompt, attachments: attachments,
-                                                        title: title, mode: mode, preset: chosenPreset, pending: pending)
+                                                        title: title, mode: mode, preset: chosenPreset, pending: pending,
+                                                        feedback: RouterFeedback(plan: plan, spoken: spoken))
                 guard !Task.isCancelled else { return }
                 delivered(receipt)
             } catch {
