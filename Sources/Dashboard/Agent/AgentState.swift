@@ -87,16 +87,26 @@ import WorkbenchCore
             if showPanel { floating = true }
             held = command == .voiceStart
             listen()
-            if showPanel {
-                panel = AgentHudPanel(self)
-                panel?.show()
-            }
+            if showPanel { showHud() }
         case .voiceStop:
             if stage == .listening { stopListening() }
         case .voiceCancel:
             if held { interrupt() }
         default: break
         }
+    }
+
+    private func showHud(paused: Bool = false) {
+        panel = AgentHudPanel(self)
+        if paused { panel?.pause() }
+        panel?.show()
+    }
+
+    func detachWindow() {
+        recorder.cancel()
+        guard !floating, sending || pending != nil else { return }
+        floating = true
+        showHud(paused: true)
     }
 
     func listen() {

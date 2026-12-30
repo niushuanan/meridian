@@ -83,6 +83,15 @@ extension InterfaceChecks {
         try await testPanelFocus(model)
         state.reset()
         try require(state.panel == nil && state.stage == .idle, "Panel did not release its content")
+        model.handle(Message(.voiceStart))
+        let live = state.panel
+        state.preview = "口述中"
+        window.performClose(nil)
+        try require(live?.isVisible == true && live === state.panel && state.stage == .listening &&
+                    state.preview == "口述中" && state.held, "Closing the main window cancelled a live HUD")
+        model.handle(Message(.voiceCancel))
+        await state.closing?.value
+        try require(state.panel == nil && state.stage == .idle, "Detached HUD did not retire")
         try await testAgentDelivery(work)
         try await testCommandIsolation(work)
         try await testDraftRouting(work)
@@ -91,7 +100,8 @@ extension InterfaceChecks {
 
     private func testAgentDelivery(_ work: URL) async throws {
         let profile = work.appending(path: UUID().uuidString)
-        let state = AgentState(profile: profile, root: profile, client: nil, preferences: nil)
+        let model = Workspace(profile: profile, root: profile)
+        let state = model.agent
         defer {
             state.stop()
             try? FileManager.default.removeItem(at: profile)
@@ -127,6 +137,10 @@ extension InterfaceChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard let path else { throw Problem("Retry did not submit to the local queue") }
+        let controller = DashboardWindow(model)
+        controller.window.close()
+        try require(state.sending && state.panel?.isVisible == true && state.panel?.acceptsKeys == false &&
+                    state.prompt == prompt && state.attachments == files, "Closing the main window interrupted a delivery")
         let parent = desk.appending(path: "receipts")
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         try Data(#"{"ok":true,"conversationId":"board","projectId":"sample","mode":"agentapi-as-user"}"#.utf8)
@@ -134,6 +148,7 @@ extension InterfaceChecks {
         await state.shipment?.value
         try require(state.stage == .dispatched && state.flight.receipt?.conversationID == "board" &&
                     state.flight.receipt?.taskID.isEmpty == false, "Confirmed request was not linked to its task")
+        print("PASS Window closure · live recording retained, pending page delivery attached to passive HUD until receipt")
         state.stop()
         Scenes.composed(state)
         state.attachments = files

@@ -64,7 +64,7 @@ import SwiftUI
             return event
         }
         mouse(nil)
-        watchKeys()
+        if acceptsKeys { watchKeys() }
     }
 
     private func mouse(_ event: NSEvent?) {
@@ -109,7 +109,10 @@ import SwiftUI
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown || event.type == .rightMouseDown { acceptsKeys = true }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            acceptsKeys = true
+            if tap == nil && state.profile != nil { watchKeys() }
+        }
         if event.type == .keyDown, acceptsKeys {
             if state.shortcut(event) { return }
             if event.modifierFlags.contains(.command), let editor = firstResponder as? PromptText {
