@@ -87,7 +87,7 @@ struct UsageSurfaceChecks {
         switch name {
         case "01-token-monitor": try tokenDashboard()
         case "01c-cumulative-cny", "01n-cumulative-7d", "01o-cumulative-30d", "01p-cumulative-all":
-            try flat(510..<2270, 573..<574, 0xECECF0)
+            try flat(510..<2270, 581..<582, 0xECECF0)
             if name == "01o-cumulative-30d" {
                 let key = (347..<364).contains { y in
                     (1900..<2050).contains { x in (0..<6).allSatisfy { color(x + $0, y) == 0xB4B4BC } }
@@ -255,7 +255,7 @@ struct UsageSurfaceChecks {
         try flat(476..<495, 162..<250, 0xFFFFFF)
         for x in [981, 1491, 2001] { try flat(x..<(x + 1), 125..<278, 0xECECF0) }
         try flat(506..<976, 284..<287, 0x45474E)
-        try flat(500..<2484, 561..<562, 0xECECF0)
+        try flat(500..<2484, 569..<570, 0xECECF0)
         var stacked = 0
         for i in 0..<30 {
             let x = 533 + 66 * i
