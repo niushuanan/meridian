@@ -3,17 +3,19 @@ import Instrument
 
 struct SettingsCopyButton: View {
     let config: ConfigState
-    var title = "复制配置提示词"
+    var title = "复制提示词"
+    var icon = "doc.on.doc"
     var kind: ActionButton.Kind = .primary
     let action: () -> Void
     @State private var copied = false
 
     var body: some View {
-        ActionButton(copied ? "已复制" : title, icon: copied ? "checkmark" : nil, kind: kind,
+        ActionButton(copied && !title.isEmpty ? "已复制" : title, icon: copied ? "checkmark" : icon, kind: kind,
                      height: kind == .primary ? 34 : 28) {
             action()
             copied = config.error.isEmpty
         }
+        .accessibilityLabel(copied ? "已复制" : "复制命令", isEnabled: title.isEmpty)
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.6))

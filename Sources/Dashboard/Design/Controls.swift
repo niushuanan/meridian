@@ -13,6 +13,8 @@ struct ActionButton: View {
     let title: String
     var icon: String?
     var brand: BrandLogos?
+    var navIcon: NavIcon?
+    var trailingIcon: String?
     var kind: Kind = .ghost
     var tint: Color?
     var height: CGFloat = 28
@@ -23,12 +25,15 @@ struct ActionButton: View {
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
 
-    init(_ title: String, icon: String? = nil, brand: BrandLogos? = nil, kind: Kind = .ghost,
+    init(_ title: String, icon: String? = nil, brand: BrandLogos? = nil,
+         navIcon: NavIcon? = nil, trailingIcon: String? = nil, kind: Kind = .ghost,
          tint: Color? = nil, height: CGFloat = 28, radius: CGFloat? = nil, spinning: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.brand = brand
-        self.kind = title.isEmpty ? .icon : kind
+        self.navIcon = navIcon
+        self.trailingIcon = trailingIcon
+        self.kind = title.isEmpty && kind == .ghost ? .icon : kind
         self.tint = tint
         self.height = height
         self.radius = radius
@@ -47,13 +52,15 @@ struct ActionButton: View {
         let hot = hover && enabled
         let foreground = tint ?? (kind == .remove && hot ? Theme.failed : kind == .outline || hot ? Theme.ink : Theme.control)
         let edge = kind == .outline ? Theme.line : hot ? Theme.failed : tint?.opacity(0.28) ?? Theme.lineSoft
-        let horizontal: CGFloat = kind == .icon ? 0 : kind == .ghost ? 7 : height >= 30 ? 13 : 10
+        let side: CGFloat? = kind == .icon ? 26 : title.isEmpty ? height : nil
+        let horizontal: CGFloat = side != nil ? 0 : kind == .ghost ? 7 : height >= 30 ? 13 : 10
         Button {
             if icon == "arrow.clockwise" && !spinning { spinTrigger += 1 }
             action()
         } label: {
             HStack(spacing: 5) {
                 if let brand { BrandSymbol(brand: brand).frame(width: 15, height: 15) }
+                if let navIcon { navIcon.frame(width: 16, height: 16) }
                 if let icon {
                     if icon == "arrow.clockwise" {
                         SpinningGlyph(name: icon, active: spinning, trigger: spinTrigger)
@@ -61,9 +68,10 @@ struct ActionButton: View {
                     } else { Image(systemName: icon).font(.system(size: 12, weight: .medium)) }
                 }
                 if !title.isEmpty { Text(title) }
+                if let trailingIcon { Image(systemName: trailingIcon).font(.system(size: 11, weight: .medium)) }
             }.ui(height >= 30 ? 12.5 : 12, .medium, kind == .primary ? Theme.canvas : foreground).fixedSize()
                 .padding(.horizontal, horizontal)
-                .frame(width: kind == .icon ? 26 : nil, height: kind == .icon ? 26 : height)
+                .frame(width: side, height: side ?? height)
                 .insetWell(radius: corner, color: background)
                 .overlay { if kind == .outline || kind == .remove { Color.clear.hairline(radius: corner, color: edge) } }
                 .contentShape(Rectangle())

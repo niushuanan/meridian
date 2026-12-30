@@ -41,6 +41,7 @@ struct SelectMenu<Value: Equatable>: View {
     var maxWidth: CGFloat = 170
     var prompt = "请选择"
     var triggerTitle: String?
+    var triggerIcon: String?
     var actions = false
     var pageTitle = false
     var onOpen: ((Bool) -> Void)?
@@ -53,12 +54,14 @@ struct SelectMenu<Value: Equatable>: View {
     var body: some View {
         let compact = maxWidth <= 82
         let label = triggerTitle ?? current?.label ?? prompt
+        let resting = triggerIcon == nil ? Color.clear : Theme.inset
         Button { open.toggle() } label: {
             Group {
                 if actions {
                     Image(systemName: "ellipsis").frame(width: 26, height: 26)
                 } else {
                     HStack(spacing: compact ? 4 : 6) {
+                        if let triggerIcon { Image(systemName: triggerIcon).accessibilityHidden(true) }
                         if let brand = current?.brand { BrandSymbol(brand: brand).frame(width: 14, height: 14) }
                         Text(label).lineLimit(1)
                         Image(systemName: "chevron.down").ui(9, .medium, Theme.control)
@@ -67,7 +70,7 @@ struct SelectMenu<Value: Equatable>: View {
             }.ui(pageTitle ? 14 : compact ? 12 : 12.5, pageTitle ? .semibold : .medium,
                  pageTitle || open || hover ? Theme.ink : Theme.control)
                 .frame(maxWidth: maxWidth).fixedSize(horizontal: true, vertical: true)
-                .insetWell(radius: Theme.rowRadius, color: open ? Theme.selection : hover ? Theme.pill : .clear)
+                .insetWell(radius: Theme.rowRadius, color: open ? Theme.selection : hover ? Theme.pill : resting)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).focusEffectDisabled().help(label)
             .onHover { hover = $0 }.disabled(options.isEmpty)

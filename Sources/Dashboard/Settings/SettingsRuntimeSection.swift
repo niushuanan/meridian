@@ -20,6 +20,7 @@ struct SettingsRuntimeSection: View {
         .init(id: "dsh", name: "DeepSeek Harness", driver: .acp, command: ["dsh", "--profile", "acp"]),
         .init(id: "custom", name: "自定义", driver: .cli)
     ]
+    static let logos = presets.compactMap { BrandLogos.resolve($0.id) }
 
     private var providers: [RuntimeProvider] {
         Self.presets.map { item in runtime.providers.first { $0.id == item.id } ?? item }
@@ -110,7 +111,7 @@ struct SettingsRuntimeSection: View {
                         if provider.id == "dsh", driver != .api {
                             command = driver == .acp ? "dsh --profile acp" : "dsh --profile headless -"
                         }
-                    }))
+                    })).help(explanation(provider.driver))
                 if provider.id == "custom" {
                     WorkbenchTextField("引擎名称", text: draft.name, icon: nil)
                 }
@@ -119,8 +120,6 @@ struct SettingsRuntimeSection: View {
                     WorkbenchTextField("模型名称", text: draft.model, icon: nil).controlID("runtime-model")
                 } else { Spacer() }
             }
-            Text(explanation(provider.driver)).ui(12, .regular, Theme.control)
-                .frame(maxWidth: .infinity, alignment: .leading)
             if provider.driver == .api {
                 HStack {
                     Text("接口地址").ui(13)
@@ -147,13 +146,18 @@ struct SettingsRuntimeSection: View {
                         .scrollTargetFrame(result == "已收到引擎回复" ? "runtime-connected" : "runtime-failed")
                 }
                 Spacer()
-                ActionButton(testing ? "检测中" : "测试连接") { testing = true }
+                ActionButton(testing ? "检测中" : "测试连接", icon: "bolt.horizontal", kind: .outline) { testing = true }
                     .disabled(!saved || testing || config.store == nil).controlID("runtime-probe")
                     .help("向此引擎发送一条简短测试消息")
                 if !saved || runtime.defaultProvider != provider.id {
                     ActionButton(saved ? "设为默认" : "保存并设为默认", kind: .primary) { save(provider) }
                         .controlID("runtime-save")
-                } else { Text("当前默认引擎").ui(13, .medium, Theme.done) }
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                        Text("默认")
+                    }.ui(13, .medium, Theme.done)
+                }
             }
             .task(id: testing) {
                 guard testing, let store = config.store else { return }
@@ -194,25 +198,27 @@ struct SettingsRuntimeSection: View {
     }
 
     private var overrides: some View {
-        let keys: [WritableKeyPath<RuntimeBindings, String?>] = [\.interactive, \.route, \.polish, \.summarize]
-        let titles = ["⌘K 智能问答", "智能路由与匹配", "口述内容整理", "对话与工作摘要"]
-        let options = [SelectOption("", "跟随默认")] + runtime.providers.map {
+        let scenes: [(key: WritableKeyPath<RuntimeBindings, String?>, title: String, icon: String)] = [
+            (\.interactive, "问答", "magnifyingglass"), (\.route, "路由", "arrow.triangle.branch"),
+            (\.polish, "口述", "waveform"), (\.summarize, "摘要", "text.alignleft")
+        ]
+        let options = [SelectOption("", "跟随默认", brand: BrandLogos.resolve(runtime.defaultProvider))] + runtime.providers.map {
             SelectOption($0.id, $0.name, brand: BrandLogos.resolve($0.id))
         }
         return VStack(alignment: .leading, spacing: 8) {
-            FoldHeader(title: "分场景指定引擎（高级）", expanded: overridesOpen, fullWidth: true) {
+            FoldHeader(title: "分场景引擎", expanded: overridesOpen, fullWidth: true) {
                 overridesOpen.toggle()
             }.controlID("runtime-overrides").tourCue(.overrides)
             SectionFold(expanded: overridesOpen) {
                 VStack(spacing: 4) {
-                    ForEach(keys.indices, id: \.self) { index in
-                        let key = keys[index]
+                    ForEach(scenes, id: \.title) { scene in
                         HStack {
-                            Text(titles[index]).ui(13)
+                            Image(systemName: scene.icon).ui(13, .medium, Theme.control).frame(width: 16).accessibilityHidden(true)
+                            Text(scene.title).ui(13)
                             Spacer()
-                            SelectMenu(value: runtime.bindings[keyPath: key] ?? "", options: options) { id in
-                                config.save { $0.runtime.bindings[keyPath: key] = id.isEmpty ? nil : id }
-                            }
+                            SelectMenu(value: runtime.bindings[keyPath: scene.key] ?? "", options: options) { id in
+                                config.save { $0.runtime.bindings[keyPath: scene.key] = id.isEmpty ? nil : id }
+                            }.controlID("runtime-binding-\(scene.title)")
                         }.padding(.horizontal, 8)
                     }
                 }.controlID("runtime-bindings")

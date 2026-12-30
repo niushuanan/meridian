@@ -21,11 +21,9 @@ struct SettingsWorkspaceSection: View {
                 sidebar.padding(16).surfaceCard(radius: 12)
             }.frame(maxWidth: .infinity)
         }
-        HStack {
-            Text("监控环境和巡检排班可以直接在看板里调整。").ui(12.5, .regular, Theme.control)
-            ActionButton("前往监控看板", tint: Theme.ink) { model.navigate(.board) }
-                .controlID("settings-open-board")
-        }
+        ActionButton("监控环境", navIcon: NavIcon(page: .board, selected: true),
+                     trailingIcon: "arrow.up.right", kind: .outline) { model.navigate(.board) }
+            .controlID("settings-open-board")
     }
 
     private var folders: some View {
@@ -34,7 +32,8 @@ struct SettingsWorkspaceSection: View {
             HStack {
                 Text("代码工作区").ui(15, .semibold)
                 Spacer()
-                ActionButton("添加目录", action: chooseFolder).controlID("workspace-add")
+                ActionButton("", icon: "folder.badge.plus", kind: .outline, action: chooseFolder)
+                    .help("添加目录").accessibilityLabel("添加目录").controlID("workspace-add")
             }
             ForEach(config.value.workspaces.filter(\.enabled)) { folder($0) }
             if !inactive.isEmpty {
@@ -52,6 +51,7 @@ struct SettingsWorkspaceSection: View {
         let project = config.value.projects.first { $0.id == item.projectID }
         return VStack(spacing: 6) {
             HStack(spacing: 10) {
+                Image(systemName: "folder").ui(13, .medium, Theme.control).accessibilityHidden(true)
                 Text(name).ui(13, .medium).lineLimit(1).layoutPriority(1)
                 Text((item.path as NSString).abbreviatingWithTildeInPath).ui(12, .regular, Theme.control)
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).help(item.path)
@@ -60,7 +60,8 @@ struct SettingsWorkspaceSection: View {
                     editing = nil
                     update(item.id) { $0.enabled = enabled }
                 })).frame(width: 40).controlID("workspace-enabled-\(item.id)").accessibilityLabel("启用 \(name)")
-                ActionButton(open ? "收起" : "编辑") { editing = open ? nil : item.id }
+                ActionButton("", icon: open ? "chevron.up" : "pencil") { editing = open ? nil : item.id }
+                    .help(open ? "收起" : "编辑工作区").accessibilityLabel(open ? "收起工作区" : "编辑工作区")
                     .controlID("workspace-edit-\(item.id)")
             }
             if open {
@@ -78,9 +79,9 @@ struct SettingsWorkspaceSection: View {
                         }.controlID("workspace-project-\(item.id)")
                     }
                     Spacer()
-                    remove("移除工作区") {
+                    ActionButton("", icon: "trash") {
                         config.save { draft in draft.workspaces.removeAll { $0.id == item.id } }
-                    }.controlID("workspace-delete-\(item.id)")
+                    }.help("移除工作区").accessibilityLabel("移除工作区").controlID("workspace-delete-\(item.id)")
                 }
             }
         }
@@ -104,15 +105,14 @@ struct SettingsWorkspaceSection: View {
     private var projects: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("项目分组与别名").ui(15, .semibold)
+                Text("项目分组").ui(15, .semibold)
                 Spacer()
-                ActionButton("添加项目") {
+                ActionButton("", icon: "plus", kind: .outline) {
                     config.save { draft in
                         draft.projects.append(.init(id: UUID().uuidString.lowercased(), name: "项目 \(draft.projects.count + 1)"))
                     }
-                }.controlID("settings-add-project")
+                }.help("添加项目").accessibilityLabel("添加项目").controlID("settings-add-project")
             }
-            Text("把多个目录或旧项目名合并为一个项目显示。").ui(12.5, .regular, Theme.control)
             ForEach(config.value.projects) { project in
                 VStack(spacing: 6) {
                     HStack {
@@ -122,14 +122,14 @@ struct SettingsWorkspaceSection: View {
                                 if let i = draft.projects.firstIndex(where: { $0.id == project.id }) { draft.projects[i].name = name }
                             }
                         }
-                        remove("删除项目") {
+                        ActionButton("", icon: "trash") {
                             config.save { draft in
                                 draft.projects.removeAll { $0.id == project.id }
                                 for i in draft.workspaces.indices where draft.workspaces[i].projectID == project.id {
                                     draft.workspaces[i].projectID = ""
                                 }
                             }
-                        }
+                        }.help("删除项目").accessibilityLabel("删除项目").controlID("project-delete-\(project.id)")
                     }
                     SettingField(title: "项目别名，用逗号分隔", value: project.aliases.joined(separator: "，")) { text in
                         let names = text.split { ",，".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }
@@ -151,6 +151,7 @@ struct SettingsWorkspaceSection: View {
             Text("侧栏导航").ui(15, .semibold).padding(.bottom, 4)
             ForEach(pages, id: \.rawValue) { page in
                 HStack {
+                    NavIcon(page: page, selected: shown.contains(page)).frame(width: 16, height: 16)
                     ToggleSwitch(title: model.title(for: page), value: Binding(get: { shown.contains(page) }, set: { enabled in
                         config.save { draft in
                             if enabled { draft.sidebar.append(page.configID) }
@@ -172,9 +173,5 @@ struct SettingsWorkspaceSection: View {
                 }
             }
         }
-    }
-
-    private func remove(_ title: String, _ action: @escaping () -> Void) -> some View {
-        ActionButton("删除", action: action).accessibilityLabel(title).help(title)
     }
 }
