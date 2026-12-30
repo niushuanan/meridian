@@ -34,7 +34,7 @@ struct AgentCapsules: View {
                     PresetDropdown(state: state, limit: upwards ? above : below)
                         .fixedSize()
                         .frame(width: area.size.width, height: area.size.height, alignment: upwards ? .bottomLeading : .topLeading)
-                        .offset(x: 73, y: upwards ? -38 : area.size.height + 5)
+                        .offset(x: 73, y: upwards ? -38 : area.size.height + 4)
                 }
                 .transition(.opacity)
             }
@@ -103,7 +103,7 @@ private struct RouteLabel: View {
             Text(row.client.name).ui(size, .semibold, HudPalette.primary).fixedSize()
             Text("/").ui(size, .regular, HudPalette.faint)
             Text(row.folderName).ui(size, .medium, HudPalette.secondary)
-                .lineLimit(1).frame(maxWidth: compact ? 100 : 118, alignment: .leading)
+                .lineLimit(1).frame(maxWidth: compact ? 100 : 128, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
             Text("/").ui(size, .regular, HudPalette.faint)
             Text(row.destination).ui(size, .medium, HudPalette.detail).lineLimit(1)

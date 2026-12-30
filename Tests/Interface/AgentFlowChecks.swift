@@ -50,7 +50,7 @@ extension InterfaceChecks {
               let first = Capture.frame(window, "agent-preset-standard-dev") else {
             throw Problem("小窗里未同时显示全部预设")
         }
-        try require(small.minY > Theme.headerHeight && small.maxY < window.frame.height &&
+        try require(small.width == 350 && small.minY > Theme.headerHeight && small.maxY < window.frame.height &&
                     small.contains(first) && small.contains(last), "小窗的短草稿遮住了预设选项")
         try Capture.save(root, work, "agent-presets-compact")
         try await Capture.click(window, "agent-preset")
@@ -62,7 +62,7 @@ extension InterfaceChecks {
         try require(agent.target?.isNew == true && agent.activePreset?.id == "standard-dev" &&
                     agent.availablePresets.count == 3, "切换文件夹后通用预设失效")
         try await Capture.click(window, ["agent-preset", "agent-preset-turbo-direct"])
-        try require(agent.activePreset?.codexPersistent == true && !agent.presetMenuOpen, "未选中狂暴直干")
+        try require(agent.activePreset?.codexPersistent == true && !agent.presetMenuOpen, "未选中狂暴开发")
         try Capture.save(root, work, "agent-new-topic-wide")
         window.setContentSize(DashboardWindow.compact)
         agent.prompt = String(repeating: agent.prompt + "\n", count: 10)
@@ -83,10 +83,36 @@ extension InterfaceChecks {
         agent.selectedPresetID = agent.presets.first?.id
         try await Capture.settle(panel)
         try await Capture.click(panel, "agent-preset")
-        guard let list = Capture.frame(panel, "agent-preset-list") else { throw Problem("桌面预设未展开") }
+        guard let list = Capture.frame(panel, "agent-preset-list"),
+              let trigger = Capture.frame(panel, "agent-preset") else { throw Problem("桌面预设未展开") }
+        try require(list.width == 344 && list.minX == trigger.minX, "桌面预设菜单宽度或左缘对齐有误")
         let hit = CGPoint(x: list.midX, y: panel.frame.height - list.midY)
         try require(list.maxY <= panel.frame.height && panel.containsSurface(hit), "桌面预设菜单被裁切或不能点击")
         try Capture.save(host, work, "hud-presets")
+        try await Capture.click(panel, "agent-preset-none")
+
+        guard let file = agent.presetStore.file,
+              var presets = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]] else {
+            throw Problem("无法读取隔离窗口的预设配置")
+        }
+        presets[0]["folderMatch"] = ["acme-web"]
+        try JSONSerialization.data(withJSONObject: presets).write(to: file)
+        let scopedID = "agent-preset-standard-dev"
+        try await Capture.click(panel, ["agent-preset", scopedID, "agent-preset"])
+        try require(agent.activePreset?.scopeLabel == "仅 acme-web" && agent.availablePresets == agent.presets,
+                    "命中目录时未能选择限定预设")
+        try Capture.save(host, work, "hud-presets-matched")
+        try await Capture.click(panel, ["agent-route", "agent-candidate-1", "agent-preset"])
+        guard let scoped = Capture.frame(panel, scopedID), let design = Capture.frame(panel, "agent-preset-ui-ux-first") else {
+            throw Problem("切换到其他目录后限定预设或通用预设消失")
+        }
+        try require(scoped.maxY <= design.minY && agent.availablePresets.count == 2 && agent.selectedPresetID == nil,
+                    "切换目录后预设顺序或可选范围不正确")
+        try await Capture.click(panel, scopedID)
+        try require(agent.presetMenuOpen && agent.selectedPresetID == nil && !agent.presetPinned, "点击灰色预设改变了选择")
+        try await Capture.click(panel, ["agent-preset-ui-ux-first", "agent-preset"])
+        try require(agent.activePreset?.id == "ui-ux-first", "未能选择通用预设")
+        try Capture.save(host, work, "hud-presets-scoped")
         try await Capture.click(panel, "agent-preset-turbo-direct")
         try require(agent.activePreset?.codexPersistent == true && !agent.presetMenuOpen, "桌面浮层未切换到狂暴预设")
         agent.add([work])
@@ -95,8 +121,8 @@ extension InterfaceChecks {
         try require(!agent.issue.isEmpty && Capture.frame(panel, "agent-issue") != nil &&
                     agent.activePreset?.id == "turbo-direct", "附件失败后浮窗没有保留预设与提示")
         try await Capture.click(panel, ["agent-preset", "agent-preset-none"])
-        try require(agent.activePreset == nil && !agent.presetMenuOpen, "附件失败后浮窗无法取消预设")
-        print("PASS Preset UI · stable composer, topics, folder change, turbo, compact draft, dismissal and HUD errors")
+        try require(agent.activePreset == nil && agent.presetPinned && !agent.presetMenuOpen, "附件失败后浮窗无法取消预设")
+        print("PASS Preset UI · stable composer, scoped rows, disabled clicks, turbo, compact draft, dismissal and HUD errors")
     }
 
     func testPanelFocus(_ model: Workspace) async throws {
