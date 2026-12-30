@@ -77,6 +77,9 @@ extension InterfaceChecks {
                         "Timeline did not reclaim the sidebar: \(queue), \(feed)")
             try await clickTop("交付总览")
             try require(model.delivery.tab == .factory, "Overview missed the upper half of the tab")
+            try await waitForControl(window, "column-code") {
+                Capture.frame(window, "attention-queue") == nil
+            }
             try await shot("03-overview-collapsed")
             let pages = model.visiblePrimaryPages + [.settings]
             for next in [Page.memory, .accounts, .token, .pipeline, .settings] {
