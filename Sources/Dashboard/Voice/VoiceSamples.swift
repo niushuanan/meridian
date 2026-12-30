@@ -50,7 +50,7 @@ final class VoiceResampler {
 struct VoiceMeter {
     private var squareSum: Float = 0
     private var window = 0
-    private(set) var voiced = 0
+    private var voiced = 0
     private(set) var leading = 0
     private(set) var quiet = 0
     private(set) var frames = 0
@@ -61,12 +61,13 @@ struct VoiceMeter {
         window += 1
         guard window == 320 else { return }
         let rms = Double(sqrt(squareSum / 320))
-        if rms > 0.006 {
-            voiced += 1
-            quiet = 0
-        } else {
-            if voiced == 0 { leading += 1 }
+        if rms > 0.006 { voiced += 1 }
+        // Only near-silence counts toward trimming. Soft words can be below the prewarm threshold.
+        if rms < 0.001 {
+            if leading == frames { leading += 1 }
             quiet += 1
+        } else {
+            quiet = 0
         }
         let peak = pow(min(1, max(0, rms - 0.004) * 8), 2.0 / 3)
         level += (peak - level) * (peak > level ? 0.8 : 0.28)
@@ -126,8 +127,9 @@ final class VoiceSamples {
         guard meter.frames > 0 else { throw VoiceError.input }
         guard hasSignal else { return nil }
         // Quiet speech still goes online. Only trim when a speech boundary is clear, keeping 160 ms on each side.
-        let start = meter.voiced > 0 && meter.leading > 15 ? (meter.leading - 8) * 640 : 0
-        let end = meter.voiced > 0 && meter.quiet > 15 ? (meter.quiet - 8) * 640 : 0
+        let hasBoundary = meter.leading < meter.frames
+        let start = hasBoundary && meter.leading > 15 ? (meter.leading - 8) * 640 : 0
+        let end = hasBoundary && meter.quiet > 15 ? (meter.quiet - 8) * 640 : 0
         let length = bytes - start - end
         func read(_ write: (Data) throws -> Void) throws {
             if let spill {

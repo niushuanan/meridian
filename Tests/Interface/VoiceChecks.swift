@@ -40,6 +40,11 @@ extension InterfaceChecks {
         try require(abs(trimmed.duration - 1.7) < 0.01 && abs(trimmed.trimmedStart - 0.44) < 0.02 &&
                     abs(trimmed.trimmedEnd - 0.44) < 0.02, "Incorrect trim or original duration")
         try decode(trimmed)
+        let mixed = try recording(rate: 16_000, level: 0.10, padding: 0.6, softEdges: 0.5).draft()
+        guard let mixed else { throw Problem("轻声录音丢失。") }
+        try require(abs(mixed.trimmedStart - 0.44) < 0.02 && abs(mixed.trimmedEnd - 0.44) < 0.02 &&
+                    abs(mixed.duration - 2.7) < 0.01, "正常音量前后的轻声内容被当成静音裁掉了")
+        try decode(mixed)
         let long = try recording(rate: 16_000, level: 0.15, seconds: 4.2).draft()
         guard let long, long.format == .m4a else { throw Problem("未收到 4.2 秒 M4A。") }
         try require(abs(long.duration - 4.2) < 0.01 && long.data.count < 28_000, "Long audio payload regression")
@@ -53,7 +58,7 @@ extension InterfaceChecks {
                     "Quiet audio must go to both sessions untrimmed")
         let silent = try recording(rate: 48_000, level: 0).draft()
         try require(silent == nil, "Silence should not trigger a model request")
-        print("PASS Voice · ring, 16/44.1/48 kHz, AAC-LC mono, duration, pause trimming, offline text and WAV fallback")
+        print("PASS Voice · ring, 16/44.1/48 kHz, AAC-LC mono, duration, soft speech and silence trimming, offline text and WAV fallback")
     }
 
     private func decode(_ clip: VoiceAudio) throws {
@@ -72,14 +77,17 @@ extension InterfaceChecks {
         try require(abs(Double(buffer.frameLength) / format.sampleRate - expected) < 0.08, "Encoded duration mismatch")
     }
 
-    func recording(rate: Int, level: Double, padding: Double = 0, seconds: Double = 0.5) throws -> VoiceSamples {
+    func recording(rate: Int, level: Double, padding: Double = 0, seconds: Double = 0.5,
+                   softEdges: Double = 0) throws -> VoiceSamples {
         let count = Int(Double(rate) * seconds)
         let stream = AudioCaptureRing(capacity: max(64_000, count))
         let converter = try VoiceResampler(rate: Double(rate))
         let recording = VoiceSamples()
         let frequency = 2 * Double.pi * 440 / Double(rate)
         let silence = [Float](repeating: 0, count: Int(Double(rate) * padding))
-        let input = silence + (0..<count).map { Float(level * sin(Double($0) * frequency)) } + silence
+        let soft = (0..<Int(Double(rate) * softEdges)).map { Float(0.002 * sin(Double($0) * frequency)) }
+        let normal = (0..<count).map { Float(level * sin(Double($0) * frequency)) }
+        let input = silence + soft + normal + soft + silence
         try require(stream.write(input, count: input.count), "Audio input overflow")
         try converter.drain(stream) { try recording.append($0) }
         return recording
