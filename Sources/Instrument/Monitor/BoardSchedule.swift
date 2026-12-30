@@ -21,7 +21,7 @@ package struct BoardScheduleState: Sendable, Equatable {
     package let slots: [BoardScheduleSlot]
     package let unassessed: [String]
     package var time: String { String(format: "%02d:%02d", hour, minute) }
-    package static let duration = 150
+    private static let duration = 150
 
     package init(hour: Int, minute: Int, timeZone: String, slots: [BoardScheduleSlot], unassessed: [String] = []) {
         self.hour = hour
@@ -36,20 +36,11 @@ package struct BoardScheduleState: Sendable, Equatable {
     }
 
     // Interpret each job in its configured zone, including windows across midnight.
-    package func distance(to slot: BoardScheduleSlot) -> Int {
+    private func overlaps(_ slot: BoardScheduleSlot) -> Bool {
         let zone = TimeZone(identifier: timeZone) ?? .current
         let other = TimeZone(identifier: slot.timeZone) ?? .current
         let offset = (zone.secondsFromGMT() - other.secondsFromGMT()) / 60
-        return ((slot.hour - hour) * 60 + slot.minute - minute + offset + 2880) % 1440
-    }
-
-    package var end: String {
-        let total = (hour * 60 + minute + Self.duration) % 1440
-        return String(format: "%02d:%02d", total / 60, total % 60)
-    }
-
-    private func overlaps(_ slot: BoardScheduleSlot) -> Bool {
-        let delta = distance(to: slot)
+        let delta = ((slot.hour - hour) * 60 + slot.minute - minute + offset + 2880) % 1440
         return delta >= 1440 - 30 || delta < Self.duration
     }
 
@@ -64,6 +55,7 @@ package struct BoardScheduleState: Sendable, Equatable {
         }
         return nil
     }
+
     package var conflictHint: String {
         let names = conflicts.map { "\($0.name)（\($0.time)）" }
         return names.isEmpty ? "" : "与以下任务时间重叠　" + names.joined(separator: "、")
