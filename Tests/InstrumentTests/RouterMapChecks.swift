@@ -27,7 +27,7 @@ extension Core {
         } catch let error as Problem { equal(error.localizedDescription, "找不到这条桌面对话。") }
         let hidden = await ContextSnapshot.capture(profile: profile)
         equal(hidden.candidates.map(\.client), [.codex, .codex])
-        equal(hidden.modelInput.contains(sample.ag), false)
+        equal(hidden.index.prefix.contains(sample.ag), false)
         equal(await hidden.resolve(client: .antigravity, conversationId: sample.ag), nil)
         equal(hidden.candidates.first?.alias, "供应链")
         let other = profile.appending(path: "Another")

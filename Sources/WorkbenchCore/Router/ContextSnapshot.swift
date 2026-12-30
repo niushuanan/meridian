@@ -4,20 +4,29 @@ import Instrument
 package struct ContextSnapshot: Sendable {
     package let candidates: [RouterCandidate]
     let profile: URL
-    let mapVersion: Int64
-    let scope: RouterScope
-    private let tasks: [[String: String]]
-    private let board: [[String: String]]
+    let index: RoutingIndex
+    package let contextualStrings: [String]
+    package let scope: RouterScope
 
     package init(candidates: [RouterCandidate], profile: URL = home,
                  tasks: [[String: String]] = [], board: [[String: String]] = [],
-                 scope: RouterScope = .init(), mapVersion: Int64 = 0) {
+                 scope: RouterScope = .init(), mapVersion: Int64 = 0, corrections: [String] = []) {
         self.scope = scope
-        self.mapVersion = mapVersion
         self.candidates = candidates
         self.profile = profile.standardizedFileURL
-        self.tasks = tasks
-        self.board = board
+        index = RoutingIndex(candidates, profile: profile, scope: scope, version: mapVersion, tasks: tasks, board: board)
+        var terms = [String]()
+        func add(_ term: String) {
+            guard (1...60).contains(term.count), !term.contains("〔已隐藏〕"), Evidence.redact(term) == term,
+                  !terms.contains(term) else { return }
+            terms.append(term)
+        }
+        for folder in index.folders { add(folder.name); add(folder.alias) }
+        for word in corrections { add(word) }
+        for row in candidates where row.active && terms.count < 256 {
+            for term in row.summary?.keywords.reversed() ?? [] { add(term) }
+        }
+        contextualStrings = terms
     }
 
     package static func capture(profile: URL = home) async -> Self {
@@ -45,31 +54,14 @@ package struct ContextSnapshot: Sendable {
             }
         }
         rows.sort { $0.updatedAt > $1.updatedAt }
-        return Self(candidates: rows, profile: profile, tasks: tasks, board: board, scope: catalog.scope, mapVersion: map.version)
+        let corrections = (try? RouterVocabulary(profile: profile).read()) ?? []
+        return Self(candidates: rows, profile: profile, tasks: tasks, board: board, scope: catalog.scope,
+                    mapVersion: map.version, corrections: corrections)
     }
 
-    package var modelInput: String {
-        let data: [String: Any] = ["candidates": candidates.map { $0.record(profile: profile) },
-                                   "activeTasks": tasks, "coordination": board]
-        guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: [.withoutEscapingSlashes]) else { return "{}" }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    package var contextualStrings: [String] {
-        var terms = [String]()
-        func add(_ text: String) {
-            guard (2...48).contains(text.count), terms.count < 40, !terms.contains(text), !text.contains("〔已隐藏〕") else { return }
-            terms.append(text)
-        }
-        for row in candidates { add(row.folderName) }
-        for item in tasks { add(item["project"] ?? "") }
-        for text in tasks.compactMap({ $0["title"] }) + candidates.map(\.lastUserQuestion) where terms.count < 40 {
-            text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { word, _, _, stop in
-                if let word { add(word) }
-                if terms.count == 40 { stop = true }
-            }
-        }
-        return terms
+    func hints(for text: String) -> [RouterCandidate] {
+        guard !text.isEmpty else { return [] }
+        return (try? RouterMap(profile: profile).matches(text, candidates: candidates, limit: 4)) ?? []
     }
 
     package func resolve(client: WorkClient, conversationId: String, projectId: String = "",
@@ -86,15 +78,15 @@ package struct ContextSnapshot: Sendable {
         let probe = ContextProbe(profile: profile)
         guard let allowed = try? probe.scope(),
               var item = probe.rows(client, .one(conversationId), scope: allowed).first?.candidate else { return nil }
-        item.meridianTaskId = tasks.first { $0["conversationId"] == conversationId && $0["client"] == client.rawValue }?["id"] ?? ""
+        item.meridianTaskId = index.tasks.first { $0["conversationId"] == conversationId && $0["client"] == client.rawValue }?["id"] ?? ""
         return item
     }
 
-    package func fallback(for text: String) -> [RouterCandidate] {
+    package func fallback(for text: String, hints: [RouterCandidate] = []) -> [RouterCandidate] {
         let codex = text.localizedCaseInsensitiveContains(WorkClient.codex.name)
         let preferred: WorkClient = codex ? .codex : .antigravity
         func mentions(_ value: String) -> Bool { !value.isEmpty && text.localizedCaseInsensitiveContains(value) }
-        let matches = candidates.filter { mentions($0.folderName) || mentions($0.title) }
+        let matches = candidates.filter { mentions($0.folderName) || mentions($0.alias) || mentions($0.title) }
         let siblings = candidates.filter { row in
             row.client == preferred && matches.contains { $0.folderPath == row.folderPath }
         }
@@ -105,6 +97,7 @@ package struct ContextSnapshot: Sendable {
         }
         add(candidates.first { mentions($0.conversationId) })
         add(pool.first { $0.client == preferred && mentions($0.meridianTaskId) })
+        for hit in hints where !codex || hit.client == preferred { add(hit) }
         let recent = pool.first { $0.client == preferred } ?? pool.first
         add(recent)
         if let recent {

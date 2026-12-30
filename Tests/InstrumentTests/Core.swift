@@ -58,6 +58,7 @@ import Foundation
         try await suite.testContext()
         try await suite.testRouterMap()
         try await suite.testIncrementalSummaries()
+        try await suite.testRoutingDecisions()
         try await suite.testRouter()
     }
     func equal<T: Equatable>(_ a:T, _ b:T, line:UInt = #line, file:StaticString = #fileID) {

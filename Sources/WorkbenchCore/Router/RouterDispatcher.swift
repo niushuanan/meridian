@@ -34,7 +34,8 @@ package struct RouterDispatcher: Sendable {
     }
 
     package func send(_ target: RouterCandidate, prompt: String, attachments: [RouterAttachment],
-                      title: String, mode: String, pending: DeliveryPending? = nil) async throws -> DispatchReceipt {
+                      title: String, mode: String, pending: DeliveryPending? = nil,
+                      feedback: RouterFeedback? = nil) async throws -> DispatchReceipt {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw Problem("请先写下要发送的内容。") }
         let subject = String(Evidence.redact(title.isEmpty ? text : title).prefix(22))
@@ -67,6 +68,7 @@ package struct RouterDispatcher: Sendable {
             do { task = try FactoryLedger(root: root).append(update).taskID }
             catch { task = "" } // Delivery succeeded. The UI reports the missing card without resending.
         }
+        feedback?.record(profile: profile, target: target, prompt: text)
         return DispatchReceipt(client: target.client, folderName: target.folderName, conversationID: delivery.conversation,
                                projectID: delivery.project, mode: delivery.method, taskID: task, queued: delivery.queued)
     }

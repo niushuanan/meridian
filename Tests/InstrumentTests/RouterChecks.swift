@@ -41,9 +41,9 @@ extension Core {
         let router = QuickRouter(bridge: bridge, timeout: .seconds(3))
         let wav = Data("RIFF".utf8)
         var chunks = [String]()
-        await router.prepare()
+        await router.prepare(snapshot: snapshot)
         async let route = router.route("继续做", snapshot: snapshot, wav: wav)
-        async let polish = router.polish("保留对比", wav: wav) { chunks.append($0) }
+        async let polish = router.polish("保留对比", snapshot: snapshot, wav: wav) { chunks.append($0) }
         let (plan, draft) = await (route, polish)
         equal(plan.candidates, [target, recent, fresh])
         equal(plan.mode, "plan")
@@ -54,7 +54,7 @@ extension Core {
         let short = QuickRouter(bridge: bridge, timeout: .milliseconds(120))
         let delayed = await short.route("timeout", snapshot: snapshot)
         equal(delayed.candidates, snapshot.fallback(for: "timeout"))
-        equal(await short.polish("timeout"), "timeout")
+        equal(await short.polish("timeout", snapshot: snapshot), "timeout")
         let starts = try String(contentsOf: bridge.workspace.appending(path: "starts"), encoding: .utf8)
             .split(separator: "\n").compactMap { Int32($0) }
         equal(starts.count, 1)

@@ -62,7 +62,10 @@ enum AgentFixture {
             last += 1
             sid = str(last)
             role = "polish" if not p["mcpServers"] else ("route" if p["mcpServers"][0]["args"] == ["mcp","--router"] else "command")
-            assert p["_meta"]["antigravity"]["systemPrompt"]["append"]
+            prefix = p["_meta"]["antigravity"]["systemPrompt"]["append"]
+            assert prefix
+            if role == "route" and "对话索引" in prefix or role == "polish" and "术语表" in prefix:
+                with open("prefixes","a") as out: print(json.dumps([role,sid,prefix],ensure_ascii=False),file=out)
             sessions[sid] = dict(role=role, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
             answer(i, sessionId=sid, configOptions=options(sid))
         elif method == "session/set_config_option":
@@ -75,6 +78,8 @@ enum AgentFixture {
             assert cfg["mode"] == "default"
             prompts[sid] = i
             text = p["prompt"][0]["text"]
+            if role == "route" and "本地检索线索" in text:
+                with open("turns","a") as out: print(json.dumps([sid,text],ensure_ascii=False),file=out)
             if role == "polish" and text.startswith("旧摘要\n"):
                 assert cfg["model"] == "gemini-helium" and cfg["thought_level"] == "xhigh"
                 prior, recent = text.split("\n新增问答\n")
@@ -97,8 +102,11 @@ enum AgentFixture {
                 continue
             if role == "route" and len(p["prompt"]) == 1 and "改动测试" in text:
                 with open("routes","a") as out: print(text.splitlines()[-1], file=out)
-                item = dict(rank=1, client="antigravity", action="send", conversationId="c2")
-                chunk(sid, json.dumps(dict(candidates=[item], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                item = dict(rank=1, client="antigravity", action="send", conversationId="c2", confidence=.96,
+                            reason="指定了库存盘点", evidenceTier="explicit_target",intentRisk="read_or_discuss")
+                other = dict(rank=2, client="antigravity", action="send", conversationId="c1", confidence=.21,
+                             reason="主题相似",evidenceTier="weak_guess",intentRisk="normal_edit")
+                chunk(sid, json.dumps(dict(candidates=[item,other], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
                 answer(prompts.pop(sid), stopReason="end_turn")
                 continue
             if role == "command" and text.endswith("same question"):

@@ -4,7 +4,7 @@ import WorkbenchCore
 
 extension AgentState {
     func showCandidates() {
-        guard !locked, !routeBusy, stage == .composing else { return }
+        guard !locked, !routeBusy || target != nil, stage == .composing else { return }
         if candidates.isEmpty {
             snapshot = nil
             locate(prompt, prompt.isEmpty ? .snapshot : .request(nil))
@@ -99,7 +99,8 @@ extension AgentState {
         shipment = Task {
             do {
                 let receipt = try await dispatcher.send(target, prompt: prompt, attachments: attachments,
-                                                        title: title, mode: mode, pending: pending)
+                                                        title: title, mode: mode, pending: pending,
+                                                        feedback: RouterFeedback(plan: plan, spoken: spoken))
                 guard !Task.isCancelled else { return }
                 delivered(receipt)
             } catch {

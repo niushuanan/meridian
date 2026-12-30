@@ -27,6 +27,8 @@ import WorkbenchCore
     @ObservationIgnored var inputKeys = [NSEvent]()
     @ObservationIgnored var held = false
     @ObservationIgnored var pinned = false
+    @ObservationIgnored var plan: RoutePlan?
+    @ObservationIgnored var spoken = ""
     @ObservationIgnored var title = ""
     @ObservationIgnored var mode = "execute"
 
@@ -128,7 +130,7 @@ import WorkbenchCore
         guard profile != nil else { return }
         let job = beginSnapshot()
         let terms = Task { await job.value.contextualStrings }
-        let opening = voice.start(contextualStrings: terms, onSpeech: { [router] in await router?.prepare() }) { [weak self] text in
+        let opening = voice.start(contextualStrings: terms, onSpeech: { [router] in await router?.prepare(snapshot: job.value) }) { [weak self] text in
             self?.preview = text
         } onLevel: { [weak self] level in self?.rms = level }
         capture = Task {
@@ -202,18 +204,20 @@ import WorkbenchCore
         let prefix = appended("")
         clearSuggestion()
         if !pinned { locate(prefix + draft.text, .request(draft.wav)) }
+        let source = beginSnapshot()
         polishing = Task {
-            let result = await router?.polish(draft.text, wav: draft.wav) { [weak self] text in
+            let result = await router?.polish(draft.text, snapshot: source.value, wav: draft.wav) { [weak self] text in
                 guard let self, polishing != nil, !Task.isCancelled else { return }
                 if !streaming { pose = .bubblePop(.prompt) }
                 streaming = true
                 prompt = prefix + text
+                spoken = prompt
             } ?? draft.text
             guard !Task.isCancelled else { return }
             if result.isEmpty {
                 issue = "没听清这段话，请再说一次或直接输入。"
                 focusRequested = true
-            } else { prompt = prefix + result }
+            } else { prompt = prefix + result; spoken = prompt }
             if !streaming { pose = .bubblePop(.prompt) }
             streaming = false
             promptBusy = false
@@ -265,6 +269,8 @@ import WorkbenchCore
         prompt = ""
         issue = ""
         clearSuggestion()
+        spoken = ""
+        plan = nil
         attachments = []
         candidates = []
         selected = 0

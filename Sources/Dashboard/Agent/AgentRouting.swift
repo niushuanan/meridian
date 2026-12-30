@@ -58,13 +58,15 @@ extension AgentState {
             switch input {
             case .request(let audio): wav = audio
             case .snapshot, .edit:
-                candidates = snapshot.fallback(for: text)
-                selected = 0
+                if target == nil {
+                    candidates = snapshot.fallback(for: text)
+                    selected = 0
+                }
                 guard case .edit = input, router != nil,
                       text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else { return }
+                routeBusy = !expanded
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
                 guard !pinned, prompt == text else { return }
-                routeBusy = !expanded
                 wav = nil
             }
             guard let router else {
@@ -74,11 +76,14 @@ extension AgentState {
             }
             let plan = await router.route(text, snapshot: snapshot, wav: wav)
             guard !Task.isCancelled, !pinned else { return }
+            if case .edit = input, target != nil && (!plan.matched || expanded) { return }
+            self.plan = plan
+            let changed = target != plan.candidates.first
             candidates = plan.candidates
             title = plan.title
             mode = plan.mode
             selected = 0
-            pose = .bubblePop(.route)
+            if changed { pose = .bubblePop(.route) }
         }
     }
 }
