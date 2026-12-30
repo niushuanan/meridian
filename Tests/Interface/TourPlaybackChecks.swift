@@ -117,9 +117,12 @@ extension OnboardingChecks {
         try await Capture.click(window, "settings-copy")
         try require(tour.workspace?.config.clipboard.string(forType: .string) == nil, "设置按钮透传到了真实工作台")
         try await advance(3.9, "settings-advanced")
-        try checkBindings(window)
+        try await checkBindings(window)
         let pointer = try frame("tour-cursor")
         try require(try frame("runtime-overrides").contains(CGPoint(x: pointer.midX, y: pointer.midY)), "导览指针偏离高级设置")
+        try await checkBindings(window, resizeTo: DashboardWindow.compact)
+        try shot("settings-resized-compact")
+        try await checkBindings(window, resizeTo: Capture.wide)
         try await advance(6, "settings-stages")
         try require(try frame("settings-step-3").minY < 110, "阶段锚点未定位")
         try await Capture.click(window, "tour-replay")
@@ -150,7 +153,11 @@ extension OnboardingChecks {
         }
     }
 
-    private static func checkBindings(_ window: NSWindow) throws {
+    private static func checkBindings(_ window: NSWindow, resizeTo size: CGSize? = nil) async throws {
+        if let size {
+            window.setContentSize(size)
+            try await Capture.settle(window)
+        }
         guard let bindings = Capture.frame(window, "runtime-bindings"), let dock = Capture.frame(window, "tour-callout"),
               bindings.minY >= Theme.headerHeight, bindings.maxY < dock.minY else {
             throw Problem("分场景引擎设置未完整显示在导览字幕上方")
@@ -168,7 +175,11 @@ extension OnboardingChecks {
             try require(demo.elapsed == demo.director.still && Capture.frame(window, "tour-cursor") == nil,
                         "减少动态效果仍在播放")
             if scene == .token { try topSix() }
-            if scene == .settings { try checkBindings(window) }
+            if scene == .settings {
+                try await checkBindings(window)
+                try await checkBindings(window, resizeTo: Capture.wide)
+                try await checkBindings(window, resizeTo: DashboardWindow.compact)
+            }
             if scene == .board {
                 guard let last = demo.model.board.cards.last,
                       let card = Capture.frame(window, "board-grid-card-" + last.id),

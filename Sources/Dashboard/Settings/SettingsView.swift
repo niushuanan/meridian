@@ -32,6 +32,7 @@ struct SettingsView: View {
             }
             GeometryReader { area in
                 let wide = area.size.width + (model.sidebarCollapsed ? 0 : Theme.sidebarWidth) >= 1040
+                let anchor = tourAnchor(height: area.size.height)
                 ScrollViewReader { reader in
                     HStack(alignment: .top, spacing: 22) {
                         ScrollView {
@@ -56,14 +57,14 @@ struct SettingsView: View {
                         } action: { _, bottom in atEnd = bottom }
                         .onChange(of: model.settingsSection, initial: true) {
                             guard let section = model.settingsSection else { return }
-                            reader.scrollTo(section, anchor: .top)
+                            // Changing motion preferences restarts the scene at section 1.
+                            if section != 1 || anchor == nil { reader.scrollTo(section, anchor: .top) }
                             model.settingsSection = nil
                         }
-                        .onChange(of: demo?.beat.event, initial: true) { _, event in
-                            let fitsDiagram = area.size.height >= 640
-                            guard event == .advanced || (event == .harness && !fitsDiagram) else { return }
+                        .onChange(of: anchor, initial: true) { _, anchor in
+                            guard let anchor else { return }
                             withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
-                                reader.scrollTo(fitsDiagram ? "runtime-overview" : "runtime-choices", anchor: .top)
+                                reader.scrollTo(anchor, anchor: .top)
                             }
                         }
                         if wide || demo != nil { anchors(reader) }
@@ -79,6 +80,14 @@ struct SettingsView: View {
             Button("恢复默认", role: .destructive) { config.reset() }
         } message: {
             Text("这会替换当前配置，保留任务和用量记录。")
+        }
+    }
+
+    private func tourAnchor(height: CGFloat) -> String? {
+        switch demo?.beat.event {
+        case .advanced: height >= 640 ? "runtime-overview" : "runtime-choices"
+        case .harness where height < 640: "runtime-choices"
+        default: nil
         }
     }
 
