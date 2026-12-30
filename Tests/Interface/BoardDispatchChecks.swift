@@ -51,11 +51,18 @@ extension InterfaceChecks {
         try require(try ledger.meta("welcomeSeenDay") == state.snapshot.today, "A normal visit failed to mark the brief as read")
         try await checkBoardSchedule(state, window, profile: profile, snap: snap)
         try await Capture.click(window, "board-brief-enter")
-        try require(state.current?.id == "covers" && !state.dossierOpen, "Unexpected first review")
+        guard let pin = state.current?.pin, pin.id == "covers", !state.dossierOpen else {
+            throw Problem("Unexpected first review")
+        }
+        try require(try ledger.readDossier(for: pin).contains("立即恢复原设置。"), "归档报告缺少验收与回退段落")
         try await Capture.click(window, "board-dossier")
+        try await waitForControl(window, "board-dossier-report")
+        try await waitForControl(window, "board-dossier-drawer") {
+            Capture.frame(window, "board-dossier-drawer")?.maxX == window.frame.width
+        }
         let drawer = try headerFrame(window, "board-dossier-drawer")
-        try require(drawer.width == Theme.inspectorWidth && drawer.maxX == window.frame.width &&
-                    Capture.frame(window, "board-dossier-report") != nil, "Missing full archived dossier")
+        try require(drawer.width == Theme.inspectorWidth && drawer.maxX == window.frame.width,
+                    "排查详情尺寸或右边界错误 \(drawer)")
         try snap("board-06-dossier")
         try await wheel(window, dy: -55, at: "board-dossier-drawer", expected: false)
         try require(state.current?.id == "covers", "Scrolling dossier moved the card")
