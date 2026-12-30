@@ -126,3 +126,38 @@ import Instrument
         live?.send(Message(.close))
     }
 }
+
+extension ResidentApp {
+    func configureLink() {
+        if link.arguments.isEmpty { hotkey.start(link) }
+        link.receive = { [weak self] message in
+            guard let self else { return }
+            switch message.action {
+            case .keyCapture, .keyResume: hotkey.capture(message.action == .keyCapture)
+            case .status: updateAccounts(message)
+            case .batch: updateSummary(message)
+            case .quit:
+                control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
+                quit()
+            case .ready:
+                hotkey.report()
+                var reply = message
+                reply.sequence = UInt64(link.pid ?? 0)
+                control?.send(reply)
+            default: break
+            }
+        }
+        link.failed = { [weak self] in self?.connectionFailed($0) }
+        link.exited = { [weak self] pid, status in
+            guard let self else { return }
+            if control == nil && !link.running { hotkey.capture(false) }
+            control?.send(Message(.close, id: "\(status)", sequence: UInt64(pid)))
+            if terminating {
+                Task {
+                    await self.control?.finish()
+                    self.finishTermination()
+                }
+            }
+        }
+    }
+}

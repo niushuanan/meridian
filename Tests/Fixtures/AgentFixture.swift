@@ -1,0 +1,155 @@
+import Foundation
+
+enum AgentFixture {
+    static func install(at home: URL) throws -> URL {
+        let bin = home.appending(path: ".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let script = bin.appending(path: "agy")
+        try source.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
+    }
+
+    private static let source = #"""
+    #!/usr/bin/python3 -B
+    import json, sys, os
+    assert sys.argv[1:] == ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
+    sessions, prompts = {}, {}
+    stopped = retry = peer = None
+    last = 0
+
+    def emit(**fields):
+        print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+
+    def answer(i, **result):
+        emit(id=i, result=result)
+
+    def update(sid, kind, **data):
+        emit(method="session/update", params=dict(sessionId=sid, update=dict(sessionUpdate=kind, **data)))
+
+    def chunk(sid, text):
+        update(sid, "agent_message_chunk", content=dict(type="text", text=text))
+
+    def options(sid):
+        values = sessions[sid]["values"]
+        def choice(k, values):
+            return dict(id=k, currentValue=sessions[sid]["values"][k],
+                        options=[dict(value=v, name=v) for v in values])
+        return [choice("model", ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"]),
+                choice("thought_level", ["low","medium","high","xhigh"]), choice("mode", ["default","plan"])]
+
+    def challenge(sid, name, args):
+        tool = dict(toolCallId="op-" + sid, name=name, rawInput=args)
+        update(sid, "tool_call", **tool)
+        update(sid, "tool_call_update", toolCallId=tool["toolCallId"], status="pending")
+        emit(id="ask-" + sid, method="session/request_permission",
+             params=dict(sessionId=sid, toolCall={"toolCallId":tool["toolCallId"]},
+                         options=[dict(optionId="no-"+sid,kind="reject_once"), dict(optionId="yes-"+sid,kind="allow_once")]))
+
+    def delayed_events():
+        if retry and stopped not in sessions:
+            chunk(stopped, "stale")
+            challenge(stopped, "run_command", dict(CommandLine="late"))
+
+    for line in sys.stdin:
+        req = json.loads(line)
+        method, p, i = req.get("method"), req.get("params",{}), req.get("id")
+        sid = p.get("sessionId")
+        if method == "initialize":
+            with open("starts","a") as out: print(os.getpid(), file=out)
+            answer(i, protocolVersion=1)
+        elif method == "session/new":
+            last += 1
+            sid = str(last)
+            role = "polish" if not p["mcpServers"] else ("route" if p["mcpServers"][0]["args"] == ["mcp","--router"] else "command")
+            assert p["_meta"]["antigravity"]["systemPrompt"]["append"]
+            sessions[sid] = dict(role=role, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
+            answer(i, sessionId=sid, configOptions=options(sid))
+        elif method == "session/set_config_option":
+            assert p["configId"] in sessions[sid]["values"]
+            sessions[sid]["values"][p["configId"]] = p["value"]
+            answer(i, configOptions=options(sid))
+        elif method == "session/prompt":
+            role = sessions[sid]["role"]
+            cfg = sessions[sid]["values"]
+            assert cfg["mode"] == "default"
+            prompts[sid] = i
+            text = p["prompt"][0]["text"]
+            if role == "route" and text == "parallel":
+                peer = sid
+                chunk(peer, "still ")
+                continue
+            if role == "route" and len(p["prompt"]) == 1 and "改动测试" in text:
+                with open("routes","a") as out: print(text.splitlines()[-1], file=out)
+                item = dict(rank=1, client="antigravity", action="send", conversationId="c2")
+                chunk(sid, json.dumps(dict(candidates=[item], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
+            if role == "command" and text.endswith("same question"):
+                if stopped is None:
+                    stopped = sid
+                    challenge(sid, "run_command", dict(CommandLine="first"))
+                else:
+                    assert sid != stopped
+                    retry = sid
+                    delayed_events()
+                continue
+            if "timeout" in text: continue
+            if "invalid" in text:
+                chunk(sid,"{}")
+                answer(i,stopReason="end_turn")
+                continue
+            if role == "command" and text == "reject":
+                sessions[sid]["role"] = "reject"
+                challenge(sid, "run_command", dict(CommandLine="pwd"))
+                continue
+            if role == "command":
+                challenge(sid, "call_mcp_tool", dict(ServerName="meridian", ToolName="meridian_codex_relay",
+                          Arguments=dict(action="steer",message="确认测试")))
+                continue
+            assert cfg["thought_level"] == "low"
+            assert cfg["model"] == ("gemini-4-hydrogen" if role=="route" else "gemini-helium")
+            assert p["prompt"][1] == dict(type="audio",data="UklGRg==",mimeType="audio/wav")
+            if len(prompts) == 2:
+                for key in list(prompts): challenge(key,"write_file",dict(TargetFile="test"))
+        elif method is None:
+            sid = i[4:]
+            if sid == stopped:
+                assert req["result"]["outcome"] == {"outcome":"selected","optionId":"no-"+sid}
+                if sid in sessions:
+                    sessions[sid]["denied"] = True
+                else:
+                    for key, text in [(retry,"fresh"), (peer,"alive")]:
+                        if key:
+                            chunk(key, text)
+                            answer(prompts.pop(key), stopReason="end_turn")
+                    stopped = retry = peer = None
+                continue
+            role = sessions[sid]["role"]
+            prefix = "yes-" if role == "command" else "no-"
+            assert req["result"]["outcome"] == {"outcome":"selected","optionId":prefix+sid}
+            update(sid,"tool_call_update",toolCallId="op-"+sid,status="in_progress")
+            update(sid,"tool_call_update",toolCallId="op-"+sid,status="completed" if role=="command" else "failed")
+            if role == "route":
+                chunk(sid, json.dumps(dict(candidates=[
+                    dict(rank=1,client="codex",action="send",conversationId="not-in-snapshot",folderPath="/untrusted"),
+                    dict(rank=2,client="antigravity",action="send",conversationId="c2",folderPath="/untrusted")
+                ], recommendedTitle="继续处理筛选条件", recommendedExecutionMode="plan")))
+            elif role == "reject":
+                sessions[sid]["role"] = "command"
+            elif role == "polish":
+                chunk(sid,"<think>internal</think>保留")
+                chunk(sid,"对比。")
+            else:
+                chunk(sid,"ok")
+            answer(prompts.pop(sid),stopReason="end_turn")
+        elif method == "session/cancel":
+            if sid == stopped: assert sessions[sid]["denied"]
+            prompts.pop(sid,None)
+        elif method == "session/close":
+            if sid == stopped: assert sid not in prompts
+            sessions.pop(sid)
+            answer(i)
+            if sid == stopped: delayed_events()
+    """#
+}

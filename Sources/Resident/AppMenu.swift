@@ -32,7 +32,7 @@ extension ResidentApp {
     func applicationDidBecomeActive(_ notification: Notification) {
         // A focus handoff during close must never enqueue a replacement window.
         guard control == nil, menuWindow?.isVisible != true, link.running, !link.closing else { return }
-        openMain()
+        link.notify(Message(.open, id: "focus"))
     }
 
     @objc func quit() {

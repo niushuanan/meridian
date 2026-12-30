@@ -1,0 +1,214 @@
+import Foundation
+import Instrument
+
+package struct ContextProbe: Sendable {
+    let profile: URL
+    var transcript: ContextTranscript { ContextTranscript(profile: profile) }
+
+    package init(profile: URL = home) { self.profile = profile.standardizedFileURL }
+
+    enum Request {
+        case recent, one(String), match(String, Int)
+
+        var limit: Int {
+            switch self {
+            case .recent: 20
+            case .one: 1
+            case .match(_, let count): count
+            }
+        }
+        var keyword: String? {
+            if case .match(let term, _) = self { return term }
+            return nil
+        }
+        var id: String? {
+            if case .one(let id) = self { return id }
+            return nil
+        }
+    }
+
+    struct Hit: Sendable {
+        let candidate: RouterCandidate
+        var snippet = ""
+        var rollout = ""
+    }
+
+    func rows(_ client: WorkClient, _ request: Request) -> [Hit] {
+        switch client {
+        case .antigravity: antigravity(request)
+        case .codex: codex(request)
+        default: []
+        }
+    }
+
+    package func search(query: String, client: String = "", limit: Int = 6) throws -> [[String: String]] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { throw Problem("请提供要查找的对话主题或文件夹。") }
+        let request = Request.match(term, min(20, max(1, limit)))
+        let clients = [WorkClient.antigravity, .codex].filter { client.isEmpty || $0.rawValue == client }
+        guard !clients.isEmpty else { throw Problem("请选择 Antigravity 或 Codex。") }
+        return clients.flatMap { rows($0, request) }
+            .sorted { $0.candidate.updatedAt > $1.candidate.updatedAt }
+            .prefix(request.limit)
+            .map {
+                var row = $0.candidate.record(profile: profile)
+                if !$0.snippet.isEmpty { row["snippet"] = $0.snippet }
+                return row
+            }
+    }
+
+    package func messages(client: String, conversationId: String, lastN: Int = 6) throws -> [[String: String]] {
+        guard !conversationId.isEmpty, let client = WorkClient(rawValue: client),
+              let thread = rows(client, .one(conversationId)).first else { throw Problem("找不到这条桌面对话。") }
+        let count = min(max(1, lastN), 12)
+        if client == .antigravity { return transcript.antigravity(conversationId, lastN: count) }
+        return withHistory { transcript.codex(conversationId, path: thread.rollout, db: $0, lastN: count) }
+    }
+}
+
+private extension ContextProbe {
+    struct Project {
+        let id, path, name: String
+        var sidecar = false
+    }
+
+    static func path(_ raw: String) -> String {
+        if raw.hasPrefix("/") { return (raw as NSString).standardizingPath }
+        guard let url = URL(string: raw), url.isFileURL else { return "" }
+        return url.standardizedFileURL.path
+    }
+
+    func projects() -> [Project] {
+        let directory = profile.appending(path: ".gemini/config/projects")
+        let entries = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return entries.sorted { $0.path < $1.path }.compactMap { file in
+            guard file.pathExtension == "json", let bytes = try? Data(contentsOf: file),
+                  let row = object(bytes), !row.text("id").isEmpty else { return nil }
+            let resources = row["projectResources"] as? [String: Any]
+            let first = (resources?["resources"] as? [[String: Any]])?.first ?? [:]
+            let folder = first["gitFolder"] as? [String: Any] ?? first
+            return Project(id: row.text("id"), path: Self.path(folder.text("folderUri")), name: row.text("name"),
+                           sidecar: row["sidecar"] != nil && !(row["sidecar"] is NSNull))
+        }
+    }
+
+    func folders(_ client: WorkClient, _ projects: [Project], _ request: Request) -> [Hit] {
+        if request.id != nil { return [] }
+        return projects.compactMap { item in
+            guard !item.sidecar, !item.path.isEmpty else { return nil }
+            if let q = request.keyword, !item.path.localizedCaseInsensitiveContains(q),
+               !item.name.localizedCaseInsensitiveContains(q) { return nil }
+            return Hit(candidate: RouterCandidate(client: client, folderPath: item.path, projectId: item.id,
+                                                  title: ContextTranscript.excerpt(item.name)))
+        }
+    }
+
+    func antigravity(_ request: Request) -> [Hit] {
+        let projects = projects()
+        let file = profile.appending(path: ".gemini/antigravity/conversation_summaries.db")
+        var result = [Hit]()
+        if file.exists {
+            try? Database.readSQLite(.file(file)) { db in
+                func fetch(_ match: String?) throws {
+                    let projection = match == nil ? "" : ", f.rowid AS rid"
+                    let join = match == nil ? "" : "JOIN conversations_fts f ON f.conversation_id=c.conversation_id"
+                    var filter = ""
+                    if request.id != nil { filter = "AND c.conversation_id = ?" }
+                    else if request.keyword != nil {
+                        filter = match == nil ? "AND instr(lower(c.title),lower(?))>0" : "AND conversations_fts MATCH ?"
+                    }
+                    var sql = """
+                        SELECT c.conversation_id, c.project_id, c.workspace_uris, c.title,
+                               unixepoch(c.last_modified_time) AS updated\(projection)
+                        FROM conversation_summaries c \(join)
+                        WHERE c.parent_conversation_id = '' AND c.nesting_depth = 0 AND c.killed = 0
+                        AND coalesce(c.source,'') != 'CORTEX_TRAJECTORY_SOURCE_CLI' AND c.project_id != 'default-cli-project'
+                        \(filter) ORDER BY c.last_modified_time DESC LIMIT \(request.limit * 2)
+                        """
+                    if match != nil {
+                        // Generate excerpts only for the newest hits, not every matching text chunk.
+                        sql = """
+                            WITH hits AS MATERIALIZED (\(sql))
+                            SELECT h.*, snippet(conversations_fts,-1,'','',' ',20)
+                            FROM hits h CROSS JOIN conversations_fts f ON f.rowid=h.rid
+                            WHERE conversations_fts MATCH ?1 ORDER BY h.updated DESC
+                            """
+                    }
+                    try db.query(sql, binding: match ?? request.keyword ?? request.id) { row in
+                        let id = row.text(0), project = projects.first { $0.id == row.text(1) }
+                        guard result.count < request.limit, !id.isEmpty, project?.sidecar != true,
+                              !result.contains(where: { $0.candidate.conversationId == id }) else { return }
+                        let roots = try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8)) as? [String]
+                        var path = Self.path(roots?.first ?? "")
+                        if path.isEmpty { path = project?.path ?? "" }
+                        guard !path.isEmpty else { return }
+                        let title = ContextTranscript.title(row.text(3))
+                        let question = transcript.antigravity(id).first?["text"] ?? title
+                        guard !question.isEmpty else { return }
+                        let candidate = RouterCandidate(client: .antigravity, folderPath: path, projectId: row.text(1),
+                                                        conversationId: id, lastUserQuestion: question,
+                                                        updatedAt: Date(timeIntervalSince1970: Double(row.number(4))), title: title)
+                        let snippet = match == nil ? "" : ContextTranscript.excerpt(row.text(6))
+                        result.append(Hit(candidate: candidate, snippet: snippet))
+                    }
+                }
+                if let q = request.keyword {
+                    let literal = q.replacingOccurrences(of: "\"", with: "\"\"")
+                    try? fetch("\"" + literal + "\"*")
+                }
+                if result.count < request.limit { try fetch(nil) }
+            }
+        }
+        return result + folders(.antigravity, projects, request)
+    }
+
+    func withHistory<T>(_ read: (Database?) -> T) -> T {
+        if transcript.history.exists,
+           let value = try? Database.readSQLite(.file(transcript.history), read) { return value }
+        return read(nil)
+    }
+
+    func codex(_ request: Request) -> [Hit] {
+        let state = profile.appending(path: ".codex/state_5.sqlite")
+        guard state.exists else { return [] }
+        var projects = [Project](), result = [Hit]()
+        try? Database.readSQLite(.file(state)) { db in
+            try? db.query("""
+                SELECT p.id,r.path,p.name FROM projects p JOIN project_roots r ON p.id=r.project_id
+                WHERE r.position=(SELECT min(position) FROM project_roots WHERE project_id=p.id)
+                """) { row in
+                projects.append(Project(id: row.text(0), path: Self.path(row.text(1)), name: row.text(2)))
+            }
+            var filter = ""
+            if request.id != nil { filter = "AND id = ?" }
+            if request.keyword != nil {
+                filter = "AND (" + ["title", "name", "cwd", "first_user_message"].map {
+                    "instr(lower(\($0)),lower(?1))>0"
+                }.joined(separator: " OR ") + ")"
+            }
+            withHistory { history in
+                // Match the partial index verbatim, then exclude CLI sessions before ranking.
+                try? db.query("""
+                    SELECT id, updated_at_ms, cwd, coalesce(nullif(name,''),title), rollout_path
+                    FROM threads WHERE archived = 0 AND preview <> '' AND attached_thread_parent_id IS NULL
+                    AND source IN ('cli','vscode','{"custom":"atlas"}','{"custom":"chatgpt"}')
+                    AND source <> 'cli'
+                    AND coalesce(thread_source,'') NOT IN ('subagent','guardian_review')
+                    \(filter) ORDER BY updated_at_ms DESC, id DESC LIMIT \(request.limit)
+                    """, binding: request.keyword ?? request.id) { row in
+                    let id = row.text(0), path = Self.path(row.text(2)), file = row.text(4)
+                    guard !id.isEmpty, !path.isEmpty else { return }
+                    let project = projects.first { $0.path == path }
+                    let title = ContextTranscript.title(row.text(3))
+                    let question = transcript.codex(id, path: file, db: history).first?["text"] ?? title
+                    guard !question.isEmpty else { return }
+                    let candidate = RouterCandidate(client: .codex, folderPath: path, projectId: project?.id ?? "",
+                                                    conversationId: id, lastUserQuestion: question,
+                                                    updatedAt: Date(timeIntervalSince1970: Double(row.number(1)) / 1000), title: title)
+                    result.append(Hit(candidate: candidate, rollout: file))
+                }
+            }
+        }
+        return result + folders(.codex, projects, request)
+    }
+}

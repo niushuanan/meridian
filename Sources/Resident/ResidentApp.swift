@@ -12,6 +12,7 @@ import MenuPanel
     private lazy var feed = MenuFeed(root: root) { [weak self] result in self?.display(result) }
     private var summary = MenuSummary()
     let link = WindowLink()
+    let hotkey = HotkeyTap()
     private(set) var control: Channel?
     var terminating = false
     private var checking: Timer?
@@ -80,57 +81,36 @@ import MenuPanel
         status.button?.toolTip = "Meridian"
     }
 
-    private func configureLink() {
-        link.receive = { [weak self] message in
-            guard let self else { return }
-            switch message.action {
-            case .status:
-                if let values = message.accounts {
-                    data.accounts = values
-                    accountRead = Date()
-                }
-                data.pending = message.id
-                if message.status == .failed { errors = "预约未完成，请到账号台核对登录。" }
-                if message.status == .changed || message.status == .cancelled { errors = "" }
-                watchReservation()
-                render()
-                if message.accounts != nil { tickAutoQuota() }
-            case .batch:
-                if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
-                    data.unit = unit
-                    if data.pulse.isReady { status.button?.title = " " + data.reading }
-                }
-                if let forecast = message.forecast {
-                    data.remaining = forecast
-                    data.cost = message.cost
-                    summary.received = message.totals
-                }
-                if message.unit != nil || message.forecast != nil { render() }
-            case .quit:
-                control?.send(Message(.quit, sequence: UInt64(link.pid ?? 0)))
-                quit()
-            case .ready:
-                var reply = message
-                reply.sequence = UInt64(link.pid ?? 0)
-                control?.send(reply)
-            default: break
-            }
+    func connectionFailed(_ text: String) {
+        errors = text
+        render()
+        control?.send(Message(.status, id: "failed"))
+    }
+
+    func updateAccounts(_ message: Message) {
+        if let values = message.accounts {
+            data.accounts = values
+            accountRead = Date()
         }
-        link.failed = { [weak self] text in
-            self?.errors = text
-            self?.render()
-            self?.control?.send(Message(.status, id: "failed"))
+        data.pending = message.id
+        if message.status == .failed { errors = "预约未完成，请到账号台核对登录。" }
+        if message.status == .changed || message.status == .cancelled { errors = "" }
+        watchReservation()
+        render()
+        if message.accounts != nil { tickAutoQuota() }
+    }
+
+    func updateSummary(_ message: Message) {
+        if let raw = message.unit, let unit = TokenUnit(rawValue: raw), unit != data.unit {
+            data.unit = unit
+            if data.pulse.isReady { status.button?.title = " " + data.reading }
         }
-        link.exited = { [weak self] pid, status in
-            guard let self else { return }
-            control?.send(Message(.close, id: "\(status)", sequence: UInt64(pid)))
-            if terminating {
-                Task {
-                    await self.control?.finish()
-                    self.finishTermination()
-                }
-            }
+        if let forecast = message.forecast {
+            data.remaining = forecast
+            data.cost = message.cost
+            summary.received = message.totals
         }
+        if message.unit != nil || message.forecast != nil { render() }
     }
 
     private func accept(_ result: Result<LedgerPulse, Error>) {
@@ -320,6 +300,7 @@ import MenuPanel
         refresh?.invalidate()
         panelTimer?.invalidate()
         checking?.invalidate()
+        hotkey.stop()
         link.close()
         do { _ = try engine?.finish() }
         catch { NSLog("账本写入未完成 · %@", error.localizedDescription) }

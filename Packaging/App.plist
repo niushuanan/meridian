@@ -18,4 +18,6 @@
     <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><false/>
+    <key>NSMicrophoneUsageDescription</key><string>录制你说的指令。听写不清时，Meridian 会把这段录音交给 Antigravity 识别。</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>在这台 Mac 上把口述转成可编辑的文字。</string>
 </dict></plist>

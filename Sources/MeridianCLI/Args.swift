@@ -14,10 +14,10 @@ struct Args {
     static let usage = """
     Meridian \(Meridian.version) · 在任意命令末尾加 --json 供脚本读取
     meridian status
-    meridian ask "问题" [--session ID] [--model provider/model] [--effort low|high|max]
-    meridian run "任务" [--session ID] [--model provider/model] [--effort X] [--full]
+    meridian ask "问题" [--session ID] [--model 模型ID] [--effort low|medium|high|xhigh]
+    meridian run "任务" [--session ID] [--model 模型ID] [--effort X] [--full]
     meridian ask --models | --sessions
-    meridian mcp  （仅用于标准输入输出协议）
+    meridian mcp [--router]  （仅用于标准输入输出协议）
     meridian token [summary|models|forecast] [--range today|7d|30d|all] [--client X] [--model X] [--top N] [--cny R]
     meridian accounts [list|current|refresh [ID]|add]
     meridian accounts switch [ID|邮箱|中转名] [--restore-official] [--restart|--later|--no-restart] [--confirm-new-thread]

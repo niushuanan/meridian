@@ -6,9 +6,9 @@ import MenuPanel
 
 @Observable @MainActor final class CommandState {
     let client: HarnessBridge?
-    var options = [HarnessModel.kimi]
-    var option = HarnessModel.kimi
-    var efforts = ["low", "high", "max"]
+    var options = [HarnessModel.neon]
+    var option = HarnessModel.neon
+    var efforts = ["low", "medium", "high", "xhigh"]
     var effort = "high"
     var access = AgentAccess.confirm
     var visible = false
@@ -31,6 +31,7 @@ import MenuPanel
     var approvals = [HarnessCall]()
     var issue = ""
     private var sessionID: String?
+    @ObservationIgnored private var answering: String?
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var opening: Task<HarnessSession, Error>?
 
@@ -46,21 +47,23 @@ import MenuPanel
     }
 
     private func connection() async throws -> HarnessSession {
-        guard let client else { throw Problem("当前预览无法连接本机 DSH。") }
+        guard let client else { throw Problem("当前预览无法连接本机 Antigravity。") }
         if let opening { return try await opening.value }
-        let job = Task { [sessionID] in try await client.open(resuming: sessionID) }
+        let job = Task { [sessionID] in
+            defer { opening = nil; loading = false }
+            do {
+                let session = try await client.open(resuming: sessionID)
+                install(session)
+                return session
+            } catch {
+                ready = false
+                self.sessionID = nil
+                throw error
+            }
+        }
         opening = job
         loading = true
-        defer { opening = nil; loading = false }
-        do {
-            let session = try await job.value
-            install(session)
-            return session
-        } catch {
-            ready = false
-            sessionID = nil
-            throw error
-        }
+        return try await job.value
     }
 
     func open() {
@@ -91,6 +94,12 @@ import MenuPanel
     func resetAnswer() {
         request?.cancel()
         request = nil
+        if let id = answering {
+            answering = nil
+            sessionID = nil
+            ready = false
+            Task { [client] in await client?.close(id) }
+        }
         busy = false
         thinking = false
         answer = nil
@@ -115,7 +124,7 @@ import MenuPanel
     }
 
     func approve(_ decision: Approval, call: HarnessCall) {
-        guard let sessionID, let client else { return }
+        guard let sessionID = answering, approvals.contains(call), let client else { return }
         if decision == .copy {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(call.copyText, forType: .string)
@@ -126,7 +135,7 @@ import MenuPanel
 
     func ask(page: Page, task: String) {
         guard !busy else { return }
-        guard let client else { issue = "当前预览无法连接本机 DSH。"; return }
+        guard let client else { issue = "当前预览无法连接本机 Antigravity。"; return }
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         resetAnswer()
@@ -142,6 +151,8 @@ import MenuPanel
         request = Task {
             defer {
                 if !Task.isCancelled {
+                    answering = nil
+                    request = nil
                     busy = false
                     thinking = false
                     approvals = []
@@ -149,18 +160,21 @@ import MenuPanel
                 }
             }
             do {
+                try Task.checkCancellation()
                 let session = try await connection()
                 try Task.checkCancellation()
+                answering = session.id
                 try await client.prompt(session.id, prompt, access: access) { [weak self] event in
-                    guard let self, self.busy, self.query.trimmingCharacters(in: .whitespacesAndNewlines) == question else { return }
+                    guard let self, self.answering == session.id else { return }
                     self.receive(event)
                 }
                 try Task.checkCancellation()
                 if answer?.isEmpty != false { issue = "没有收到结论，请重新提问。" }
             } catch {
+                let connected = await client.memory != nil
                 guard !Task.isCancelled else { return }
                 issue = error.localizedDescription
-                ready = await client.memory != nil
+                ready = connected
             }
         }
     }

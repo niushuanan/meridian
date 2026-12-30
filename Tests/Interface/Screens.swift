@@ -4,6 +4,9 @@ import ImageIO
 
 enum Screens {
     static let names = [
+        "agent-home", "agent-listening", "agent-confirm", "agent-top3", "agent-dispatch", "agent-flight", "agent-delivered",
+        "agent-confirm-compact", "hud-listening", "hud-locating", "hud-plain", "hud-confirm", "hud-top3",
+        "hud-unconfirmed", "hud-queued",
         "v8-lightbox-wide", "v8-lightbox-compact",
         "v8-timeline-wide", "v8-launch-wide", "v8-codex-wide", "v8-factory-wide", "v8-drawer-wide",
         "v8-drawer-more-wide", "v8-status-wide", "v8-stages-wide", "v8-stages-compact",
@@ -69,12 +72,13 @@ enum Screens {
                 }
                 let menu = name.hasPrefix("05"), compact = name.hasPrefix("07") || name.hasSuffix("-compact")
                 let wide = name == "01-token-monitor" || name.hasSuffix("-wide")
-                let expected = menu ? (864, name.hasPrefix("05b") ? 1116 : 1308) : compact ? (1920, 1280) : wide ? (2560, 1600) : (2360, 1480)
+                let expected = name.hasPrefix("hud-") ? (1120, 920) : menu ? (864, name.hasPrefix("05b") ? 1116 : 1308) : compact ? (1920, 1280) : wide ? (2560, 1600) : (2360, 1480)
                 try require((raster.pixelsWide, raster.pixelsHigh) == expected, "Invalid Retina size for \(name)")
                 lines += raster.pixelsHigh
                 pixels += raster.pixelsHigh * raster.pixelsWide
                 let surface = try UsageSurfaceChecks(raster, name)
                 try surface.coolSurfaces()
+                if name.hasPrefix("hud-") || name.hasPrefix("agent-") { return }
                 try accountMarks(raster, name)
                 if name.contains("-auto-") { try autoSwitch(raster, name) }
                 if UsageSurfaceChecks.handles(name) { return try surface.check() }

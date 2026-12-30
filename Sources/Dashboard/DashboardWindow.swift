@@ -13,7 +13,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     let window: NSWindow
     let model: Workspace
     let host: NSHostingView<WorkspaceView>
-    var closed: () -> Void = {}
+    var closed: (() -> Void)?
     var requestQuit: (() -> Void)?
     private var monitor: Any?
 
@@ -44,16 +44,33 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         host.sizingOptions = []
         host.safeAreaRegions = []
         host.frame = content.bounds
-        host.autoresizingMask = [.width, .height]
+        // Pin the root once so AppKit can reuse its layout engine across mounted pages.
+        host.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            host.topAnchor.constraint(equalTo: content.topAnchor),
+            host.widthAnchor.constraint(equalTo: content.widthAnchor),
+            host.heightAnchor.constraint(equalTo: content.heightAnchor)
+        ])
         window.contentView = content
         window.initialFirstResponder = host
         // Full-size content already includes the toolbar. minSize would add its height again.
         window.contentMinSize = Self.compact
         window.setContentSize(size)
         window.center()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-            guard let self, event.window === window else { return event }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            if let panel = model.agent.panel, event.window === panel, event.type == .keyDown,
+               event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+               event.charactersIgnoringModifiers == "k", window.isVisible && !window.isMiniaturized {
+                model.showCommands()
+                window.makeKey()
+                return nil
+            }
+            guard event.window === window else { return event }
+            if model.agent.recorder.consume(event) { return nil }
+            if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {
                 // Commit the active field before a preset or reset button changes the same value.
                 if SelectSurface.current(in: window) != nil,
@@ -69,7 +86,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
                     return nil
                 }
                 if !event.modifierFlags.contains(.command) { return event }
-                if ["\\", "k", "w", "q", "1", "2", "3", "4"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
+                if ["\\", "k", "w", "q", "1", "2", "3", "4", "5", "6"].contains(event.charactersIgnoringModifiers) { menu.dismiss() }
             }
             if model.shortcut(event) { return nil }
             if event.modifierFlags.contains(.command) {
@@ -123,13 +140,19 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         centerWindowButtons()
         SelectSurface.current(in: window)?.dismiss()
     }
-    func windowDidResignKey(_ notification: Notification) { SelectSurface.current(in: window)?.dismiss() }
+    func windowDidResignKey(_ notification: Notification) {
+        model.agent.recorder.cancel()
+        SelectSurface.current(in: window)?.dismiss()
+    }
     func windowWillClose(_ notification: Notification) {
         SelectSurface.current(in: window)?.dismiss()
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        model.stop()
-        closed()
+        model.setWindowVisible(false)
+        model.commands.close()
+        model.agent.detachWindow()
+        if let closed { closed() }
+        else if model.agent.panel == nil { model.stop() }
     }
     func windowDidBecomeKey(_ notification: Notification) {
         centerWindowButtons()
@@ -141,6 +164,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     private var controller: DashboardWindow?
     private var channel: Channel?
     private var exiting = false
+    private var retire: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task {
@@ -185,6 +209,10 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             let output = Channel(.standardOutput)
             channel = output
             model.accounts.menuAddresses = Self.menuLabels
+            model.agent.recorder.notify = { output.send($0) }
+            model.agent.idle = { [weak self, weak model] in
+                if let model { self?.retireIfIdle(model, after: .seconds(300)) }
+            }
             model.accounts.onUpdate = { output.send($0) }
             model.token.forecast = { output.send($0) }
             model.setWindowVisible(false)
@@ -197,14 +225,35 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         }
     }
 
+    private func retireIfIdle(_ model: Workspace, after delay: Duration) {
+        guard controller == nil, !exiting else { return }
+        retire?.cancel()
+        retire = Task { [weak self, weak model] in
+            do { try await Task.sleep(for: delay, tolerance: .milliseconds(100)) } catch { return }
+            guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
+            receive(nil, model: model)
+        }
+    }
+
     private func attach(_ model: Workspace) -> DashboardWindow {
+        retire?.cancel()
+        retire = nil
         let controller = DashboardWindow(model)
         self.controller = controller
         model.delivery.revealForFeedback = { [weak controller, weak model] in
             guard let controller, let model else { return }
             controller.show(activate: !model.sample && !CommandLine.arguments.contains("--measure-root"))
         }
-        controller.closed = { [weak self] in self?.finish() }
+        controller.closed = { [weak self] in
+            guard let self else { return }
+            self.controller = nil
+            guard model.agent.panel != nil else { finish(model); return }
+            // Keep the existing pipe, microphone and delivery alive until the panel closes.
+            model.agent.idle = { [weak self, weak model] in
+                guard let self, let model, self.controller == nil else { return }
+                self.finish(model)
+            }
+        }
         if channel != nil {
             controller.requestQuit = { [weak self] in self?.channel?.send(Message(.quit)) }
         }
@@ -213,8 +262,8 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 
     private func receive(_ message: Message?, model: Workspace) {
         guard let message, message.action != .close else {
-            if let controller { controller.window.performClose(nil) }
-            else { model.stop(); finish() }
+            if message != nil, let controller { controller.window.performClose(nil) }
+            else { finish(model) }
             return
         }
         if message.action == .quit { channel?.send(Message(.quit)); return }
@@ -228,6 +277,9 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     }
 
     private func present(_ message: Message, model: Workspace) {
+        if message.action == .open, message.id == "focus", controller == nil { return }
+        // A modifier chord may abandon a cold start before a recording ever begins.
+        if message.action == .voicePrepare, retire == nil { retireIfIdle(model, after: .seconds(5)) }
         model.handle(message)
         if [.open, .assistant, .account].contains(message.action) {
             let controller = controller ?? attach(model)
@@ -241,12 +293,14 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         }
     }
 
-    private func finish() {
+    private func finish(_ model: Workspace) {
         guard !exiting else { return }
         exiting = true
+        retire?.cancel()
+        model.stop()
         Task {
             channel?.send(Message(.close))
-            await controller?.model.finish()
+            await model.finish()
             await channel?.finish()
             NSApp.terminate(nil)
         }
@@ -290,36 +344,4 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         if fetch { await state.finish() }
         await output.finish()
     }
-}
-
-// Keep native dragging over the sidebar brand and traffic lights clear of toolbar buttons.
-struct WindowHandle: NSViewRepresentable {
-    final class Handle: NSView {
-        private var grabPoint: NSPoint?
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            guard let window else { return }
-            if event.clickCount == 2 {
-                grabPoint = nil
-                window.performZoom(nil)
-                return
-            }
-            grabPoint = event.locationInWindow
-            window.isMovable = true
-            defer { window.isMovable = false }
-            window.performDrag(with: event)
-        }
-
-        // The Window Server normally takes over. If AppKit keeps delivering the drag,
-        // keep the original point in the window under the pointer.
-        override func mouseDragged(with event: NSEvent) {
-            guard let window, let grabPoint else { return }
-            let pointer = window.convertPoint(toScreen: event.locationInWindow)
-            window.setFrameOrigin(NSPoint(x: pointer.x - grabPoint.x, y: pointer.y - grabPoint.y))
-        }
-    }
-    func makeNSView(context: Context) -> Handle { Handle() }
-    func updateNSView(_ view: Handle, context: Context) {}
 }

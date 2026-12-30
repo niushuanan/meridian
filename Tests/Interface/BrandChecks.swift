@@ -139,7 +139,7 @@ import SwiftUI
             let plain = try navigation(false), active = try navigation(true)
             try require(zip(plain, active).filter { $0 != $1 }.count > 50, "No selected state for \(page)")
         }
-        print("PASS NavIcon · four vector glyphs × two states at 32×32 pixels")
+        print("PASS NavIcon · six vector glyphs × two states at 32×32 pixels")
         let orb = BrandArt.image("ai-orb").representations.first
         try require(orb?.pixelsWide == 128 && orb?.pixelsHigh == 128, "Missing ai-orb")
         try require(TokenSource.clients.compactMap(BrandLogos.client).count == 8 &&

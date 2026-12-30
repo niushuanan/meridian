@@ -23,6 +23,12 @@ import SwiftUI
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
                 if CommandLine.arguments.contains("--chrome") {
+                    try checkSprite()
+                    try testVoice()
+                    try await testQuotaRefresh(work)
+                    try await testNavigation()
+                    try await Capture.agent(work)
+                    try await testAgent(work)
                     try await testBoardInterface(captureTo: work)
                     try await testWindowChrome(output: work)
                     try await testPipelineToolbar()
@@ -45,8 +51,11 @@ import SwiftUI
                     try await testPanelRotation(measureIdle: true)
                     try await Task.detached { try IdleSample.measure(app) }.value
                 } else {
+                    try checkSprite()
+                    try testVoice()
                     try await testVisibility(work)
                     try await testNavigation()
+                    try await testAgent(work)
                     try await testBoardInterface()
                     try await testWindowChrome()
                     try await testClicks()
@@ -89,7 +98,10 @@ import SwiftUI
         let model = Scenes.make()
         let controller = DashboardWindow(model)
         let window = controller.window
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer { if NSApp.isActive { previous?.activate() } }
         controller.show(activate: false)
+        try await Capture.focusForGesture(window)
         try await Capture.settle(window)
         try require(window.frame.size == DashboardWindow.standard && window.minSize == DashboardWindow.compact,
                     "Default \(window.frame) · host \(controller.host.frame) · minimum \(window.minSize)")
@@ -108,15 +120,25 @@ import SwiftUI
         func type(_ value: String, _ code: UInt16, cmd: Bool = false) {
             NSApp.sendEvent(key(value, code: code, cmd: cmd, window))
         }
-        for page in Page.allCases {
-            type(String(page.rawValue + 1), 18, cmd: true)
+        var visited = [Page.token]
+        for (index, page) in Page.allCases.enumerated() {
+            if !visited.contains(page) { visited.append(page) }
+            type(String(index + 1), 18, cmd: true)
             try require(model.page == page, "Page shortcut failed for \(page)")
             type("k", 40, cmd: true)
             try await Capture.settle(window)
             try require(state.visible && model.page == page, "⌘K changed the underlying page")
-            try require(host.subviews.count == page.rawValue + 1 && host.subviews.first === first &&
-                        host.subviews.filter { !$0.isHidden }.count == 1 && !host.subviews.last!.isHidden,
-                        "Inactive page still visible or an existing host was replaced")
+            try require(host.subviews.count == visited.count && host.subviews.first === first,
+                        "Switching to \(page) replaced a host or mounted \(host.subviews.count) pages for \(visited.count) visits")
+            let target = host.subviews[visited.firstIndex(of: page)!]
+            // A busy display can commit the first frame at the end of the first layout pass.
+            let deadline = ContinuousClock.now + .seconds(1)
+            while host.subviews.contains(where: { $0 !== target && !$0.isHidden }), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let visible = host.subviews.filter { !$0.isHidden }
+            try require(visible.count == 1 && visible.first === target,
+                        "Page \(page) · visible opacity \(visible.map(\.alphaValue)), target hidden \(target.isHidden)")
             type("\u{1B}", 53)
             try require(!state.visible, "Escape did not dismiss commands")
         }
@@ -140,7 +162,7 @@ import SwiftUI
                     "Reopen lost the selected page or work period")
         type("k", 40, cmd: true)
         state.query = "今天消耗快吗？"
-        try require(model.choices.map(\.action) == [.ask] && state.option == .kimi && state.access == .confirm, "Question routing or DSH default")
+        try require(model.choices.map(\.action) == [.ask] && state.option == .neon && state.access == .confirm, "Question routing or ACP default")
         type("\r", 36)
         try require(state.visible && !state.issue.isEmpty && !state.busy, "Offline question should permit retry")
         Scenes.answer(model)
@@ -166,7 +188,7 @@ import SwiftUI
         requested = false
         type("w", 13, cmd: true)
         try require(closed && !requested, "⌘W must only close the NSWindow")
-        print("PASS Navigation · four pages, ⌘K, minimize and restore, preserved work period, safe recommendation, ⌘Q and ⌘W")
+        print("PASS Navigation · six pages, ⌘K, minimize and restore, preserved work period, safe recommendation, ⌘Q and ⌘W")
     }
 
     func testViews() throws {
@@ -204,7 +226,7 @@ import SwiftUI
         pipeline.tab = .history
         pipeline.query = "交班流程建议"
         try require(pipeline.history.map(\.id) == ["work-4"], "Non-code deliverable not found")
-        try require(Page.allCases == [.token, .accounts, .board, .pipeline, .memory], "Five top-level pages")
+        try require(Page.allCases == [.agent, .token, .accounts, .board, .pipeline, .memory], "Six top-level pages")
         let memory = model.memory
         try require(!memory.live && memory.current?.name == "ChatGPT" && memory.current?.canQuit == true &&
                     memory.apps.filter { $0.background || $0.bundleID == "com.apple.finder" }.allSatisfy { !$0.canQuit },

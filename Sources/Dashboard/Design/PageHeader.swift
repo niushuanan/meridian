@@ -58,6 +58,9 @@ struct PageHeader<Controls: View>: View {
                     let pages = Page.allCases.map { SelectOption($0, $0.title, detail: model.badge(for: $0)) }
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
                         .controlID("page-switcher")
+                        .overlay {
+                            if page == .agent { FlightDestination(agent: model.agent, compact: true) }
+                        }
                 } else {
                     if page == .accounts {
                         BrandSymbol(brand: .codex).frame(width: 18, height: 18).allowsHitTesting(false)

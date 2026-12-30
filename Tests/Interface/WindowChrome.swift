@@ -76,7 +76,7 @@ extension InterfaceChecks {
                 try require(list.minX == title.minX && list.minY >= Theme.headerHeight && list.maxX <= size.width &&
                             list.height == CGFloat(Page.allCases.count) * SelectMetrics.row + 12, "Page list detached or clipped: \(list)")
                 if next == .memory { try await shot("05-page-switcher") }
-                let y = list.minY + 6 + (CGFloat(next.rawValue) + 0.5) * SelectMetrics.row
+                let y = list.minY + 6 + (CGFloat(next.shortcut - 1) + 0.5) * SelectMetrics.row
                 try await Capture.click(window, x: list.midX, y: y)
                 try require(model.page == next && model.sidebarCollapsed && SelectSurface.current(in: window) == nil,
                             "Selecting \(next) changed the sidebar or left the list open")
@@ -96,7 +96,7 @@ extension InterfaceChecks {
             try await clickTop("sidebar-toggle")
             try require(!model.sidebarCollapsed && model.delivery.tab == .factory, "Handle did not restore the overview")
             try checkHeader(window, collapsed: false)
-            print("PASS Chrome · \(size) · 44pt / 22pt · four pages, search, switcher, both toggle paths, full timeline")
+            print("PASS Chrome · \(size) · 44pt / 22pt · six pages, search, switcher, both toggle paths, full timeline")
         }
 
         // Keep the decision card and today's completed row in view together at 960×640.

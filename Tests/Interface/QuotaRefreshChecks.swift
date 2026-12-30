@@ -146,14 +146,14 @@ extension InterfaceChecks {
         let t0 = start
         try require(schedule.shouldRefresh(accounts: [], loaded: false, now: t0), "Unloaded menu must trigger initial fetch")
         try require(!schedule.shouldRefresh(accounts: [], loaded: false, now: t0.addingTimeInterval(60)), "Initial fetch did not back off")
-        let freshCard = QuickAccount(active, "z•••", "Pro", true, [.init("5h", 80, reset: t0.addingTimeInterval(3600))], stamp: t0.addingTimeInterval(2))
+        let freshCard = QuickAccount(active, "z***", "Pro", true, [.init("5h", 80, reset: t0.addingTimeInterval(3600))], stamp: t0.addingTimeInterval(2))
         try require(!schedule.shouldRefresh(accounts: [], loaded: true, now: t0.addingTimeInterval(400)), "Empty roster should not poll")
         try require(!schedule.shouldRefresh(accounts: [freshCard], loaded: true, now: t0.addingTimeInterval(240)), "Fresh menu card refreshed early")
         try require(schedule.shouldRefresh(accounts: [freshCard], loaded: true, now: t0.addingTimeInterval(300)), "5m menu tick missed grace window")
         try require(!schedule.shouldRefresh(accounts: [freshCard], loaded: true, now: t0.addingTimeInterval(360)), "Menu scheduler repeated inside 5m")
         schedule.noteRequested(t0.addingTimeInterval(400))
         try require(!schedule.shouldRefresh(accounts: [freshCard], loaded: true, now: t0.addingTimeInterval(600)), "Manual refresh did not delay auto-refresh")
-        let expiredCard = QuickAccount(active, "z•••", "Pro", true, [.init("5h", 80, reset: t0.addingTimeInterval(650))], stamp: t0.addingTimeInterval(640))
+        let expiredCard = QuickAccount(active, "z***", "Pro", true, [.init("5h", 80, reset: t0.addingTimeInterval(650))], stamp: t0.addingTimeInterval(640))
         try require(schedule.shouldRefresh(accounts: [expiredCard], loaded: true, now: t0.addingTimeInterval(680)), "Expired menu quota did not trigger refresh")
         print("PASS Account refresh · active first, peak \(peak), gaps \(delays) ms, single target, 5m auto-refresh, disk sync, silent backoff, menu schedule")
     }

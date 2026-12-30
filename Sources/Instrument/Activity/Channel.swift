@@ -1,8 +1,9 @@
 import Foundation
 
 package enum Page: Int, Sendable, Codable, CaseIterable {
-    case token, accounts, board, pipeline, memory
-    package var title: String { ["Token 观测台", "Codex 账号台", "监控画板", "交付流水线", "内存看板"][rawValue] }
+    case agent = 5, token = 0, accounts, board, pipeline, memory
+    package var shortcut: Int { Self.allCases.firstIndex(of: self)! + 1 }
+    package var title: String { ["Token 观测台", "Codex 账号台", "监控画板", "交付流水线", "内存看板", "Super Agent"][rawValue] }
 }
 
 package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
@@ -39,6 +40,7 @@ package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
 // No arbitrary strings for shell execution, credentials, file paths or user messages on this channel.
 package struct Message: Sendable, Codable {
     package enum Action: String, Sendable, Codable {
+        case voicePrepare, voiceToggle, voiceStart, voiceStop, voiceCancel, keyCapture, keyResume, keyEnabled, keyDisabled
         case open, assistant, account, check, cancel, refresh, batch, activity, status, ready, close, quit
     }
     package enum Status: String, Codable, Sendable {

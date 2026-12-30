@@ -36,17 +36,20 @@ extension InterfaceChecks {
         model.navigate(.pipeline)
         let controller = DashboardWindow(model)
         let window = controller.window
-        controller.show(activate: false)
-        window.makeKey()
-        defer { window.close() }
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer { window.close(); if NSApp.isActive { previous?.activate() } }
+        controller.show(activate: true)
+        Capture.isolatePointer(in: window)
 
         let titles = DeliveryTab.allCases.map(\.title)
         try require(titles == ["交付总览", "时间线", "历史交付", "工作总结"] && state.tab == .factory,
                     "Overview must sit left of timeline and open by default")
         for size in [DashboardWindow.standard, DashboardWindow.compact] {
             window.setContentSize(size)
-            state.tab = .timeline
             try await Capture.settle(window)
+            try await Capture.click(window, "时间线")
+            try require(state.tab == .timeline, "Timeline button did not display the live queue")
+            if Capture.frame(window, "attention-queue") == nil { try await Capture.settle(window) }
             let tabs = try checkPipelineRow(window, collapsed: false)
             if size == DashboardWindow.compact {
                 try await Capture.click(window, "实时播报流")

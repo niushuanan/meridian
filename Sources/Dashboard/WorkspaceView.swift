@@ -34,6 +34,7 @@ struct WorkspaceView: View {
                 }
                 .allowsHitTesting(!covered)
                 .accessibilityHidden(covered)
+            FlightTrail(flight: model.agent.flight, collapsed: model.sidebarCollapsed)
             if let preview {
                 MediaLightbox(state: model.delivery, preview: preview)
                     .allowsHitTesting(finish == nil)
@@ -76,7 +77,9 @@ struct MountedPages: NSViewRepresentable {
         private func host(for page: Page, in model: Workspace) -> NSView {
             if let host = pages[page.rawValue] { return host }
             func mount(_ body: some View) -> NSView {
-                let host = NSHostingView(rootView: body.environment(model).workbenchStyle())
+                let content = body.environment(model).workbenchStyle()
+                let host: NSHostingView = page == .agent ? AgentHost(rootView: content) : NSHostingView(rootView: content)
+                if let agentHost = host as? AgentHost { agentHost.agent = model.agent }
                 host.sizingOptions = []
                 host.safeAreaRegions = []
                 host.wantsLayer = true
@@ -86,6 +89,7 @@ struct MountedPages: NSViewRepresentable {
                 return host
             }
             let host = switch page {
+            case .agent: mount(AgentPageView(model: model))
             case .token: mount(TokenMonitor(state: model.token))
             case .accounts: mount(AccountsView(state: model.accounts))
             case .board: mount(BoardView(state: model.board))
@@ -114,7 +118,8 @@ struct MountedPages: NSViewRepresentable {
                 window?.makeFirstResponder(nil)
             }
             previous.alphaValue = 0
-            guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            guard window?.occlusionState.contains(.visible) == true,
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
                 previous.isHidden = true
                 return
             }
@@ -196,21 +201,39 @@ private struct SidebarItem: View {
     var body: some View {
         Button { model.navigate(page) } label: {
             HStack(spacing: 9) {
-                NavIcon(page: page, selected: selected).frame(width: 16, height: 16)
+                NavIcon(page: page, selected: selected, hovered: page == .agent && hovered,
+                        visible: page != .agent || model.delivery.windowVisible)
+                    .frame(width: 16, height: 16)
                 Text(page.title).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
                 Spacer(minLength: 0)
-                let badge = model.badge(for: page)
-                if !badge.isEmpty { Text(badge).ui(11.5, .medium, Theme.control).fixedSize() }
+                SidebarBadge(model: model, page: page)
             }
             .padding(.horizontal, 9).frame(height: Theme.rowHeight)
             .insetWell(radius: Theme.rowRadius, color: selected ? Theme.canvas : hovered ? Theme.pillHover : .clear)
-            .overlay { if selected { Color.clear.hairline(color: Theme.lineSoft) } }
+            .hairline(color: selected ? Theme.lineSoft : .clear)
+            // Keep the row on one layer so selection never rebuilds the window's layer tree.
+            .drawingGroup()
             .contentShape(Rectangle())
         }
         .focusEffectDisabled()
         .controlID("page-\(page.rawValue)")
+        .overlay { if page == .pipeline { FlightDestination(agent: model.agent) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovered = $0 }
+    }
+}
+
+private struct SidebarBadge: View {
+    let model: Workspace
+    let page: Page
+
+    var body: some View {
+        let badge = model.badge(for: page)
+        if !badge.isEmpty {
+            Text(badge).ui(11.5, .medium, Theme.control).fixedSize()
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.28), value: badge)
+        }
     }
 }
 

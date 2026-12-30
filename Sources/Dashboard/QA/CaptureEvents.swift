@@ -78,6 +78,10 @@ extension Capture {
         throw Problem("没有找到可见控件「\(key)」")
     }
 
+    static func click(_ window: NSWindow, _ keys: [String]) async throws {
+        for key in keys { try await click(window, key) }
+    }
+
     static func click(_ window: NSWindow, _ key: String) async throws {
         let point = try center(window, key)
         try await click(window, x: point.x, y: point.y)

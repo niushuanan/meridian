@@ -55,6 +55,8 @@ import Foundation
         try await suite.testQuotaPolicy()
         try await suite.testQuotaTransport()
         try await suite.testServices()
+        try await suite.testContext()
+        try await suite.testRouter()
     }
     func equal<T: Equatable>(_ a:T, _ b:T, line:UInt = #line, file:StaticString = #fileID) {
         precondition(a == b, "Unexpected result at line \(line)",file:file, line:line)

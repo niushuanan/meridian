@@ -68,7 +68,7 @@ struct CommandPalette: View {
                         .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 150).fixedSize(horizontal: false, vertical: true)
             } else if state.busy && state.approvals.isEmpty {
-                Text(state.loading ? "正在连接本机 DSH" : state.thinking ? "正在核对依据" : "正在查证")
+                Text(state.loading ? "正在连接本机 Antigravity" : state.thinking ? "正在核对依据" : "正在查证")
                     .ui(12.5, .regular, Theme.ink2)
             }
             if !state.issue.isEmpty {
@@ -167,21 +167,25 @@ struct CommandPalette: View {
         HStack(spacing: 5) {
             Text("↑↓ 选择  ·  ↩ 执行").ui(11, .regular, Theme.ink2).fixedSize()
             Spacer(minLength: 0)
-            let models = state.options.map { SelectOption($0.id, $0.label, brand: BrandLogos.provider($0.provider)) }
+            let models = state.options.map { model in
+                var item = SelectOption(model.id, model.label, brand: BrandLogos.provider(model.provider))
+                item.matches = { model.id.localizedCaseInsensitiveContains($0) }
+                return item
+            }
             SelectMenu(value: state.option.id, options: models, maxWidth: 184, onOpen: menuChanged) {
                 state.configure("model", value: $0)
             }.disabled(state.busy || state.loading).controlID("command-model")
             if !state.efforts.isEmpty {
-                let labels = ["low": "轻度", "medium": "中等", "high": "高", "max": "最高"]
+                let labels = ["low": "轻度", "medium": "中等", "high": "高", "xhigh": "极致"]
                 let choices = state.efforts.map { SelectOption($0, (labels[$0] ?? $0) + "思考") }
                 SelectMenu(value: state.effort, options: choices, maxWidth: 82, onOpen: menuChanged) {
-                    state.configure("reasoning_effort", value: $0)
+                    state.configure("thought_level", value: $0)
                 }.disabled(state.busy || state.loading).controlID("command-effort")
             }
-            let policies = AgentAccess.allCases.map { SelectOption($0, $0.rawValue) }
+            let policies = AgentAccess.interactive.map { SelectOption($0, $0.rawValue) }
             SelectMenu(value: state.access, options: policies, maxWidth: 106, onOpen: menuChanged) { state.access = $0 }
                 .disabled(state.busy).controlID("command-access")
-            Text(state.loading ? "连接中" : state.ready ? "DSH 就绪" : "未连接")
+            Text(state.loading ? "连接中" : state.ready ? "ACP 就绪" : "未连接")
                 .ui(11.5, .medium, state.ready && !state.loading ? Theme.done : Theme.control).fixedSize()
         }
         .padding(.horizontal, 14).frame(height: 40).overlay(alignment: .top) { Hairline() }
