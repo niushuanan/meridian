@@ -67,7 +67,7 @@ package struct ConfigStore: Sendable {
 
     @discardableResult
     package func update(dryRun: Bool = false, ifRevision: String? = nil, resetAll: Bool = false,
-                        _ edit: (inout WorkbenchConfig) throws -> Void) throws -> WorkbenchConfig {
+                        syncSchedule: Bool = false, _ edit: (inout WorkbenchConfig) throws -> Void) throws -> WorkbenchConfig {
         func perform() throws -> WorkbenchConfig {
             if let ifRevision, ifRevision != revision { throw Problem("配置刚刚更新，请重新读取后再修改。") }
             let old: WorkbenchConfig
@@ -79,11 +79,13 @@ package struct ConfigStore: Sendable {
             }
             let next = try old.edited(edit)
             try ConfigPatch.validate(next)
-            guard !dryRun, resetAll || !file.exists || old != next else { return next }
-            let data = try JSONEncoder().encode(next)
+            // An external job can change while config.json stays the same. Only an explicit
+            // schedule edit should reconcile the job in that case.
+            let changed = resetAll || !file.exists || old != next
+            guard !dryRun, changed || syncSchedule else { return next }
             let monitor = MonitorFiles(profile: profile)
-            try monitor.commit(from: old.monitor, to: next.monitor) {
-                try PrivateFile.replace(file, with: data)
+            try monitor.commit(from: old.monitor, to: next.monitor, syncSchedule: syncSchedule) {
+                if changed { try PrivateFile.replace(file, with: JSONEncoder().encode(next)) }
             }
             if root.path == LedgerPulse.root.path { WorkbenchConfig.present(next) }
             DistributedNotificationCenter.default().postNotificationName(ConfigFile.changed, object: root.path,

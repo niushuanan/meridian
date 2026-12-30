@@ -19,18 +19,20 @@ package struct BoardScheduleState: Sendable, Equatable {
     package let hour, minute: Int
     package let timeZone: String
     package let slots: [BoardScheduleSlot]
+    package let unassessed: [String]
     package var time: String { String(format: "%02d:%02d", hour, minute) }
     package static let duration = 150
 
-    package init(hour: Int, minute: Int, timeZone: String, slots: [BoardScheduleSlot]) {
+    package init(hour: Int, minute: Int, timeZone: String, slots: [BoardScheduleSlot], unassessed: [String] = []) {
         self.hour = hour
         self.minute = minute
         self.timeZone = timeZone
         self.slots = slots
+        self.unassessed = unassessed
     }
 
     package func preview(hour: Int, minute: Int) -> Self {
-        Self(hour: hour, minute: minute, timeZone: timeZone, slots: slots)
+        Self(hour: hour, minute: minute, timeZone: timeZone, slots: slots, unassessed: unassessed)
     }
 
     // Interpret each job in its configured zone, including windows across midnight.
@@ -116,26 +118,27 @@ package struct BoardSchedule: Sendable {
     private struct Schedule {
         var object: [String: Any]
         var args: [Any]
-        let daily: Daily
+        var daily: Daily? { (args.first as? String).flatMap(Daily.init) }
 
-        init(_ file: URL) throws {
-            guard file.exists else { throw Problem("找不到看板定时配置，请先启用 daily-monitor-board。") }
-            let data: Data
-            do { data = try Data(contentsOf: file) }
-            catch { throw Problem("无法读取看板定时配置，请检查文件权限。") }
-            guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  row["builtin"] as? String == "schedule", let args = row["args"] as? [Any],
-                  let cron = args.first as? String, let daily = Daily(cron) else {
-                throw Problem("看板定时配置无效，请检查每天的执行时刻和时区。")
+        init?(_ file: URL) throws {
+            guard file.exists else { return nil }
+            guard let row = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any] else {
+                throw Problem("定时配置格式有误。")
             }
+            guard row["builtin"] as? String == "schedule" else { return nil }
+            guard let args = row["args"] as? [Any], args.first is String else { throw Problem("缺少定时规则。") }
             self.object = row
             self.args = args
-            self.daily = daily
+        }
+
+        static func board(_ file: URL) throws -> (Schedule, Daily) {
+            guard let job = try Schedule(file) else { throw Problem("找不到看板定时配置，请先创建每日巡检任务。") }
+            guard let daily = job.daily else { throw Problem("请检查巡检任务每天的执行时刻和时区。") }
+            return (job, daily)
         }
 
         // Only migrate the old board template. Custom names, command arguments and instructions stay intact.
-        mutating func setTime(hour: Int, minute: Int, timeZone: String? = nil) {
-            let prefix = timeZone.map { "CRON_TZ=" + $0 + " " } ?? daily.prefix
+        mutating func setTime(hour: Int, minute: Int, prefix: String) {
             args[0] = prefix + "\(minute) \(hour) * * *"
             if let name = object["display_name"] as? String {
                 object["display_name"] = name.replacing(/^每日 \d{2}:\d{2} 监控[画看]板深度巡检$/, with: "每日监控看板深度巡检")
@@ -156,25 +159,35 @@ package struct BoardSchedule: Sendable {
     }
 
     package func read(paused: Bool = false) throws -> BoardScheduleState {
-        let board = try Schedule(paused ? pausedFile : file).daily
+        let (_, board) = try Schedule.board(paused ? pausedFile : file)
         let directories = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
                                                                       options: .skipsHiddenFiles)
         var slots = [BoardScheduleSlot]()
+        var unassessed = [String]()
         for child in directories where child.lastPathComponent != Self.board {
-            guard let other = try? Schedule(child.appending(path: "sidecar.json")) else { continue }
             let id = child.lastPathComponent
-            let name = other.object["display_name"] as? String ?? ""
-            let time = other.daily
-            slots.append(BoardScheduleSlot(id: id, name: name.isEmpty ? id : name, hour: time.hour, minute: time.minute,
-                                           timeZone: time.zone.identifier))
+            do {
+                guard let other = try Schedule(child.appending(path: "sidecar.json")) else { continue }
+                let title = other.object["display_name"] as? String ?? ""
+                let name = title.isEmpty ? id : title
+                guard let time = other.daily else {
+                    unassessed.append(name + "（不是每天固定一个时刻）")
+                    continue
+                }
+                slots.append(BoardScheduleSlot(id: id, name: name, hour: time.hour, minute: time.minute,
+                                               timeZone: time.zone.identifier))
+            } catch { unassessed.append("\(id)（\(error.localizedDescription)）") }
         }
         slots.sort { ($0.hour, $0.minute, $0.id) < ($1.hour, $1.minute, $1.id) }
-        return BoardScheduleState(hour: board.hour, minute: board.minute, timeZone: board.zone.identifier, slots: slots)
+        return BoardScheduleState(hour: board.hour, minute: board.minute, timeZone: board.zone.identifier,
+                                  slots: slots, unassessed: unassessed.sorted())
     }
 
     package func updatedData(_ time: MonitorScheduleConfig) throws -> Data {
-        var current = try Schedule(file)
-        current.setTime(hour: time.hour, minute: time.minute, timeZone: time.timeZone == current.daily.zone.identifier ? nil : time.timeZone)
+        let (job, daily) = try Schedule.board(file)
+        var current = job
+        let prefix = time.timeZone == daily.zone.identifier ? daily.prefix : "CRON_TZ=\(time.timeZone) "
+        current.setTime(hour: time.hour, minute: time.minute, prefix: prefix)
         return try JSONSerialization.data(withJSONObject: current.object, options: [.prettyPrinted, .withoutEscapingSlashes])
     }
 }

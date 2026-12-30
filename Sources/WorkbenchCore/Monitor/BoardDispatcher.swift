@@ -9,8 +9,8 @@ extension BoardSchedule {
         }
         let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read().timeZone)
         let store = ConfigStore(profile: profile)
-        if store.file.exists, try store.load().monitor.schedule != time {
-            try store.update { $0.monitor.schedule = time }
+        if store.file.exists {
+            try store.update(syncSchedule: true) { $0.monitor.schedule = time }
         } else {
             try PrivateFile.replace(file, with: updatedData(time))
         }

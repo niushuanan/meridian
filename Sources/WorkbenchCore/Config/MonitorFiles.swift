@@ -60,7 +60,7 @@ struct MonitorFiles {
         return try JSONSerialization.data(withJSONObject: row, options: [.prettyPrinted, .withoutEscapingSlashes])
     }
 
-    func commit(from old: MonitorConfig, to new: MonitorConfig, _ save: () throws -> Void) throws {
+    func commit(from old: MonitorConfig, to new: MonitorConfig, syncSchedule: Bool, _ save: () throws -> Void) throws {
         var changes = [(URL, Data)]()
         if old.targets != new.targets || old.defaultWorkspace != new.defaultWorkspace || old.enabled != new.enabled {
             changes.append((file, try patched(new, previous: old)))
@@ -70,7 +70,7 @@ struct MonitorFiles {
         var moved: (from: URL, to: URL)?
         var written = [(URL, Data?)]()
         do {
-            if old.schedule != new.schedule {
+            if syncSchedule || old.schedule != new.schedule {
                 // Only sidecar.json runs. Keep the external job and its private arguments intact while paused.
                 if new.schedule == nil, schedule.file.exists { moved = (schedule.file, paused) }
                 if new.schedule != nil, !schedule.file.exists, paused.exists { moved = (paused, schedule.file) }

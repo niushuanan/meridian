@@ -221,6 +221,8 @@ extension Core {
             try Data(json.utf8).write(to: folder.appending(path: "sidecar.json"))
         }
         let initial = try schedule.read()
+        try require(initial.unassessed.count == 1 && initial.unassessed.first?.contains("monthly") == true, "月度任务没有出现在排班清单")
+        equal(initial.preview(hour: 4, minute: 0).unassessed, initial.unassessed)
         equal(initial.conflicts.map(\.id), ["sync"])
         equal(initial.preview(hour: 2, minute: 30).conflictHint, "")
         let behind = initial.preview(hour: 5, minute: 5)

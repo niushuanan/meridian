@@ -27,7 +27,7 @@ extension BoardState {
     func saveSchedule(_ plan: BoardScheduleState, enabled: Bool) {
         guard let workspace else { return }
         let time = MonitorScheduleConfig(hour: plan.hour, minute: plan.minute, timeZone: plan.timeZone)
-        guard workspace.config.save({ $0.monitor.schedule = enabled ? time : nil }) else {
+        guard workspace.config.save(syncSchedule: true, { $0.monitor.schedule = enabled ? time : nil }) else {
             flash(workspace.config.error, isError: true)
             return
         }
@@ -100,9 +100,10 @@ struct BoardSchedulePanel: View {
     }
 
     @ViewBuilder private func timetable(_ plan: BoardScheduleState) -> some View {
-        let count = plan.slots.count
+        let count = plan.slots.count + plan.unassessed.count
         if plan.conflicts.isEmpty {
-            Text("与本机其他 \(count) 个定时任务无冲突").ui(12, .regular, Theme.control)
+            let label = plan.unassessed.isEmpty ? "定时任务" : "每日定时任务"
+            Text("与本机其他 \(plan.slots.count) 个\(label)无冲突").ui(12, .regular, Theme.control)
                 .controlID("board-schedule-clear")
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -115,6 +116,10 @@ struct BoardSchedulePanel: View {
                 } else { Text("本日没有连续的空闲时段").ui(12, .regular, Theme.control) }
             }
             .controlID("board-schedule-conflict")
+        }
+        if !plan.unassessed.isEmpty {
+            Text("另有 \(plan.unassessed.count) 项未纳入每日冲突检查，请展开核对。")
+                .ui(12, .regular, Theme.control).controlID("board-schedule-unassessed")
         }
         if count > 0 {
             VStack(spacing: 0) {
@@ -133,6 +138,11 @@ struct BoardSchedulePanel: View {
                                 }
                                 .ui(12, .regular, plan.conflicts.contains(slot) ? Theme.waiting : Theme.ink2)
                                 .padding(.vertical, 6).controlID("board-slot-" + slot.id)
+                            }
+                            ForEach(plan.unassessed.indices, id: \.self) { index in
+                                Text(plan.unassessed[index]).ui(12, .regular, Theme.control)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
                             }
                         }
                     }.frame(maxHeight: 186).fixedSize(horizontal: false, vertical: true)

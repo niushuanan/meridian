@@ -80,9 +80,9 @@ import WorkbenchCore
     }
 
     @discardableResult
-    func save(_ edit: (inout WorkbenchConfig) throws -> Void) -> Bool {
+    func save(syncSchedule: Bool = false, _ edit: (inout WorkbenchConfig) throws -> Void) -> Bool {
         update {
-            if let store { return try store.update(edit) }
+            if let store { return try store.update(syncSchedule: syncSchedule, edit) }
             return try value.edited(edit)
         }
     }
