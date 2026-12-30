@@ -74,6 +74,7 @@ import MenuPanel
         WorkbenchConfig.present(config ?? WorkbenchConfig())
         let sources = config?.usage.sources ?? UsageConfig.available(in: home)
         guard engine == nil || sources != feed.sources else { render(); return }
+        summary.reset(&data)
         feed.sources = sources
         let previous = engine
         let next = Engine(root: root, fixture: fixture, sources: sources) { [weak self] result in
@@ -156,8 +157,7 @@ import MenuPanel
         let previous = data.pulse
         if errors.hasPrefix("账本同步中断，已保留") { errors = "" }
         if previous.isReady && previous.day != mixed.day {
-            data.remaining = []
-            data.cost = nil
+            summary.reset(&data)
             link.notify(Message(.batch))
         }
         data.pulse = mixed

@@ -46,7 +46,7 @@ import WorkbenchCore
         if let root, root.path == LedgerPulse.root.path { WorkbenchConfig.present(config.value) }
         agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
         sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
-        token = TokenState(root: root, preferences: preferences)
+        token = TokenState(root: root, profile: profile, usage: config.value.usage, preferences: preferences)
         let codex = profile?.appending(path: ".codex")
         let store = root.flatMap { directory in
             codex.map { AccountStore(codexHome: $0, vault: directory.appending(path: "Accounts")) }
@@ -71,6 +71,7 @@ import WorkbenchCore
 
     private func applyConfiguration(_ next: WorkbenchConfig) {
         applyVisibility()
+        token.usage = next.usage
         delivery.configure(next)
         board.configure(next)
         agent.configure(next)

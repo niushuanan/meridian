@@ -59,12 +59,12 @@ struct Pricing: Sendable {
         let primaryStamps: [FileStamp?]
     }
 
-    static func files(_ base: URL) -> Sources {
+    static func files(_ base: URL, includeDSH: Bool = true) -> Sources {
         let folder = base.appending(path: ".dsh/token-overview")
         let cache = base.appending(path: ".config/tokscale/cache")
-        let primary = [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
+        let primary: [URL] = includeDSH ? [base.appending(path: ".codex/tokscale-token-report/official-pricing-cache.json"),
                        folder.appending(path: "active.json"),
-                       ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json")].compactMap { $0 }
+                       ActiveSlot.read(folder)?.directory(folder).appending(path: "runtime.json")].compactMap { $0 } : []
         let fallback = [cache.appending(path: "pricing-litellm.json"), cache.appending(path: "pricing-models-dev.json")]
         return Sources(primary: primary, fallback: fallback, primaryStamps: primary.map(FileStamp.init))
     }
@@ -75,6 +75,7 @@ struct Pricing: Sendable {
         let disk = LedgerCache<[String: Rate]>(folder.appending(path: "primary.json"), inputs: files.primaryStamps)
         var table = Self()
         table.catalog = PriceCatalog(files.fallback, at: folder.appending(path: "rates.json"))
+        guard !files.primary.isEmpty else { return table }
         if let saved = disk.read() {
             table.rates = saved
             return table

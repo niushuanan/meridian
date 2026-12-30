@@ -187,10 +187,16 @@ package struct LedgerAnalytics:Sendable {
     mutating func append(_ data: Data, now: Date) throws {
         let boundary = try Self.number(lockedThrough) * 86400 + 57600
         var cursor = tail, positions = [String: Int]()
-        try cursor.consume(data, after: max(cutoff, UInt64(boundary) * 1000 - 1)) { add($0, positions: &positions) }
+        stamp = Int(now.timeIntervalSince1970) + 28800
+        var latest: UInt64 = 0
+        try cursor.consume(data, after: max(cutoff, UInt64(boundary) * 1000 - 1)) { row in
+            add(row, positions: &positions)
+            if row.day == today { sources[row.client] = "本机增量" }
+            latest = max(latest, row.ms)
+        }
+        if latest > 0 { nativeDate = Date(timeIntervalSince1970: Double(latest) / 1000) }
         tail = cursor
         sequence = cursor.sequence
-        stamp = Int(now.timeIntervalSince1970) + 28800
         if first == 0 { first = min(rows.first?.day ?? today, today) }
         while first + labels.count <= today { labels.append(LocalDay.string(first + labels.count)) }
     }

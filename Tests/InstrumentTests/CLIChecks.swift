@@ -62,6 +62,8 @@ extension Core {
         equal((try run(["token", "models", "--top", "1"])["models"] as? [Any])?.count, 1)
         equal((try run(["token", "forecast"])["forecast"] as? [Any])?.count, 30)
         try run(["token", "models", "--top", "zero"], 2)
+        try ConfigStore(profile: f.root).update { $0.usage.sources = [] }
+        equal(try run(["token", "summary", "--range", "all"]).number("totalTokens"), 0)
         try run(["accounts", "switch", "missing"], 3)
         try run(["accounts", "add"], 4)
         try run(["accounts", "refresh", f.bobID], 1)

@@ -64,7 +64,8 @@ package struct UsageConfig: Codable, Equatable, Sendable {
         var found = [String]()
         if codexFolders.contains(where: { profile.appending(path: $0).exists }) { found.append("codex") }
         if profile.appending(path: conversations).exists { found.append("antigravity-extension") }
-        if profile.appending(path: ".dsh/token-overview").exists { found.append("dsh") }
+        if profile.appending(path: ".dsh/token-overview").exists ||
+            profile.appending(path: ".codex/tokscale-token-report/locked-history.json").exists { found.append("dsh") }
         return found
     }
     static let codexFolders = [".codex/sessions", ".codex/archived_sessions"]

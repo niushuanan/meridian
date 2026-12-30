@@ -110,7 +110,7 @@ package struct History {
     package let details:Range<Int>
     private let file:URL?
 
-    static func empty() -> Data {
+    package static func empty() -> Data {
         var bytes = Bytes()
         bytes.put("1970-01-01")
         bytes.put(UInt32(0))

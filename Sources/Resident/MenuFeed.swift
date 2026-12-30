@@ -1,12 +1,15 @@
 import Foundation
 import Instrument
+import MenuPanel
 
 // The menu bar needs a fresh total, even with the panel closed. Only the panel needs each batch.
 @MainActor final class MenuFeed {
     private let source: TokenSource
     private let root: URL
     private let publish: (Result<LedgerPulse, Error>) -> Void
-    var sources = [String]()
+    var sources = [String]() {
+        didSet { if sources != oldValue { renew(force: true) } }
+    }
     private var raw = LedgerPulse()
     private var lastRead = Date.distantPast
     private var delayed: Task<Void, Never>?
@@ -34,10 +37,10 @@ import Instrument
         }
     }
 
-    func renew() {
+    func renew(force: Bool = false) {
         delayed?.cancel()
         delayed = nil
-        guard !reading, !raw.day.isEmpty else { return }
+        guard !raw.day.isEmpty else { return }
         let now = Date()
         let day = LocalDay.string(Int(now.timeIntervalSince1970 + 28800) / 86400)
         if raw.day < day && raw.isReady {
@@ -48,12 +51,14 @@ import Instrument
         let pulse = raw
         lastRead = now
         guard sources.contains("dsh") else { publish(.success(pulse)); return }
+        guard !reading else { return }
         reading = true
-        Task {
+        Task { [sources] in
             let result: Result<LedgerPulse, Error>
-            do { result = .success(try await merge(pulse, now: now)) }
+            do { result = .success(try await merge(pulse, now: now, force: force)) }
             catch { result = .failure(error) }
             reading = false
+            guard self.sources == sources else { renew(force: true); return }
             // Warm index and completed catch-up can have the same sequence.
             if raw.day == pulse.day && raw.sequence == pulse.sequence && raw.isReady == pulse.isReady {
                 publish(result)
@@ -61,9 +66,9 @@ import Instrument
         }
     }
 
-    nonisolated private func merge(_ pulse: LedgerPulse, now: Date) async throws -> LedgerPulse {
+    nonisolated private func merge(_ pulse: LedgerPulse, now: Date, force: Bool) async throws -> LedgerPulse {
         let day = Int(now.timeIntervalSince1970 + 28800) / 86400
-        let snapshot = try await source.snapshot(root: root, after: LocalDay.string(day - 1), now: now)
+        let snapshot = try await source.snapshot(root: root, after: LocalDay.string(day - 1), now: now, force: force)
         return pulse.projected(snapshot)
     }
 }
@@ -73,6 +78,12 @@ struct MenuSummary {
     var received: LedgerPulse.Totals?
     private var requested: LedgerPulse.Totals?
     private var nextRead = Date.distantPast
+
+    mutating func reset(_ data: inout PanelContent) {
+        self = MenuSummary()
+        data.remaining = []
+        data.cost = nil
+    }
 
     mutating func needsRead(_ pulse: LedgerPulse, opening: Bool = false, force: Bool = false, now: Date = Date()) -> Bool {
         let totals = pulse.totals
