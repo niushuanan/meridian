@@ -205,7 +205,9 @@ import MenuPanel
     }
 
     func showCommands() {
-        if commands.visible || hasModal { return }
+        if hasModal { return }
+        agent.panel?.pause()
+        if commands.visible { return }
         commands.open()
     }
 

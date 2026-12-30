@@ -3,6 +3,25 @@ import SwiftUI
 final class PromptText: NSTextView {
     weak var state: AgentState?
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, state?.focusRequested == true { requestInput() }
+    }
+
+    func requestInput() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window, let state, state.editor === self, state.focusRequested,
+                  !state.locked, state.panel?.acceptsKeys != false else { return }
+            window.makeKey()
+            guard window.makeFirstResponder(self), window.firstResponder === self else { return }
+            state.focusRequested = false
+            let events = state.inputKeys
+            state.inputKeys.removeAll()
+            // Let the active input method compose from the original key, including the first syllable.
+            for event in events { keyDown(with: event) }
+        }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
@@ -87,14 +106,7 @@ struct PromptEditor: NSViewRepresentable {
             editor.string = state.prompt
             editor.setSelectedRange(NSRange(location: (state.prompt as NSString).length, length: 0))
         }
-        if state.focusRequested {
-            DispatchQueue.main.async { [weak editor] in
-                guard let editor, let window = editor.window, state.focusRequested, !state.locked else { return }
-                state.focusRequested = false
-                window.makeKey()
-                window.makeFirstResponder(editor)
-            }
-        }
+        if state.focusRequested { editor.requestInput() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {

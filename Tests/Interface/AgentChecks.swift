@@ -39,8 +39,10 @@ extension InterfaceChecks {
         try await Capture.click(window, "agent-hero")
         try require(state.stage == .listening && !state.floating, "Page opened the desktop HUD")
         press("A", 0)
+        try require(state.prompt.isEmpty && state.inputKeys.first?.keyCode == 0, "First key bypassed the input method")
         try await Capture.settle(window)
-        try require(state.prompt == "A" && state.stage == .composing, "Keyboard fallback lost the first character")
+        try require(state.prompt == "A" && state.stage == .composing && state.inputKeys.isEmpty &&
+                    window.firstResponder === state.editor, "First key did not reach the native editor")
         Scenes.composed(state)
         try await Capture.settle(window)
         press("\t", 48)
@@ -78,10 +80,12 @@ extension InterfaceChecks {
         model.handle(Message(.voiceToggle))
         try await Capture.settle(window)
         try require(state.floating && state.panel?.isVisible == true && model.page == .pipeline, "Global wake navigated the main window")
+        try await testPanelFocus(model)
         state.reset()
         try require(state.panel == nil && state.stage == .idle, "Panel did not release its content")
         try await testAgentDelivery(work)
         try await testCommandIsolation(work)
+        try await testDraftRouting(work)
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 

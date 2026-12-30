@@ -4,6 +4,70 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    func testPanelFocus(_ model: Workspace) async throws {
+        let state = model.agent
+        guard let panel = state.panel else { throw Problem("Missing agent panel") }
+        Scenes.composed(state)
+        let draft = state.prompt
+        try await Capture.settle(panel)
+        model.showCommands()
+        try require(model.commands.visible && !panel.acceptsKeys, "Command bar shared the Return key with a draft")
+        panel.sendEvent(key("\r", code: 36, cmd: false, panel))
+        try require(state.prompt == draft && state.issue.isEmpty, "A paused panel submitted the draft")
+        model.commands.close()
+        try await Capture.click(panel, "agent-editor")
+        try require(panel.acceptsKeys, "Click did not restore HUD keyboard input")
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
+        try require(!panel.acceptsKeys && !state.focusRequested && panel.firstResponder !== state.editor &&
+                    state.prompt == draft && !state.sending, "Application switch did not pause the panel")
+        try await Capture.click(panel, "agent-route")
+        try require(panel.acceptsKeys && state.expanded && state.prompt == draft, "Click did not restore candidate selection")
+    }
+
+    func testDraftRouting(_ work: URL) async throws {
+        let profile = work.appending(path: UUID().uuidString)
+        let stub = try AgentFixture.install(at: profile)
+        let bridge = HarnessBridge(home: profile, cli: stub)
+        let state = AgentState(profile: nil, root: profile, client: bridge, preferences: nil)
+        defer { state.stop() }
+        let rows = ["c1", "c2"].map { RouterCandidate(client: .antigravity, folderPath: "/sample", conversationId: $0) }
+        state.snapshot = Task { ContextSnapshot(candidates: rows, profile: profile) }
+        state.add([], image: Data([1, 2]))
+        await state.importing?.value
+        await state.locating?.value
+        try require(state.target == rows.first && state.attachments.count == 1, "Drop did not seed the local candidates")
+        state.mode = "plan"
+        state.title = "旧标题"
+        state.edited("改动测试先给方案")
+        try require(state.mode == "execute" && state.title.isEmpty && !state.canSend, "Edit kept an earlier plan")
+        try await Task.sleep(for: .milliseconds(140))
+        let final = "改动测试直接修改代码"
+        state.edited(final)
+        let began = ContinuousClock.now
+        await state.locating?.value
+        try require(ContinuousClock.now - began >= .milliseconds(550) && state.target == rows.last && state.canSend &&
+                    state.prompt == final && state.title == "直接修改", "Debounced routing did not replace the local suggestion")
+        state.edited("改动测试手动指定")
+        await Task.yield()
+        state.select(0)
+        let pinned = state.target
+        state.mode = "plan"
+        state.edited(final)
+        try require(state.target == pinned && state.mode == "execute" && state.locating == nil, "Manual target or updated intent lost")
+        state.handle(.voiceStart, onPage: true)
+        state.preview = "这句取消"
+        state.handle(.voiceCancel, onPage: true)
+        try require(state.preview.isEmpty && state.prompt == final && state.target == pinned, "Cancelled preview entered the draft")
+        state.mode = "plan"
+        state.process(VoiceDraft(text: "直接修改", wav: nil))
+        try require(state.mode == "execute" && state.target == pinned, "Appended speech kept an earlier plan")
+        state.stopPolishing()
+        await bridge.shutdown()
+        let seen = try String(contentsOf: bridge.workspace.appending(path: "routes"), encoding: .utf8)
+        try require(seen == final + "\n", "Routing used stale text or ran after a manual selection")
+        print("PASS Agent · application focus, drop, edit debounce, pinned destination, cancellation and final intent")
+    }
+
     func testCommandIsolation(_ work: URL) async throws {
         let profile = work.appending(path: UUID().uuidString)
         _ = try AgentFixture.install(at: profile)

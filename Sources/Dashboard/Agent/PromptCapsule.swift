@@ -104,7 +104,7 @@ private struct SendAction: View {
         if state.sending { return "正在派发" }
         if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
-        if state.routeBusy || state.promptBusy || state.savingFiles { return "等待就绪" }
+        if state.routeBusy || state.locating != nil || state.promptBusy || state.savingFiles { return "等待就绪" }
         return "发送 ↩"
     }
 

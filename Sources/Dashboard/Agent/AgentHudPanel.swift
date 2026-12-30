@@ -6,10 +6,10 @@ import SwiftUI
     private var regions = [HudRegion]()
     private var global: Any?
     private var local: Any?
-    private var acceptsKeys = true
+    private(set) var acceptsKeys = true
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { acceptsKeys }
     override var canBecomeMain: Bool { false }
 
     init(_ state: AgentState) {
@@ -54,6 +54,8 @@ import SwiftUI
         setFrameOrigin(.init(x: screen.visibleFrame.midX - Self.stage.width / 2, y: screen.visibleFrame.maxY - Self.stage.height))
         orderFrontRegardless()
         contentView?.layoutSubtreeIfNeeded()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationChanged),
+                                                          name: NSWorkspace.didActivateApplicationNotification, object: nil)
         guard state.profile != nil else { return }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown]
         global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in self?.mouse(event) }
@@ -69,8 +71,19 @@ import SwiftUI
         let hit = containsSurface(mouseLocationOutsideOfEventStream)
         ignoresMouseEvents = !hit
         guard event?.type == .leftMouseDown || event?.type == .rightMouseDown else { return }
-        acceptsKeys = hit
-        if !hit && state.expanded { state.showCandidates() }
+        if !hit { pause() }
+    }
+
+    @objc private func applicationChanged(_ notification: Notification) { pause() }
+
+    func pause() {
+        acceptsKeys = false
+        state.focusRequested = false
+        state.inputKeys.removeAll()
+        state.expanded = false
+        state.highlighted = nil
+        if firstResponder is PromptText { makeFirstResponder(nil) }
+        if isKeyWindow { resignKey() }
     }
 
     // Before the user edits, the foreground app keeps its key window.
@@ -96,7 +109,8 @@ import SwiftUI
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { acceptsKeys = true }
+        if event.type == .keyDown, acceptsKeys {
             if state.shortcut(event) { return }
             if event.modifierFlags.contains(.command), let editor = firstResponder as? PromptText {
                 switch event.charactersIgnoringModifiers {
@@ -113,6 +127,7 @@ import SwiftUI
     }
 
     func hide() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         if let global { NSEvent.removeMonitor(global) }

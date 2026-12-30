@@ -79,6 +79,12 @@ enum AgentFixture {
                 peer = sid
                 chunk(peer, "still ")
                 continue
+            if role == "route" and len(p["prompt"]) == 1 and "改动测试" in text:
+                with open("routes","a") as out: print(text.splitlines()[-1], file=out)
+                item = dict(rank=1, client="antigravity", action="send", conversationId="c2")
+                chunk(sid, json.dumps(dict(candidates=[item], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
             if role == "command" and text.endswith("same question"):
                 if stopped is None:
                     stopped = sid

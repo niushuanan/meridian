@@ -16,13 +16,14 @@ import WorkbenchCore
     @ObservationIgnored var idle: () -> Void = {}
     @ObservationIgnored var snapshot: Task<ContextSnapshot, Never>?
     @ObservationIgnored var capture: Task<Void, Never>?
-    @ObservationIgnored var locating: Task<Void, Never>?
+    var locating: Task<Void, Never>?
     @ObservationIgnored var polishing: Task<Void, Never>?
     @ObservationIgnored var shipment: Task<Void, Never>?
     @ObservationIgnored var closing: Task<Void, Never>?
     @ObservationIgnored var importing: Task<Void, Never>?
     @ObservationIgnored var fileBatches = [(urls: [URL], image: Data?, convert: Bool)]()
     @ObservationIgnored weak var editor: PromptText?
+    @ObservationIgnored var inputKeys = [NSEvent]()
     @ObservationIgnored var held = false
     @ObservationIgnored var pinned = false
     @ObservationIgnored var title = ""
@@ -58,7 +59,8 @@ import WorkbenchCore
     var target: RouterCandidate? { candidates.indices.contains(selected) ? candidates[selected] : nil }
     var locked: Bool { sending || pending != nil || stage == .dispatched }
     var canSend: Bool {
-        stage == .composing && !sending && pending?.canCheck != false && !promptBusy && !routeBusy && !savingFiles && target != nil &&
+        stage == .composing && !sending && pending?.canCheck != false && !promptBusy && !routeBusy &&
+            locating == nil && !savingFiles && target != nil &&
             !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -97,22 +99,11 @@ import WorkbenchCore
         }
     }
 
-    func beginSnapshot() -> Task<ContextSnapshot, Never> {
-        if let snapshot { return snapshot }
-        let clean = attachments.isEmpty && !savingFiles
-        let job = Task { [profile, store] in
-            guard let profile else { return ContextSnapshot(candidates: []) }
-            if clean, let store { Task.detached(priority: .utility) { store.prune() } }
-            return await ContextSnapshot.capture(profile: profile)
-        }
-        snapshot = job
-        return job
-    }
-
     func listen() {
         guard !locked, !fading else { return }
         if stage == .listening { stopListening(); return }
         guard !promptBusy, !routeBusy else { return }
+        stopLocating()
         snapshot = nil
         flight.clear()
         expanded = false
@@ -166,7 +157,8 @@ import WorkbenchCore
 
     func interrupt() {
         held = false
-        if !prompt.isEmpty || !attachments.isEmpty { manual() }
+        preview = ""
+        if !prompt.isEmpty || !attachments.isEmpty { manual(focus: false) }
         else { dismiss() }
     }
 
@@ -176,7 +168,8 @@ import WorkbenchCore
         if stage == .listening || promptBusy {
             capture?.cancel()
             voice.cancel()
-            if !streaming && !preview.isEmpty { prompt = appended(preview) }
+            if !streaming && !preview.isEmpty { edited(appended(preview)) }
+            preview = ""
             stopPolishing()
             rms = 0
         }
@@ -184,7 +177,7 @@ import WorkbenchCore
         pose = .readyToConfirm
         focusRequested = focus
         if focus { panel?.makeKey() }
-        if candidates.isEmpty && locating == nil { locate(prompt, local: true) }
+        if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
         else if locating == nil { routeBusy = false }
     }
 
@@ -195,7 +188,8 @@ import WorkbenchCore
     func process(_ draft: VoiceDraft) {
         preview = draft.text
         let prefix = appended("")
-        if !pinned { locate(prefix + draft.text, wav: draft.wav) }
+        clearSuggestion()
+        if !pinned { locate(prefix + draft.text, .request(draft.wav)) }
         polishing = Task {
             let result = await router?.polish(draft.text, wav: draft.wav) { [weak self] text in
                 guard let self, polishing != nil, !Task.isCancelled else { return }
@@ -222,27 +216,6 @@ import WorkbenchCore
         promptBusy = false
     }
 
-    func locate(_ text: String, wav: Data? = nil, local: Bool = false) {
-        locating?.cancel()
-        routeBusy = true
-        let job = beginSnapshot()
-        locating = Task {
-            let source = await job.value
-            guard !Task.isCancelled else { return }
-            if !local, let router {
-                let plan = await router.route(text, snapshot: source, wav: wav)
-                guard !Task.isCancelled else { return }
-                candidates = plan.candidates
-                title = plan.title
-                mode = plan.mode
-            } else { candidates = source.fallback(for: prompt) }
-            selected = 0
-            routeBusy = false
-            if !local { pose = .bubblePop(.route) }
-            locating = nil
-        }
-    }
-
     func dismiss() {
         guard !sending, !fading else { return }
         cancelInput()
@@ -257,12 +230,12 @@ import WorkbenchCore
 
     func cancelInput() {
         held = false
+        inputKeys.removeAll()
         capture?.cancel()
         voice.cancel()
         snapshot?.cancel()
         snapshot = nil
-        locating?.cancel()
-        locating = nil
+        stopLocating()
         stopPolishing()
         importing?.cancel()
         importing = nil

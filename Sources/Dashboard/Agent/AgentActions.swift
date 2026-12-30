@@ -7,7 +7,7 @@ extension AgentState {
         guard !locked, !routeBusy, stage == .composing else { return }
         if candidates.isEmpty {
             snapshot = nil
-            locate(prompt, local: prompt.isEmpty)
+            locate(prompt, prompt.isEmpty ? .snapshot : .request(nil))
             return
         }
         expanded.toggle()
@@ -17,6 +17,7 @@ extension AgentState {
 
     func select(_ index: Int) {
         guard !locked, candidates.indices.contains(index) else { return }
+        stopLocating()
         selected = index
         pinned = true
         retry = false
@@ -41,7 +42,12 @@ extension AgentState {
             return false
         }
         guard flags.subtracting(.shift).isEmpty,
+              editor?.hasMarkedText() != true,
               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        if !inputKeys.isEmpty && event.keyCode != 53 {
+            inputKeys.append(event)
+            return true
+        }
         if event.keyCode == 53 {
             if expanded { expanded = false; highlighted = nil }
             else if stage != .idle { dismiss() }
@@ -75,32 +81,11 @@ extension AgentState {
         if stage == .listening || (stage == .composing && !editing && !locked) {
             guard let text = event.characters, text.rangeOfCharacter(from: .controlCharacters) == nil,
                   !text.isEmpty, !event.modifierFlags.contains(.function) else { return false }
+            inputKeys.append(event)
             manual()
-            if let editor {
-                editor.window?.makeFirstResponder(editor)
-                editor.keyDown(with: event)
-            } else { edited(prompt + text) }
             return true
         }
         return false
-    }
-
-    func edited(_ value: String) {
-        if streaming { stopPolishing() }
-        prompt = value
-        issue = ""
-        retry = false
-        needsMicrophone = false
-        if !pinned, let snapshot, !routeBusy, title.isEmpty {
-            locating?.cancel()
-            locating = Task {
-                let source = await snapshot.value
-                guard !Task.isCancelled else { return }
-                candidates = source.fallback(for: value)
-                selected = 0
-                locating = nil
-            }
-        }
     }
 
     func send() {
