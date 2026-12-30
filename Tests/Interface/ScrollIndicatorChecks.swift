@@ -14,6 +14,7 @@ extension InterfaceChecks {
         Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         guard let root = window.contentView else { throw Problem("Missing dashboard root view") }
+        guard let stack = mountedStack(in: root) else { throw Problem("Missing MountedPages.Stack") }
 
         for page in Page.allCases {
             model.navigate(page)
@@ -22,8 +23,11 @@ extension InterfaceChecks {
                 model.agent.prompt = (1...24).map { "第 \($0) 行长文本用于验证提示词编辑器的滚动与无滑条表现。" }.joined(separator: "\n")
             }
             try await Capture.settle(window)
-            let scrolls = try requireHiddenScrollers(in: root, label: "page \(page)")
-            try require(!scrolls.isEmpty, "page \(page) mounted zero scroll views")
+            let visible = stack.subviews.filter { !$0.isHidden && $0.alphaValue > 0 }
+            try require(visible.count == 1, "page \(page) expected 1 active host, got \(visible.count)")
+            let pageScrolls = try requireHiddenScrollers(in: visible[0], label: "page \(page)")
+            try require(!pageScrolls.isEmpty, "page \(page) mounted zero scroll views")
+            _ = try requireHiddenScrollers(in: root, label: "window on \(page)")
             if page == .board {
                 guard let brief = Capture.target(window, "board-brief-covers")?.enclosingScrollView else {
                     throw Problem("Missing board brief scroll view")
@@ -41,11 +45,19 @@ extension InterfaceChecks {
         }
 
         // WorkspaceView root overlay: CommandPalette.
+        let beforePalette = try requireHiddenScrollers(in: root, label: "before CommandPalette")
         Scenes.answer(model)
         model.commands.answer = (1...16).map { "第 \($0) 条查证结论：窗口根部已全局禁用滚动滑条。" }.joined(separator: "\n")
         try await Capture.settle(window)
-        let paletteScrolls = try requireHiddenScrollers(in: root, label: "CommandPalette")
-        try require(!paletteScrolls.isEmpty, "CommandPalette mounted zero scroll views")
+        let afterPalette = try requireHiddenScrollers(in: root, label: "CommandPalette")
+        let addedPalette = afterPalette.filter { candidate in !beforePalette.contains { $0 === candidate } }
+        try require(!addedPalette.isEmpty, "CommandPalette mounted zero new scroll views")
+        guard let answerScroll = addedPalette.first(where: {
+            ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height
+        }) else {
+            throw Problem("CommandPalette mounted zero overflowing scroll views")
+        }
+        try await verifyScroll(answerScroll, in: window, dy: 120, label: "CommandPalette answer")
         model.commands.visible = false
         try await Capture.settle(window)
 
@@ -96,6 +108,14 @@ extension InterfaceChecks {
         }
         try await verifyScroll(presetScroll, in: panel, dy: 240, label: "AgentHudPanel presets")
         print("PASS Scrollbars · all 4 hosting roots + PromptEditor hide scrollers and scroll natively")
+    }
+
+    private func mountedStack(in view: NSView) -> MountedPages.Stack? {
+        if let stack = view as? MountedPages.Stack { return stack }
+        for child in view.subviews {
+            if let stack = mountedStack(in: child) { return stack }
+        }
+        return nil
     }
 
     private func requireHiddenScrollers(in root: NSView, label: String) throws -> [NSScrollView] {
