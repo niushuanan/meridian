@@ -63,6 +63,12 @@ final class FactoryConnection {
         }
     }
 
+    func history(for taskID: String) throws -> [WorkEvent] {
+        var rows = [WorkEvent]()
+        try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [taskID]) { event, _ in rows.append(event) }
+        return rows
+    }
+
     func histories(_ sql: String, afterSeq: Int64? = nil) throws -> [[WorkEvent]] {
         var groups = [[WorkEvent]]()
         try events(sql, afterSeq.map { [String($0)] } ?? []) { event, _ in
@@ -110,7 +116,8 @@ final class FactoryConnection {
         return candidates.first
     }
 
-    func record(_ update: WorkUpdate, closing: Bool, directory: URL, beforeCommit: (String) throws -> Void) throws -> WorkEvent {
+    func record(_ update: WorkUpdate, closing: Bool, directory: URL, skipIf: ((WorkEvent) -> Bool)?,
+                beforeCommit: (String) throws -> Void) throws -> (event: WorkEvent, inserted: Bool) {
         let checkout = update.checkout(using: config)
         try run("""
             CREATE TABLE IF NOT EXISTS events(
@@ -130,9 +137,15 @@ final class FactoryConnection {
                 sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
             }
         }
-        var history = [WorkEvent]()
-        if let id = try openTask(update, checkout: checkout) {
-            try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [id]) { event, _ in history.append(event) }
+        func commit(_ event: WorkEvent, inserted: Bool) throws -> (WorkEvent, Bool) {
+            try beforeCommit(event.taskID)
+            try run("COMMIT")
+            committed = true
+            return (event, inserted)
+        }
+        let history = try openTask(update, checkout: checkout).map { try self.history(for: $0) } ?? []
+        if let skipIf, let existing = history.first(where: skipIf) {
+            return try commit(existing, inserted: false)
         }
         if closing && history.isEmpty { throw Problem("没有这项任务，请用 work list 看一下任务 ID。") }
         if var last = history.last, last.state == .done {
@@ -141,7 +154,7 @@ final class FactoryConnection {
                 throw Problem("这项任务已收工，新增附件或成果未写入。")
             }
             last.project = try projectNames().displayName(for: history[0].project)
-            return last
+            return (last, false)
         }
         var entry = update
         let task = history.last?.taskID ?? entry.taskID
@@ -153,9 +166,6 @@ final class FactoryConnection {
         try query("INSERT INTO events (task,project,conversation,state,body) VALUES (?,?,?,?,?)",
                   [event.taskID, event.project, event.source.conversation, event.state.rawValue, body]) { _, _ in }
         event.id = sqlite3_last_insert_rowid(handle)
-        try beforeCommit(event.taskID)
-        try run("COMMIT")
-        committed = true
-        return event
+        return try commit(event, inserted: true)
     }
 }

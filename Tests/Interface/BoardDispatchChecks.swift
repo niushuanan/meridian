@@ -97,11 +97,29 @@ extension InterfaceChecks {
         try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editor == .note &&
                     state.notes["covers"] == draft, "Abandonment resent the request or discarded the draft")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
-        let request = object(try await boardReply(bridge, conversation: sample.ag))!
+        let request = object(try await boardReply(bridge, conversation: sample.ag, ok: false, mode: "agentapi-as-user"))!
+        try await waitForControl(window, "board-check-receipt")
         try await Capture.settle(window)
+        try require(state.badgeText == "3" && state.cards.allSatisfy { $0.pin.linkedTaskID.isEmpty } &&
+                    state.pendingDispatches["covers"]?.taskID == request.text("taskId"), "Lost the first pending task")
+        try snap("board-07b-before-checkin")
+        var checkIn = WorkUpdate()
+        checkIn.id = request.text("taskId")
+        checkIn.project = "画板"
+        checkIn.title = "核对封面"
+        checkIn.client = .antigravity
+        checkIn.conversation = sample.ag
+        checkIn.progress = 42
+        try FactoryLedger(root: root).append(checkIn)
+        try await waitForControl(window, "board-flow-covers") { state.current?.deliveryLabel == "处理中 42%" }
+        try await Capture.settle(window)
+        try require(try queueEmpty() && state.badgeText == "2" && state.pendingDispatches.isEmpty && !state.sending &&
+                    Capture.frame(window, "board-check-receipt") == nil, "Check-in did not resolve the pending dispatch")
+        try snap("board-07c-recovered")
+        try await Capture.click(window, "board-carousel-next")
         let prompt = request.text("prompt")
         let delivered = try ledger.pin(id: "covers")!
-        try require(request.number("version") == 2 && request.text("action") == "send" &&
+        try require(request.number("version") == 2 && request.text("action") == "send" && delivered.linkedTaskID == checkIn.id &&
                     request.text("conversationId") == sample.ag && prompt.contains("禁止任何生产写操作") &&
                     prompt.contains("Antigravity 独立执行") && prompt.contains(draft) && !prompt.contains(delivered.prodAction) &&
                     delivered.userNote == draft && delivered.conversationID == sample.ag && state.notes["covers"] == nil &&
