@@ -81,18 +81,13 @@ struct MemoryQuitDialog: View {
             busy: state.pending,
             dismiss: state.cancelConfirmation
         ) {
-            HStack(spacing: 10) {
-                AppMark(app: app, size: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.name).ui(13, .semibold, Theme.ink).lineLimit(1)
-                    Text("PID \(app.pid) · 占用 \(MemoryState.size(app.bytes))").ui(11.5, .regular, Theme.control)
-                }
-            }
+            Text("PID \(app.pid) · 占用 \(MemoryState.size(app.bytes))")
+                .ui(12, .regular, Theme.control).padding(.top, 6)
         } actions: {
             Spacer()
-            ActionButton("取消", kind: .outline, height: 32, radius: 8, action: state.cancelConfirmation)
+            ActionButton("取消", kind: .outline, height: 30, radius: 7, action: state.cancelConfirmation)
                 .controlID("cancel-memory-quit")
-            ActionButton("确认强制退出", kind: .primary, tint: Theme.failed, height: 32, radius: 8) {
+            ActionButton("确认强制退出", kind: .primary, tint: Theme.failed, height: 30, radius: 7) {
                 state.quit(force: true)
             }.controlID("confirm-memory-quit")
         }
