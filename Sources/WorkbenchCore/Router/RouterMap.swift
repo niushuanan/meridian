@@ -10,6 +10,7 @@ struct RouterMap: Sendable {
     struct Contents: Sendable {
         var version: Int64 = 0
         var records = [String: SummaryRecord]()
+        var projects = [String: ProjectRecord]()
     }
 
     func read(_ scope: RouterScope) throws -> Contents {
@@ -23,7 +24,56 @@ struct RouterMap: Sendable {
                 contents.records[record.key] = record
                 contents.version = max(contents.version, row.number(0))
             }
+            if try Self.hasProfiles(db) {
+                try db.query("SELECT path,data FROM projects") { row in
+                    let path = row.text(0)
+                    guard scope.folders.contains(where: { $0.enabled && $0.path == path }) else { return }
+                    contents.projects[path] = try decoder.decode(ProjectRecord.self, from: Data(row.text(1).utf8))
+                }
+            }
             return contents
+        }
+    }
+
+    // A pre-upgrade map stays read-only until the next synchronization.
+    static func hasProfiles(_ db: Database) throws -> Bool {
+        var present = false
+        try db.query("SELECT 1 FROM sqlite_master WHERE name='projects'") { _ in present = true }
+        return present
+    }
+
+    func save(_ project: ProjectRecord, at path: String) throws {
+        let db = try Writer(file)
+        let data = String(decoding: try JSONEncoder().encode(project), as: UTF8.self)
+        let summary = project.summary
+        let names = project.stamp.labels.joined(separator: " ")
+        let fields = [names, summary.product, summary.summary, summary.boundary,
+                      summary.modules.joined(separator: " "), summary.keywords.joined(separator: " ")]
+        let body = fields.joined(separator: " ")
+        let words = fields.flatMap(RouterTerms.split).joined(separator: " ")
+        try db.transaction {
+            for table in ["project_words", "project_parts"] {
+                try db.execute("DELETE FROM \(table) WHERE rowid=(SELECT version FROM projects WHERE path=?)", [path])
+            }
+            try db.execute("INSERT OR REPLACE INTO projects(path,data,rendered) VALUES(?,?,?)",
+                           [path, data, summary.rendered])
+            let version = String(sqlite3_last_insert_rowid(db.handle))
+            try db.execute("INSERT INTO project_words(rowid,body) VALUES(?,?)", [version, words])
+            try db.execute("INSERT INTO project_parts(rowid,body) VALUES(?,?)", [version, body])
+        }
+    }
+
+    func prune(keeping paths: [String]) throws {
+        guard file.exists else { return }
+        let db = try Writer(file)
+        let placeholders = paths.map { _ in "?" }.joined(separator: ",")
+        let stale = paths.isEmpty ? "1" : "path NOT IN (\(placeholders))"
+        try db.transaction {
+            for table in ["project_words", "project_parts"] {
+                try db.execute("DELETE FROM \(table) WHERE rowid IN (SELECT version FROM projects WHERE \(stale))", paths)
+            }
+            try db.execute("DELETE FROM projects WHERE \(stale)", paths)
+            try db.execute("DELETE FROM route_memory WHERE \(stale)", paths)
         }
     }
 
@@ -58,48 +108,6 @@ struct RouterMap: Sendable {
             try db.execute("INSERT INTO room_parts(rowid,body) VALUES(?,?)", [version, fields.joined(separator: " ")])
         }
     }
-
-    func matches(_ query: String, candidates: [RouterCandidate], limit: Int) throws -> [RouterCandidate] {
-        guard file.exists else { return [] }
-        let parts = RouterTerms.split(query)
-        guard !parts.isEmpty else { return [] }
-        var index = [String: RouterCandidate]()
-        for candidate in candidates where !candidate.isNew { index[candidate.key] = candidate }
-        return try Database.readSQLite(.file(file)) { db in
-            var scores = [String: Double]()
-            func rank(_ table: String, _ tokens: [String], _ weight: Double) throws {
-                guard !tokens.isEmpty else { return }
-                let phrase = tokens.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-                    .joined(separator: " OR ")
-                let weights = table == "room_words" ? ",4,3.5,2.5,3,1.5,2" : ""
-                var place = 0
-                try db.query("""
-                    SELECT r.key,r.folder FROM \(table) JOIN rooms r ON r.version=\(table).rowid
-                    WHERE \(table) MATCH ? ORDER BY bm25(\(table)\(weights)),r.version DESC
-                    """, binding: phrase) { row in
-                    let key = row.text(0)
-                    guard index[key]?.folderPath == row.text(1) else { return }
-                    place += 1
-                    scores[key, default: 0] += weight / Double(12 + place)
-                }
-            }
-            try rank("room_words", parts, 1)
-            try rank("room_parts", RouterTerms.substrings(query, words: parts), 0.8)
-            let now = Date()
-            let ranked = scores.compactMap { key, score -> (RouterCandidate, Double)? in
-                guard let item = index[key] else { return nil }
-                func named(_ value: String) -> Bool { !value.isEmpty && query.localizedCaseInsensitiveContains(value) }
-                var value = score
-                if named(item.client.name) { value += 0.06 }
-                if named(item.alias) || named(item.folderName) { value += 0.04 }
-                if named(item.meridianTaskId) || named(item.conversationId) { value += 0.2 }
-                if !item.meridianTaskId.isEmpty { value += 0.008 }
-                value += 0.01 / (1 + max(0, now.timeIntervalSince(item.updatedAt)) / 86400)
-                return (item, value)
-            }
-            return ranked.sorted { $0.1 == $1.1 ? $0.0.key < $1.0.key : $0.1 > $1.1 }.prefix(limit).map(\.0)
-        }
-    }
 }
 
 extension RouterMap {
@@ -129,6 +137,14 @@ extension RouterMap {
                 CREATE VIRTUAL TABLE IF NOT EXISTS room_words USING fts5(
                     folder,terms,origin,focus,progress,title,tokenize='unicode61 remove_diacritics 2');
                 CREATE VIRTUAL TABLE IF NOT EXISTS room_parts USING fts5(body,tokenize='trigram');
+                CREATE TABLE IF NOT EXISTS projects (
+                    version INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE NOT NULL,
+                    data TEXT NOT NULL, rendered TEXT NOT NULL);
+                CREATE VIRTUAL TABLE IF NOT EXISTS project_words USING fts5(body,tokenize='unicode61 remove_diacritics 2');
+                CREATE VIRTUAL TABLE IF NOT EXISTS project_parts USING fts5(body,tokenize='trigram');
+                CREATE TABLE IF NOT EXISTS route_memory (
+                    version INTEGER PRIMARY KEY AUTOINCREMENT, term TEXT NOT NULL, path TEXT NOT NULL,
+                    hits INTEGER NOT NULL, UNIQUE(term,path));
                 CREATE TABLE IF NOT EXISTS dispatch_stats (
                     evidence TEXT, risk TEXT, tier TEXT, total INTEGER, changed INTEGER,
                     PRIMARY KEY(evidence,risk,tier));

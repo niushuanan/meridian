@@ -64,14 +64,14 @@ extension Core {
         equal(contents.records[target.key], record)
         equal(RouterTerms.substrings("库存盘点", words: ["库存", "盘点"]), ["库存盘点"])
         for query in ["盘点", "存盘点", "quick", "router", "mono", "ickRou", "供应链"] {
-            equal(try map.matches(query, candidates: [target], limit: 3).first?.key, target.key)
+            equal(try map.search(query, candidates: [target], limit: 3).rooms.first?.key, target.key)
         }
         let next = SummaryRecord(target, alias: target.alias, summary: update, cursor: SummaryCursor(ordinal: 7))
         try map.save(next, replacing: record)
         let saved = try map.read(scope)
         equal(saved.version > contents.version, true)
-        equal(try map.matches("重连", candidates: [target], limit: 3).first, target)
-        equal(try map.matches("StockLedger", candidates: [target], limit: 3), [target])
+        equal(try map.search("重连", candidates: [target], limit: 3).rooms.first, target)
+        equal(try map.search("StockLedger", candidates: [target], limit: 3).rooms, [target])
         let rendered = await ContextSnapshot.capture(profile: profile)
         equal(rendered.candidates.first?.summaryText, update.headline)
         equal(try map.read(RouterScope()).records.isEmpty, true)

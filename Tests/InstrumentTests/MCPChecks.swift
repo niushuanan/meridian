@@ -13,7 +13,9 @@ extension Core {
         let target = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: sample.codex)
         let summary = ConversationSummary(originAnchor: "出库扫码", milestones: ["接入重连"], currentFocus: "盘点", keywords: ["Scanner"])
         let record = SummaryRecord(target, alias: "", summary: summary, cursor: .init())
-        try RouterMap(profile: sample.profile).save(record, replacing: nil)
+        let map = RouterMap(profile: sample.profile)
+        try map.save(record, replacing: nil)
+        try RouteMemory.learn("纸船那边看看", path: sample.folder.path, db: RouterMap.Writer(map.file))
         try runMCP(binary: binary, root: sample.profile, forbidden: forbidden, archivedID: archivedID, router: sample)
     }
 
@@ -85,9 +87,13 @@ extension Core {
             equal((try call("work_list")["tasks"] as? [Row])?.first?.text("id"), "ongoing")
             let found = try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row]
             equal(found?.first?.text("summary").contains("接入重连"), true)
+            let remembered = try call("search_rooms", ["query": "纸船", "client": "codex"])["历史改选参考"] as? [Row]
+            equal(remembered?.first?.text("folder"), "~/Workspace/春 季")
+            equal(try call("search_rooms", ["query": "另一个需求"])["历史改选参考"] == nil, true)
             let scope = RouterScope(folders: [.init(.antigravity, path: router.folder.path)])
             try scope.save(profile: root)
             equal((try call("search_rooms", ["query": "Scanner"])["candidates"] as? [Row])?.count, 0)
+            equal(try call("search_rooms", ["query": "纸船", "client": "codex"])["历史改选参考"] == nil, true)
             let tasks = try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row]
             equal((tasks?.first?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
             try call("work_inspect", ["id": "earlier"], fails: true)

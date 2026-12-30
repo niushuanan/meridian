@@ -16,6 +16,8 @@ import WorkbenchCore
     @ObservationIgnored private var hudObserver: NSObjectProtocol?
     @ObservationIgnored var routingConfig = RoutingConfig()
     @ObservationIgnored var workspaces = [WorkspaceEntry]()
+    @ObservationIgnored var projects = [ProjectRule]()
+    @ObservationIgnored var routeCue = RouteCue()
     @ObservationIgnored var runtime = RuntimeConfig()
     let recorder: WakeRecorder
     let voice = VoiceController()

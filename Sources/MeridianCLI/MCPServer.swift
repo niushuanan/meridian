@@ -73,8 +73,8 @@ import WorkbenchCore
             return ["hits": try ContextProbe(profile: app.profile).probeWorkspace(
                 query: args.text("query"), folder: args.text("folder"))]
         case "meridian_search_rooms":
-            return ["candidates": try await ContextProbe(profile: app.profile).searchRooms(
-                query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]
+            return try await ContextProbe(profile: app.profile).searchRooms(
+                query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)
         case "meridian_search_context":
             return ["candidates": try ContextProbe(profile: app.profile).search(
                 query: args.text("query"), client: args.text("client"), limit: args.number("limit") ?? 6)]

@@ -23,9 +23,13 @@ extension AgentState {
 
     func beginSnapshot() -> Task<ContextSnapshot, Never> {
         if let snapshot { return snapshot }
+        // Freeze the foreground before showing the panel. Resolve its name off the hotkey path.
+        let foreground = NSWorkspace.shared.frontmostApplication
+        let page = workspace?.page.title ?? ""
         let clean = attachments.isEmpty && !savingFiles
-        let job = Task { [profile, store, routing] in
-            guard let profile else { return ContextSnapshot(candidates: []) }
+        let job = Task { [weak self, profile, store, routing] in
+            guard let profile, !Task.isCancelled else { return ContextSnapshot(candidates: []) }
+            self?.routeCue = RouteCue(meridianPage: page, frontmostApp: foreground?.localizedName ?? "")
             if clean, let store { Task.detached(priority: .utility) { store.prune() } }
             let result = await ContextSnapshot.capture(profile: profile)
             if !Task.isCancelled, !routing.presented { routing.overview.scope = result.scope }
@@ -50,9 +54,10 @@ extension AgentState {
         let old = routing.agents
         let refreshScope = old.map(\.id) != agents.map(\.id) || old.map(\.adapter) != agents.map(\.adapter)
             || workspaces != config.workspaces || routingConfig.contextSources != config.routing.contextSources
-        let reroute = refreshScope || routingConfig.defaultAgentID != config.routing.defaultAgentID ||
+        let reroute = refreshScope || projects != config.projects || routingConfig.defaultAgentID != config.routing.defaultAgentID ||
             runtime.provider(for: .route) != config.runtime.provider(for: .route)
         workspaces = config.workspaces
+        projects = config.projects
         routingConfig = config.routing
         runtime = config.runtime
         routing.configure(config, refresh: refreshScope)
@@ -156,7 +161,7 @@ extension AgentState {
                 reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets) { [weak self] reason in
+            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets, cue: routeCue) { [weak self] reason in
                 if case .request(nil) = input, !Task.isCancelled { self?.issue = "路由失败，请手动选择目标。\(reason)" }
             }
             guard !Task.isCancelled, !pinned else { return }
@@ -167,7 +172,7 @@ extension AgentState {
             guard !Task.isCancelled, !pinned, !expanded else { return }
             let reviewed = await router.review(plan, transcript: prompt, snapshot: snapshot)
             guard !Task.isCancelled, !pinned, !expanded else { return }
-            if plan.matched { self.plan = reviewed }
+            if plan.matched && reviewed.candidates == plan.candidates { self.plan = reviewed }
             else { suggest(reviewed) }
         }
     }
