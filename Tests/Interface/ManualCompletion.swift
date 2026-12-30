@@ -215,7 +215,7 @@ extension InterfaceChecks {
             }
             let events = try ledger.histories().first { $0.first?.taskID == id }
             try require(events?.count == 2 && events?.first == before && events?.last?.state == .done &&
-                        events?.last?.progress == 100 && events?.last?.note == "已标记收工" &&
+                        events?.last?.stage == .delivered && events?.last?.progress == 100 && events?.last?.note == "已标记收工" &&
                         events?.last?.ask.isEmpty == true && events?.last?.source == before.source,
                         "收工未追加到原任务或丢失了历史提问 · " + id)
             if id != "panel" {

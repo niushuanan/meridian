@@ -88,14 +88,14 @@ import MenuPanel
         let shown = delivery.windowVisible
         let showAgent = shown && page == .agent
         if agentPageVisible != showAgent { agentPageVisible = showAgent }
+        let pipeline = shown && page == .pipeline
+        if delivery.visible != pipeline { delivery.visible = pipeline }
         guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory
         if memory.active {
             if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
         } else if shown { memory.readBadge() }
-        let pipeline = shown && page == .pipeline
-        if delivery.visible != pipeline { delivery.visible = pipeline }
         delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
         board.setVisible(shown && page == .board)
         if shown { board.refreshBadgeIfNeeded() }

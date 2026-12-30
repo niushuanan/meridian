@@ -27,6 +27,7 @@ import SwiftUI
                     try testVoice()
                     try await testQuotaRefresh(work)
                     try await testNavigation()
+                    try await testWorkSprites(work)
                     try await Capture.agent(work)
                     try await testPresetPicker(work)
                     try await testAgent(work)
@@ -35,6 +36,7 @@ import SwiftUI
                     try await checkInsetSegments(work)
                     try await testPipelineToolbar()
                     try await testDeliveryKeys()
+                    try await testTitleAlignment()
                     exit(0)
                 }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])

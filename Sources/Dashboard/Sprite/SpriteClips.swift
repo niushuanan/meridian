@@ -11,6 +11,7 @@ struct SpritePose {
     var x = 0.0, y = 0.0, turn = 0.0, scale = 1.0, squash = 0.0, ground = 0.0, alpha = 1.0
     var yaw = 12.0, pitch = 8.0, roll = -4.0
     var blink = 0.0, wink = 0.0, lift = 0.0, smile = 0.0, curious = 0.0, surprise = 0.0, drowsy = 0.0
+    var focus = 0.0, unsure = 0.0
     var glow = 0.0, energy = 0.0
 
     func toward(_ next: Self, by weight: Double) -> Self {
@@ -22,6 +23,7 @@ struct SpritePose {
             blink: mix(blink, next.blink), wink: mix(wink, next.wink), lift: mix(lift, next.lift),
             smile: mix(smile, next.smile), curious: mix(curious, next.curious),
             surprise: mix(surprise, next.surprise), drowsy: mix(drowsy, next.drowsy),
+            focus: mix(focus, next.focus), unsure: mix(unsure, next.unsure),
             glow: mix(glow, next.glow), energy: mix(energy, next.energy))
     }
 
