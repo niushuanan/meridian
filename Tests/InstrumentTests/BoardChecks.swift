@@ -156,7 +156,8 @@ extension Core {
         try require(snap.inspection(day: old.day, environment: "")?.id == old.id, "Missing historical inspection")
         try require(snap.inspection(day: snap.today, environment: "主站") == nil, "Another environment leaked")
         try require(snap.inspection(day: yesterday.day, environment: "客户机")?.id == retry.id, "Retry did not clear failure")
-        try require(snap.inspection(day: yesterday.day, environment: "")?.id == yesterday.id, "Partial retry hid failure")
+        let missed = snap.inspection(day: yesterday.day, environment: "")
+        try require(missed?.id == yesterday.id && missed?.environments == ["主站"], "Partial retry hid failure or retained a recovered target")
         try require(snap.inspection(day: nil, environment: "", now: now)?.id == active.id &&
                     snap.inspection(day: nil, environment: "主站")?.id == yesterday.id, "Weekly scope or priority")
         let completed = BoardRun(id: "latest", day: snap.today, environments: ["客户机"], windows: [],
@@ -169,6 +170,16 @@ extension Core {
         let mixed = BoardSnapshot(pins: [], runs: [completed, partial], now: now)
         equal(mixed.inspection(day: snap.today, environment: "客户机", now: now)?.id, "latest")
         equal(mixed.inspection(day: snap.today, environment: "主站", now: now)?.id, partial.id)
+        var morning = active, afternoon = completed
+        morning.windows = ["08:00–10:00"]
+        afternoon.windows = ["14:00–16:00"]
+        var split = BoardSnapshot(pins: [], runs: [morning, afternoon], now: now)
+        equal(split.inspection(day: snap.today, environment: "客户机", now: now)?.id, morning.id)
+        equal(split.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(14401))?.id, afternoon.id)
+        split.runs[1].windows.append(contentsOf: afternoon.windows)
+        equal(split.inspection(day: snap.today, environment: "", now: now)?.id, morning.id)
+        split.runs[0].windows.append(contentsOf: morning.windows)
+        equal(split.inspection(day: snap.today, environment: "", now: now)?.id, afternoon.id)
     }
 
     private func checkLegacyPins(_ ledger: BoardLedger, fixture: ContextFixture) throws {

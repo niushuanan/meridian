@@ -118,20 +118,27 @@ package struct BoardSnapshot: Equatable, Sendable {
     package func inspection(day: String?, environment: String, now: Date = Date()) -> BoardRun? {
         var latest: BoardRun?
         var failure: BoardRun?
-        var completed = [String: [String]]()
-        // A retry only supersedes earlier runs for the environments it covered on that day.
+        var completed = [String: [String: [String]]]()
+        // A retry supersedes only the time windows it covered for each environment on that day.
         for run in runs where includes(run.day, day: day) {
             guard environment.isEmpty || run.environments.contains(environment) else { continue }
             let targets = environment.isEmpty ? run.environments : [environment]
+            let windows = run.windows.isEmpty ? [BoardRun.yesterday] : run.windows
             if run.status == "done" {
-                completed[run.day, default: []].append(contentsOf: run.environments)
+                for name in targets { completed[run.day, default: [:]][name, default: []].append(contentsOf: windows) }
             } else {
-                guard targets.isEmpty || targets.contains(where: { completed[run.day]?.contains($0) != true }) else { continue }
+                let pending = targets.filter { name in
+                    let covered = completed[run.day]?[name] ?? []
+                    return !windows.allSatisfy(covered.contains)
+                }
+                guard targets.isEmpty || !pending.isEmpty else { continue }
+                var remaining = run
+                remaining.environments = pending
                 if run.status == "running" {
                     guard now.timeIntervalSince(run.startedAt) <= 4 * 3600 else { continue }
-                    return failure ?? run
+                    return failure ?? remaining
                 }
-                if run.status == "failed", failure == nil { failure = run }
+                if run.status == "failed", failure == nil { failure = remaining }
             }
             if latest == nil { latest = run }
         }
