@@ -30,8 +30,8 @@ import WorkbenchCore
             try await dropdown(controller, at: "token-" + filter, name: "\(prefix)-dropdown-\(filter)-open", directory)
         }
         try await click(window, "CNY")
+        try await enterSampleRate(window)
         try await shot("01h-cny-input")
-        try require(window.firstResponder is NSTextView, "汇率输入框未取得焦点")
         try await click(window, "USD")
         model.token.chooseClient("codex")
         try await click(window, "token-filters")

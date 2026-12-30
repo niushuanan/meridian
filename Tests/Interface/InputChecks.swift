@@ -28,9 +28,7 @@ extension InterfaceChecks {
                     Capture.frame(window, "处理总量") == statsBefore, "Filter panel did not overlay without shifting content")
         try await click("CNY")
         try require(Capture.frame(window, "处理总量") == statsBefore, "CNY exchange rate shifted page content")
-        guard let field = window.firstResponder as? NSTextView else { throw Problem("Exchange rate not focused") }
-        field.insertText("7.2", replacementRange: field.selectedRange())
-        try await Capture.settle(window)
+        try await Capture.enterSampleRate(window)
         NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
         try await Capture.settle(window)
         try require(model.token.fx == 7.2, "CNY exchange rate was not applied")

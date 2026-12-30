@@ -105,9 +105,9 @@ struct UsageSurfaceChecks {
             try flat(1140..<1700, 100..<101, 0xE3E3E8)
             try flat(506..<860, 284..<287, 0x45474E)
         case "01h-cny-input":
-            try flat(1235..<1264, 656..<664, 0xF9F9FB)
-            try flat(1265..<1500, 685..<686, 0x63636B)
-            try flat(1265..<1500, 686..<692, 0xF9F9FB)
+            try flat(1235..<1246, 656..<664, 0xF9F9FB)
+            try flat(1247..<1248, 656..<664, 0x63636B)
+            try flat(1248..<1266, 656..<664, 0xFFFFFF)
             try flat(506..<860, 284..<287, 0x45474E)
         case "01d-dropdown-client-open", "01e-dropdown-model-open", "01f-dropdown-vendor-open":
             let y = name == "01d-dropdown-client-open" ? 316 : name == "01f-dropdown-vendor-open" ? 392 : 468

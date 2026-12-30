@@ -53,8 +53,12 @@ struct WorkbenchTextField: View {
         .padding(.horizontal, plain ? 0 : percentage ? 8 : 10)
         .frame(height: height)
         .clipped()
-        .overlay(alignment: .bottom) {
-            if !plain { Hairline(color: focused ? Theme.control : hovered ? Theme.line : Theme.lineSoft) }
+        .background {
+            if !plain {
+                RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
+                    .fill(!focused && hovered ? Theme.inset : Theme.canvas)
+                    .hairline(color: focused ? Theme.control : Theme.line)
+            }
         }
         .onHover { hovered = $0 }
         .focusEffectDisabled()

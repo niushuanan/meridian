@@ -59,7 +59,10 @@ struct SettingMultilineField: View {
             if text.isEmpty { Text(title).ui(13, .regular, Theme.muted).allowsHitTesting(false) }
         }
         .clipped().padding(.horizontal, 10).padding(.vertical, 5)
-        .overlay(alignment: .bottom) { Hairline(color: draft == nil ? Theme.lineSoft : Theme.control) }
+        .background {
+            RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
+                .fill(Theme.canvas).hairline(color: draft == nil ? Theme.line : Theme.control)
+        }
         .focusEffectDisabled()
     }
 }
