@@ -10,7 +10,7 @@
   },
   {
     "id": "ui-ux-first",
-    "name": "先出 UI/UX 设计图",
+    "name": "UI/UX 设计师",
     "icon": "design",
     "summary": "先用 Google Flow 生成有逻辑、高级感的 UI/UX 设计图",
     "routingHint": "当用户要求先设计界面、先出前端 UI/UX 视觉图、暂不直接写代码时选用，适用于所有目录。",
@@ -20,7 +20,7 @@
   },
   {
     "id": "turbo-direct",
-    "name": "狂暴直干",
+    "name": "狂暴开发",
     "icon": "turbo",
     "summary": "跳过出图直奔开发 · Codex 狂暴模式完成大部分工作",
     "routingHint": "适用于桌面全部文件夹。当用户要跳过出图直接开发、强调最快速度或点名 Codex Fast+Persistent 狂暴推进时选用；可直发 Codex 或发给 Antigravity 转派 Codex。",

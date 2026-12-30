@@ -75,8 +75,8 @@ extension Core {
     private func testPresets(_ root: URL, _ router: QuickRouter, _ snapshot: ContextSnapshot, _ clip: VoiceAudio) async throws {
         let store = RouterPresetStore(root: root)
         let seeds = try store.load()
-        equal(seeds.map(\.name), ["规范软件开发流程", "先出 UI/UX 设计图", "狂暴直干"])
-        equal(seeds[0].id, "standard-dev")
+        equal(seeds.map(\.name), ["规范软件开发流程", "UI/UX 设计师", "狂暴开发"])
+        equal(seeds.map(\.id), ["standard-dev", "ui-ux-first", "turbo-direct"])
         equal(seeds.allSatisfy { $0.folderMatch.isEmpty }, true)
         for i in 1...4 { equal(seeds[0].suffix.contains("\n\(i). "), true) }
         let scoped = try AgentFixture.scopedPreset()
