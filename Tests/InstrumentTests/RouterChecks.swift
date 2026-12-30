@@ -29,6 +29,7 @@ extension Core {
         try await bridge.prompt(command.id, "reject", access: .routerOnly)
         let denied = try await bridge.prompt(command.id, "reject", access: .verify)
         equal(denied, "已拒绝这次操作。")
+        try await testCancellation(bridge)
         let recent = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p", conversationId: "c1")
         let target = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p", conversationId: "c2")
         let fresh = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p")
@@ -62,6 +63,60 @@ extension Core {
         try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
         print("PASS Router · one process, concurrent sessions, isolated permissions, WAV, fallback, shutdown, delivery receipts")
+    }
+
+    @MainActor private func testCancellation(_ bridge: HarnessBridge) async throws {
+        let peer = try await bridge.open(purpose: .route, instruction: "Route only")
+        for byTask in [true, false] {
+            let old = try await bridge.open()
+            var peerStarted = false, stale = "", permissions = [String]()
+            let running = Task {
+                try await bridge.prompt(peer.id, "parallel") { event in
+                    if case .text = event { peerStarted = true }
+                }
+            }
+            let previous = Task {
+                try await bridge.prompt(old.id, "same question") { event in
+                    switch event {
+                    case .permission(let call): permissions.append(call.copyText)
+                    case .text(let chunk): stale += chunk
+                    default: break
+                    }
+                }
+            }
+            let deadline = ContinuousClock.now + .seconds(4)
+            let limit = Task {
+                try await ContinuousClock().sleep(until: deadline)
+                await bridge.shutdown()
+            }
+            defer { limit.cancel(); previous.cancel(); running.cancel() }
+            while !peerStarted || permissions.isEmpty {
+                try require(ContinuousClock.now < deadline, "Missing concurrent route or permission request")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            if byTask { previous.cancel() } else { await bridge.cancel(old.id) }
+            // Re-ask without awaiting the cancelled prompt. The fixture withholds its final response.
+            let next = try await bridge.open()
+            var events = [String]()
+            let reply = try await bridge.prompt(next.id, "same question") { event in
+                if case .text(let chunk) = event { events.append(chunk) }
+                else { events.append("unexpected event") }
+            }
+            do {
+                _ = try await previous.value
+                throw Problem("A cancelled question completed normally")
+            } catch is CancellationError {}
+            equal(await bridge.isOpen(old.id), false)
+            equal(await bridge.isOpen(next.id), true)
+            equal(permissions, ["first"])
+            equal(stale, "")
+            equal(events, ["fresh"])
+            equal(reply, "fresh")
+            equal(try await running.value, "still alive")
+            await bridge.close(next.id)
+        }
+        await bridge.close(peer.id)
+        print("PASS ACP · repeat question after cancellation, pending and late permissions denied, peer uninterrupted")
     }
 
     private func testWake() {

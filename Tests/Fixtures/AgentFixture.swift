@@ -15,6 +15,7 @@ enum AgentFixture {
     import json, sys, os
     assert sys.argv[1:] == ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
     sessions, prompts = {}, {}
+    stopped = retry = peer = None
     last = 0
 
     def emit(**fields):
@@ -45,6 +46,11 @@ enum AgentFixture {
              params=dict(sessionId=sid, toolCall={"toolCallId":tool["toolCallId"]},
                          options=[dict(optionId="no-"+sid,kind="reject_once"), dict(optionId="yes-"+sid,kind="allow_once")]))
 
+    def delayed_events():
+        if retry and stopped not in sessions:
+            chunk(stopped, "stale")
+            challenge(stopped, "run_command", dict(CommandLine="late"))
+
     for line in sys.stdin:
         req = json.loads(line)
         method, p, i = req.get("method"), req.get("params",{}), req.get("id")
@@ -69,6 +75,19 @@ enum AgentFixture {
             assert cfg["mode"] == "default"
             prompts[sid] = i
             text = p["prompt"][0]["text"]
+            if role == "route" and text == "parallel":
+                peer = sid
+                chunk(peer, "still ")
+                continue
+            if role == "command" and text.endswith("same question"):
+                if stopped is None:
+                    stopped = sid
+                    challenge(sid, "run_command", dict(CommandLine="first"))
+                else:
+                    assert sid != stopped
+                    retry = sid
+                    delayed_events()
+                continue
             if "timeout" in text: continue
             if "invalid" in text:
                 chunk(sid,"{}")
@@ -89,6 +108,17 @@ enum AgentFixture {
                 for key in list(prompts): challenge(key,"write_file",dict(TargetFile="test"))
         elif method is None:
             sid = i[4:]
+            if sid == stopped:
+                assert req["result"]["outcome"] == {"outcome":"selected","optionId":"no-"+sid}
+                if sid in sessions:
+                    sessions[sid]["denied"] = True
+                else:
+                    for key, text in [(retry,"fresh"), (peer,"alive")]:
+                        if key:
+                            chunk(key, text)
+                            answer(prompts.pop(key), stopReason="end_turn")
+                    stopped = retry = peer = None
+                continue
             role = sessions[sid]["role"]
             prefix = "yes-" if role == "command" else "no-"
             assert req["result"]["outcome"] == {"outcome":"selected","optionId":prefix+sid}
@@ -108,9 +138,12 @@ enum AgentFixture {
                 chunk(sid,"ok")
             answer(prompts.pop(sid),stopReason="end_turn")
         elif method == "session/cancel":
+            if sid == stopped: assert sessions[sid]["denied"]
             prompts.pop(sid,None)
         elif method == "session/close":
+            if sid == stopped: assert sid not in prompts
             sessions.pop(sid)
             answer(i)
+            if sid == stopped: delayed_events()
     """#
 }

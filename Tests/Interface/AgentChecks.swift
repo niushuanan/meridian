@@ -81,6 +81,7 @@ extension InterfaceChecks {
         state.reset()
         try require(state.panel == nil && state.stage == .idle, "Panel did not release its content")
         try await testAgentDelivery(work)
+        try await testCommandIsolation(work)
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 

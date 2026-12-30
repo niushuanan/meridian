@@ -7,7 +7,7 @@ package actor HarnessBridge {
     let installation: HarnessInstallation
     private var child: HarnessProcess?
     private var sequence = 0
-    private var waiting = [Int: CheckedContinuation<Data, Error>]()
+    private var waiting = [Int: (reply: CheckedContinuation<Data, Error>, prompt: String?)]()
     private var starting: Task<Void, Error>?
     private var idle: Task<Void, Never>?
     private var sessions = [String: HarnessSession]()
@@ -62,7 +62,7 @@ package actor HarnessBridge {
         idle?.cancel()
         child?.stop()
         child = nil
-        for request in waiting.values { request.resume(throwing: error) }
+        for request in waiting.values { request.reply.resume(throwing: error) }
         waiting.removeAll()
         turns.removeAll()
         sessions.removeAll()
@@ -95,7 +95,9 @@ package actor HarnessBridge {
     }
 
     private func abandon(_ id: Int, error: Error) {
-        waiting.removeValue(forKey: id)?.resume(throwing: error)
+        guard let request = waiting.removeValue(forKey: id) else { return }
+        if let session = request.prompt { cancel(session) }
+        request.reply.resume(throwing: error)
     }
 
     private func rpc(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
@@ -113,7 +115,7 @@ package actor HarnessBridge {
             try await withCheckedThrowingContinuation { continuation in
                 do {
                     try child.send(["id": id, "method": method, "params": params])
-                    waiting[id] = continuation
+                    waiting[id] = (continuation, method == "session/prompt" ? params.text("sessionId") : nil)
                 } catch { continuation.resume(throwing: error) }
             }
         } onCancel: { Task { await self.abandon(id, error: CancellationError()) } }
@@ -194,7 +196,7 @@ package actor HarnessBridge {
 
     package func close(_ id: String) async {
         guard sessions[id] != nil else { return }
-        if turns[id] != nil { cancel(id) }
+        if turns[id] != nil { cancel(id); return }
         if Task.isCancelled { endSession(id); return }
         _ = try? await rpc("session/close", ["sessionId": id])
         sessions[id] = nil
@@ -202,10 +204,15 @@ package actor HarnessBridge {
     }
 
     package func cancel(_ id: String) {
-        guard let turn = turns[id], !turn.cancelled else { return }
+        guard let turn = turns.removeValue(forKey: id) else { return }
         turn.cancelled = true
-        for key in turn.approvals.keys { answer(id, call: key, .reject) }
+        for permission in turn.approvals.values { reply(permission, allow: false) }
+        // ACP updates carry a session ID, not a turn ID. Retire this session before another question.
         try? child?.send(["method": "session/cancel", "params": ["sessionId": id]])
+        endSession(id)
+        if let key = waiting.first(where: { $0.value.prompt == id })?.key {
+            waiting.removeValue(forKey: key)?.reply.resume(throwing: CancellationError())
+        }
     }
 
     @discardableResult package func prompt(_ id: String, _ text: String, access: AgentAccess = .confirm, wav: Data? = nil,
@@ -218,10 +225,13 @@ package actor HarnessBridge {
         let turn = HarnessTurn(receive: receive)
         turns[id] = turn
         defer {
-            if Task.isCancelled { cancel(id) }
             if turns[id] === turn {
-                turns[id] = nil
-                if let sessionAccess { policies[id]?.access = sessionAccess }
+                if Task.isCancelled {
+                    cancel(id)
+                } else {
+                    turns[id] = nil
+                    if let sessionAccess { policies[id]?.access = sessionAccess }
+                }
             }
             scheduleIdle()
         }
@@ -244,7 +254,7 @@ package actor HarnessBridge {
         guard process === child else { return }
         guard let row = object(data) else { disconnect(Problem("Antigravity 输出了无效消息。")); return }
         if row["method"] == nil, let key = row.number("id") {
-            waiting.removeValue(forKey: key)?.resume(returning: data)
+            waiting.removeValue(forKey: key)?.reply.resume(returning: data)
             return
         }
         guard let params = row["params"] as? [String: Any] else { return }
