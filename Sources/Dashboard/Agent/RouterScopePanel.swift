@@ -1,4 +1,5 @@
 import SwiftUI
+import MenuPanel
 import Instrument
 import WorkbenchCore
 
@@ -27,7 +28,8 @@ struct RouterScopePanel: View {
             HStack {
                 InsetSeg(items: RouterScope.clients.map(\.name), selected: Binding(
                     get: { state.client == .antigravity ? 0 : 1 },
-                    set: { state.select(RouterScope.clients[$0]) }), itemWidth: 100)
+                    set: { state.select(RouterScope.clients[$0]) }),
+                    brands: RouterScope.clients.map { $0.brand }, itemWidth: 116)
                 Spacer()
                 Text("自动排除子对话和临时会话").ui(11, .regular, Theme.faint)
             }
