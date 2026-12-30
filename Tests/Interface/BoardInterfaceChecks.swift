@@ -44,6 +44,8 @@ extension InterfaceChecks {
         try require(model.page == .board && state.briefOpen, "New findings should open the brief")
         try await Capture.click(window, "前一天")
         try require(Capture.frame(window, "board-quiet") != nil, "Today's brief obscured another day")
+        try await Capture.click(window, "board-quiet-sprite")
+        try require(state.tool == nil && state.reviews.isEmpty, "Quiet sprite should stay inert on click")
         let forward = try headerFrame(window, "后一天")
         try require(try headerFrame(window, "12月30日 今天").maxX <= forward.minX &&
                     forward.maxX <= headerFrame(window, "近 7 天").minX, "Forward arrow must separate dates from the week")
