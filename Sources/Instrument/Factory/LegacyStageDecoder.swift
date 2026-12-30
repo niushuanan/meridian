@@ -23,8 +23,21 @@ extension WorkflowConfig {
     ])
 }
 
-enum LegacyStageDecoder {
-    static func decode(step: String, state: WorkState, previous: WorkStage?) -> WorkStage {
-        state == .done ? .delivered : WorkflowConfig.v8.infer(step, state, previous)
+extension WorkEvent {
+    package struct DecodingConfiguration {
+        var terminal: WorkStage?
+        var legacyProgress = false
+        var previous: (taskID: String, stage: WorkStage)?
+
+        func stage(_ stored: WorkStage?, taskID: String, step: String, state: WorkState) -> WorkStage {
+            if state == .done {
+                if let terminal { return terminal }
+                // Standalone JSON has no workflow. Preserve terminal IDs outside the v8 vocabulary.
+                if let stored, WorkflowConfig.v8.definition(stored) == nil { return stored }
+                return .delivered
+            }
+            let prior = previous?.taskID == taskID ? previous?.stage : nil
+            return stored ?? WorkflowConfig.v8.infer(step, state, prior)
+        }
     }
 }

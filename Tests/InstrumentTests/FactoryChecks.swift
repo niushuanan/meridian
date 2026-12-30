@@ -251,15 +251,18 @@ extension Core {
         equal(finished.last?.stage, .delivered)
         equal(finished.dropLast().last?.seconds(at: now.addingTimeInterval(2400)), 120)
         equal(WorkItem(history)?.elapsed, 1380)
-        for prior in ["ci", "other", nil] {
-            var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(history.last!)) as! [String: Any]
-            json["stage"] = prior
-            json["progress"] = 0
-            let legacy = try JSONDecoder().decode(WorkEvent.self, from: JSONSerialization.data(withJSONObject: json))
-            equal(legacy.stage, .delivered)
-            equal(legacy.progress, 100)
-            let item = WorkItem(Array(history.dropLast()) + [legacy])!
-            equal(StageVisit.average(.ci, in: item.visits), 120)
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(history.last!)) as! [String: Any]
+        let stages: [String?] = WorkflowConfig.v8.all.map(\.id) + [nil, "closed"]
+        for progress in [100, 0] {
+            json["progress"] = progress
+            for prior in stages {
+                json["stage"] = prior
+                let legacy = try JSONDecoder().decode(WorkEvent.self, from: JSONSerialization.data(withJSONObject: json))
+                equal(legacy.stage.rawValue, prior == "closed" ? "closed" : "delivered")
+                equal(legacy.progress, 100)
+                let item = WorkItem(Array(history.dropLast()) + [legacy])!
+                equal(StageVisit.average(.ci, in: item.visits), 120)
+            }
         }
         print("PASS Stages · current and legacy labels, decisions, late-stage checks, rework and completed durations")
     }

@@ -7,12 +7,9 @@ extension DeliveryState {
         guard tab == .factory, layout == 0 else { return nil }
         let matches = overviewItems
         let active = matches.filter { $0.state != .done }
-        let terminal = workflow.terminal
-        if active.isEmpty, matches.contains(where: { $0.latest.stage == terminal }) {
-            return terminal.rawValue
-        }
+        if active.isEmpty { return matches.isEmpty ? nil : workflow.terminal.rawValue }
         var occupied = [String: Bool]()
-        for item in active.isEmpty ? matches : active { occupied[item.latest.stage.rawValue] = true }
+        for item in active { occupied[item.latest.stage.rawValue] = true }
         return workflow.columns(for: matches).first { occupied[$0.id] == true }?.id
     }
 

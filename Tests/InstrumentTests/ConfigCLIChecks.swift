@@ -90,7 +90,8 @@ extension Core {
         equal(try store.load().home, "agent")
         try run(["config", "reset", "--confirm"])
         equal(try store.load(), WorkbenchConfig())
-        equal(try FactoryLedger(root: store.root).histories().count, 1)
+        let reset = try run(["work", "list", "--stage", "delivered"])["tasks"] as? [Row]
+        equal(reset?.map { $0.text("id") }, [card.text("id")])
         try Data("{".utf8).write(to: store.file)
         equal(try run(["config", "doctor"])["valid"] as? Bool, false)
         try run(["config", "reset", "--confirm"])

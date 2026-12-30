@@ -10,6 +10,7 @@ extension Core {
         defer { try? FileManager.default.removeItem(at: root) }
         var snapshot = try FactorySnapshot().refreshed(from: ledger)
         precondition(!ledger.directory.exists)
+        try legacyConfig(root, root: root)
         var entry = WorkUpdate()
         entry.project = "nova-chat"
         entry.client = .codex
@@ -35,13 +36,29 @@ extension Core {
         equal(snapshot.feed, try FactorySnapshot(ledger.histories()).feed)
         equal(snapshot.projects, ["NovaChat"])
         entry.state = .done
-        try ledger.append(entry)
+        let done = try ledger.append(entry)
+        // Old work done kept the previous stage and step, with progress already at 100.
+        let oldDone = "UPDATE events SET body=json_set(body,'$.stage','code') WHERE seq=\(done.id)"
+        equal(sqlite3_exec(db, oldDone, nil, nil, nil), SQLITE_OK)
         let current = try snapshot.refreshed(from: ledger)
         let all = try FactorySnapshot(ledger.histories())
         equal(current.tasks.map(\.events), all.tasks.map(\.events))
+        equal(try ledger.latest(for: [first.taskID]), [done])
+        let groups = StageSummary.group(stages: WorkflowConfig.v8.all.map(\.stage), tasks: current.tasks,
+                                        visits: current.tasks.flatMap(\.visits))
+        equal(groups.first { $0.stage == .delivered }?.items.map(\.id), [first.taskID])
+        equal(groups.filter { $0.stage != .delivered }.flatMap(\.items).map(\.id), [other.taskID])
         equal(try FactorySnapshot(ledger.activeHistories()).tasks.map(\.events),
               all.tasks.filter { $0.state != .done }.map(\.events))
         equal(try current.refreshed(from: ledger).feed, all.feed)
+        let store = ConfigStore(profile: root, root: root)
+        let custom = try store.update { $0.workflow.stages[$0.workflow.stages.count - 1].id = "shipped" }
+        let shipped = try current.refreshed(from: ledger)
+        equal(shipped.feed.first?.stage, custom.workflow.terminal)
+        equal(shipped.tasks.last?.steps.last?.stage, custom.workflow.terminal)
+        let missing = "UPDATE events SET body=json_remove(body,'$.stage') WHERE seq=\(done.id)"
+        equal(sqlite3_exec(db, missing, nil, nil, nil), SQLITE_OK)
+        equal(try ledger.latest(for: [first.taskID]).first?.stage, custom.workflow.terminal)
         try testStageProgress()
         print("PASS Factory delta · interleaved tasks, legacy stages, stage progress, project aliases and completion")
     }

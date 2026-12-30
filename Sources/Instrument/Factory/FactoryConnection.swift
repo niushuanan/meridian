@@ -5,7 +5,7 @@ import Darwin
 final class FactoryConnection {
     let handle: OpaquePointer
     let config: WorkbenchConfig
-    private let legacyProgress: Bool
+    private let decoding: WorkEvent.DecodingConfiguration
     private let decoder = JSONDecoder()
     private var issue: Problem { Problem("打卡记录读写失败 · " + String(cString: sqlite3_errmsg(handle))) }
 
@@ -13,7 +13,7 @@ final class FactoryConnection {
         let root = file.deletingLastPathComponent().deletingLastPathComponent()
         let stored = try ConfigFile(root: root).read()
         config = stored ?? WorkbenchConfig()
-        legacyProgress = stored == nil || config.workflow == .v8
+        decoding = .init(terminal: config.workflow.terminal, legacyProgress: stored == nil || config.workflow == .v8)
         if writing {
             let fd = open(file.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw Problem("无法创建打卡账本，请检查 Factory 目录权限。") }
@@ -54,11 +54,11 @@ final class FactoryConnection {
     }
 
     func events(_ sql: String, _ values: [String] = [], visit: (WorkEvent, Database.Row) -> Void) throws {
-        var previous: WorkEvent.DecodingConfiguration = (nil, nil, legacyProgress)
+        var context = decoding
         try query(sql, values) { row, _ in
-            var event = try decoder.decode(WorkEvent.self, from: Data(row.bytes(1)), configuration: previous)
+            var event = try decoder.decode(WorkEvent.self, from: Data(row.bytes(1)), configuration: context)
             event.id = row.number(0)
-            previous = (event.taskID, event.stage, legacyProgress)
+            context.previous = (event.taskID, event.stage)
             visit(event, row)
         }
     }
