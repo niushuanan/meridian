@@ -42,7 +42,7 @@ extension Core {
         try require(snap.shouldShowWelcome, "First day visit with unread pins shows welcome")
         let today = snap.canvasEntries(day: snap.today, environment: "")
         try require(today.map(\.id) == [savedFE.id], "Today's pins")
-        try require(today.first?.labels(limit: 3) == ["客户集群", "42 次 昨日触发", "18.4s 平均等待"], "Metric chips")
+        try require(today.first?.signal(limit: 2) == "42 次 昨日触发 · 18.4s 平均等待", "Metric values and units")
         try require(snap.canvasEntries(day: nil, environment: "线上主站").map(\.id) == [savedBE.id], "Weekly environment")
         try require(try ledger.unreadCount(since: snap.weekStart) == snap.unreadCount, "Sidebar and canvas disagree")
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-29")
@@ -52,10 +52,10 @@ extension Core {
 
         try ledger.update(savedBE.id) { $0.status = .declined; $0.declinedReason = "不叠多余弹窗" }
         equal(try ledger.pins(status: .declined).map(\.declinedReason), ["不叠多余弹窗"])
-        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
+        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today)
         let displayed = BoardSnapshot(pins: scoped, runs: [], now: now).canvasEntries(day: nil, environment: "")
         try require(scoped.count == 2 && displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
-        equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true).count, 4)
+        equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29").count, 4)
 
         try checkAggregation(in: dir, now: now)
         try checkVerifiedDays(BoardLedger(root: dir.appending(path: "verified")), now: now)
@@ -130,13 +130,13 @@ extension Core {
         try board.update(pin.id) { $0.status = .verifying }
         let resolved = try board.verify(id: pin.id, cleared: true, now: now)
         equal([resolved.firstDay, resolved.day, resolved.verifiedDay], [pin.day, pin.day, "2026-12-29"])
-        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28", memories: false)
+        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28")
         let snap = BoardSnapshot(pins: pins, runs: [], now: now)
         equal(snap.verifiedCount(day: snap.today, environment: "主站"), 1)
         equal(snap.verifiedCount(day: snap.today, environment: "客户机"), 0)
         equal(snap.verifiedCount(day: pin.day, environment: ""), 0)
         equal(snap.verifiedCount(day: nil, environment: ""), 1)
-        equal(try board.canvasPins(since: "2027-01-01", day: snap.today, memories: false), [resolved])
+        equal(try board.canvasPins(since: "2027-01-01", day: snap.today), [resolved])
         var legacy = resolved
         legacy.verifiedDay = ""
         equal(BoardSnapshot(pins: [legacy], runs: []).verifiedCount(day: pin.day, environment: ""), 1)

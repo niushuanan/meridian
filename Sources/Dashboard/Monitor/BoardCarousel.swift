@@ -20,8 +20,8 @@ struct BoardCarousel: View {
         GeometryReader { area in
             let width = area.size.width
             let narrow = width < 640
-            let span = narrow ? max(0, width - 32) : min(680, max(486, (width * 0.65).rounded()))
-            let height = min(504, max(0, area.size.height - 128))
+            let span = narrow ? max(0, width - 32) : min(700, max(508, (width * 0.70).rounded()))
+            let height = min(560, max(0, area.size.height - 28))
             VStack(spacing: 0) {
                 pages(index, width: width, span: span, height: height)
                     .frame(width: width, height: height)
@@ -38,18 +38,6 @@ struct BoardCarousel: View {
                     .contentShape(Rectangle())
                     .simultaneousGesture(drag(width: span), isEnabled: !paused)
                     .animation(motion, value: state.position)
-                ZStack {
-                    if items[index].status == .unread {
-                        BoardRouteCapsule(state: state, pin: items[index].pin)
-                            .id(items[index].id)
-                    }
-                }
-                .frame(width: span, height: 38).padding(.top, 18)
-                if items.count > 1 {
-                    indicator(index)
-                        .padding(.top, 24)
-                        .animation(motion, value: index)
-                }
             }
             .frame(width: width, height: area.size.height)
             .clipped()
@@ -72,24 +60,6 @@ struct BoardCarousel: View {
         .controlID(delta < 0 ? "board-carousel-previous" : "board-carousel-next")
     }
 
-    private func indicator(_ index: Int) -> some View {
-        let marks = min(9, items.count)
-        let travel = CGFloat(marks - 1) * 26
-        return ZStack(alignment: .leading) {
-            if items.count == marks {
-                HStack(spacing: 8) {
-                    ForEach(0..<marks, id: \.self) { _ in Capsule().fill(Theme.switchOff).frame(width: 18) }
-                }
-            } else { Capsule().fill(Theme.line) }
-            Capsule().fill(Theme.ink).frame(width: 18)
-                .offset(x: travel * CGFloat(index) / CGFloat(items.count - 1))
-        }
-        .frame(width: travel + 18, height: 3)
-        .allowsHitTesting(false).accessibilityElement(children: .ignore)
-        .accessibilityLabel("第 \(index + 1) 张，共 \(items.count) 张")
-        .controlID("board-carousel-position")
-    }
-
     // A continuous slot index keeps the incoming neighbor alive through wraparound.
     private func pages(_ index: Int, width: CGFloat, span: CGFloat, height: CGFloat) -> some View {
         let pitch = span * (1 + Self.side) / 2 + Self.gap
@@ -104,11 +74,22 @@ struct BoardCarousel: View {
                 ZStack {
                     if distance == 0 || abs(x) < (width + span * Self.side) / 2 {
                         let item = items[(index + distance + items.count) % items.count]
-                        BoardCardView(state: state, entry: item, active: distance == 0, width: span)
-                            .id(item.id)
-                            .allowsHitTesting(distance == 0)
-                            .accessibilityHidden(distance != 0)
-                            .transition(.identity)
+                        if distance == 0 {
+                            BoardCardView(state: state, entry: item, width: span)
+                                .id(item.id).transition(.identity)
+                        } else {
+                            let exposed = max(0, (width - span) / 2 - Self.gap)
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(distance < 0 ? "上一项" : "下一项").ui(11, .medium, Theme.muted)
+                                if exposed >= 126 {
+                                    Text(item.pin.title).ui(12, .regular, Theme.control).lineSpacing(3).lineLimit(3)
+                                }
+                            }
+                            .frame(width: max(0, exposed - 26), alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, alignment: distance < 0 ? .trailing : .leading)
+                            .accessibilityHidden(true).controlID("board-side-" + item.id)
+                        }
                     }
                 }
                 .frame(width: span, height: height)

@@ -9,107 +9,115 @@ struct BoardBriefHero: View {
     let summary: String
     @Environment(Workspace.self) private var workspace
 
+    private var conclusion: String {
+        let high = rows.count { $0.pin.severity == .p0 }
+        if high > 0 { return "发现 \(high) 项高危问题，建议优先处理" }
+        if !rows.isEmpty { return "有 \(rows.count) 项发现等你审阅" }
+        let active = state.cards.count(where: BoardGridFilter.active.includes)
+        return active > 0 ? "已全部审阅，\(active) 项仍在跟进" : "全部发现已处理"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 15) {
-                SpriteView(size: 36, poster: 0)
-                VStack(alignment: .leading, spacing: 5) {
-                    let title = workspace.agentName + " 每日简报"
-                    Text(title).ui(20, .semibold).scrollTargetFrame(title)
-                    Text(summary).ui(12.5, .regular, Theme.control)
-                        .fixedSize(horizontal: false, vertical: true)
+        let ranked = rows.sorted { $0.pin.severity.rawValue < $1.pin.severity.rawValue }
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(summary).ui(12.5, .medium, Theme.control)
                         .controlID("board-brief-summary").scrollTargetFrame(summary)
-                }
+                    Text(conclusion).ui(22, .semibold).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    SpriteView(size: 24, poster: 0)
+                    Text(workspace.agentName).ui(13, .semibold, Theme.ink2).lineLimit(1)
+                }.scrollTargetFrame(workspace.agentName + " 每日简报")
             }
-            BoardWrap(spacing: 10) {
-                ForEach(BoardSeverity.allCases, id: \.rawValue) { priority in
-                    let count = rows.count { $0.pin.severity == priority }
-                    badge(count, priority.label, priority.tone)
-                        .controlID("board-brief-count-" + priority.rawValue)
-                }
-                badge(verified, "已验真解决", BoardPalette.sage)
-                    .controlID("board-brief-verified")
-            }
-            if let first = rows.first {
+            stats
+            if let first = ranked.first {
                 VStack(spacing: 0) {
-                    Hairline()
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(rows) { row in
-                                if row.id != first.id { Hairline() }
-                                BoardBriefRow(pin: row.pin, collaboration: state.loopName(state.route(for: row.pin).collab)) { state.openPin(row.id) }
+                            ForEach(ranked) { row in
+                                BoardBriefRow(pin: row.pin) { state.openPin(row.id) }
+                                Hairline()
                             }
                         }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 280).fixedSize(horizontal: false, vertical: true)
-                    Hairline()
+                    .frame(maxHeight: 318).fixedSize(horizontal: false, vertical: true)
                 }
-                ActionButton("进入轮盘审阅", kind: .primary, tint: Theme.ink, height: 32, radius: 8) { state.openPin(first.id) }
-                    .controlID("board-brief-enter")
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                HStack(spacing: 12) {
+                    ForEach(BoardSeverity.allCases, id: \.rawValue) { priority in
+                        let count = rows.count { $0.pin.severity == priority }
+                        if count > 0 {
+                            Text("\(priority.label)  \(count)").ui(12, .medium, priority.tone)
+                                .controlID("board-brief-count-" + priority.rawValue)
+                        }
+                    }
+                    Spacer()
+                    ActionButton("进入画布", action: state.showGrid).controlID("board-brief-grid")
+                    ActionButton("开始审阅", kind: .primary, height: 32) { state.openPin(first.id) }
+                        .controlID("board-brief-enter")
+                }
+            } else {
+                BoardResults(state: state, entries: state.cards)
             }
         }
-        .padding(24).frame(maxWidth: 780, alignment: .leading)
-        .surfaceCard(radius: 16)
+        .frame(maxWidth: 820, alignment: .leading)
         .controlID("board-brief-hero")
         .onChange(of: state.visible && !workspace.tourActive && state.snapshot.shouldShowWelcome &&
                   state.selectedDay == state.snapshot.today, initial: true) { state.markBriefSeen(duringTour: workspace.tourActive) }
-        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 32).padding(.vertical, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func badge(_ count: Int, _ label: String, _ tone: Color) -> some View {
-        HStack(spacing: 5) {
-            Text("\(count)").ui(14, .semibold, tone)
-            Text(label).ui(12.5, .medium, tone)
+    private var stats: some View {
+        let covered = state.snapshot.coverage(day: state.selectedDay, environment: state.environment)
+        return HStack(spacing: 18) {
+            stat(rows.count, "待审发现")
+            Hairline(axis: .vertical)
+            stat(covered, "覆盖环境")
+            Hairline(axis: .vertical)
+            stat(state.cards.count(where: BoardGridFilter.active.includes), "推进中")
+            Hairline(axis: .vertical)
+            stat(verified, "已验真解决").controlID("board-brief-verified")
         }
-        .padding(.horizontal, 12).frame(height: 31)
-        .background(tone.opacity(0.09), in: Capsule())
-        .accessibilityElement(children: .combine)
+        .frame(height: 49).padding(.vertical, 18).ruled()
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    private func stat(_ value: Int, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).ui(12, .regular, Theme.control)
+            Text(String(value)).ui(22, .semibold).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct BoardBriefRow: View {
     let pin: BoardPin
-    let collaboration: String
     let open: () -> Void
     @State private var hover = false
 
     var body: some View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(pin.severity.rawValue.uppercased()).ui(12.5, .semibold, pin.severity.tone)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        Text(pin.title).ui(14, .medium).fixedSize()
-                        Spacer(minLength: 0)
-                        HStack(spacing: 7) { labels }.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(pin.title).ui(14, .medium).fixedSize(horizontal: false, vertical: true)
-                        BoardWrap { labels }
-                    }
+                Text(pin.severity.rawValue.uppercased()).ui(12, .semibold, pin.severity.tone).frame(width: 21)
+                Text(pin.title).ui(14, .medium).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                let signal = pin.metrics.first.map { $0.value + " " + $0.label }
+                    ?? pin.summary.components(separatedBy: " · ").first ?? ""
+                if !signal.isEmpty {
+                    Text(signal).ui(12, .medium, Theme.ink2).monospacedDigit()
+                        .lineLimit(1).frame(width: 136, alignment: .trailing).help(signal)
                 }
+                Text(pin.environment).ui(12, .regular, Theme.control).lineLimit(1)
+                    .frame(width: 96, alignment: .trailing)
             }
-            .padding(.horizontal, 8).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .insetWell(radius: Theme.rowRadius, color: hover ? Theme.inset : .clear)
+            .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             .contentShape(Rectangle())
+            .background(hover ? Theme.pill : .clear)
         }
         .buttonStyle(.plain).focusEffectDisabled().onHover { hover = $0 }
         .controlID("board-brief-" + pin.id)
-    }
-
-    @ViewBuilder private var labels: some View {
-        if !pin.environment.isEmpty { label(pin.environment) }
-        label(collaboration)
-        if !pin.prodAction.isEmpty { label("含线上动作", tone: Theme.waiting) }
-    }
-
-    private func label(_ text: String, tone: Color = Theme.ink2) -> some View {
-        Text(text).ui(11.5, .regular, tone)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(tone.opacity(0.06), in: Capsule())
     }
 }

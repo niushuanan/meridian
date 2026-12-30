@@ -34,15 +34,13 @@ struct BoardDossierDrawer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Text("深研报告").ui(14, .semibold).fixedSize()
+                Text("排查详情").ui(14, .semibold).fixedSize()
                 if !pin.environment.isEmpty {
                     Text(pin.environment).ui(11.5, .medium, Theme.ink2).lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Theme.pill, in: Capsule())
                 }
                 Spacer(minLength: 2)
                 ActionButton("收起", action: dismiss)
-                    .controlLabel("收起深研报告").controlID("board-dossier-close")
+                    .controlLabel("收起排查详情").controlID("board-dossier-close")
             }
             .padding(.horizontal, 18).frame(height: Theme.headerHeight)
             .background { WindowHandle() }.ruled()
@@ -75,7 +73,7 @@ private struct BoardDossierContent: View {
                 VStack(spacing: 12) {
                     Text("深研报告未能打开").ui(14, .medium)
                     Text(failure).ui(12.5, .regular, Theme.control).multilineTextAlignment(.center)
-                    ActionButton("重试", kind: .outline) { retry += 1 }.controlID("board-dossier-retry")
+                    ActionButton("重试") { retry += 1 }.controlID("board-dossier-retry")
                 }.padding(20)
             } else {
                 Notice(title: "正在读取深研报告…")
@@ -115,7 +113,6 @@ private struct BoardDossierContent: View {
                                     .padding(.bottom, 10).controlID("board-dossier-log")
                             }
                         }
-                        .padding(.horizontal, 11).insetWell(radius: 8)
                     }
                 }
                 .padding(20).frame(maxWidth: .infinity, alignment: .leading)

@@ -5,122 +5,122 @@ import WorkbenchCore
 struct BoardCardView: View {
     let state: BoardState
     let entry: BoardPinEntry
-    let active: Bool
     let width: CGFloat
     private var pin: BoardPin { entry.pin }
     private var compact: Bool { width < 540 }
-    private var inset: CGFloat { width < 390 ? 16 : compact ? 20 : 26 }
+    private var inset: CGFloat { compact ? 20 : 28 }
+    private var hasReport: Bool {
+        [pin.summary, pin.evidence, pin.origin, pin.modules, pin.dossierPath, pin.rawSample].contains { !$0.isEmpty }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 13 : 17) {
+                VStack(alignment: .leading, spacing: compact ? 14 : 18) {
                     heading
-                    BoardLabels(entry: entry)
-                    Hairline()
-                    cause
-                    proposal
+                    if !pin.metrics.isEmpty { metrics }
+                    let intro = pin.evidence.isEmpty ? pin.summary : pin.evidence
+                    if !intro.isEmpty {
+                        Text(intro).ui(13.5, .regular, Theme.ink2).lineSpacing(4).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true).help(intro).controlID("board-intro")
+                    }
+                    if !pin.verificationNote.isEmpty {
+                        Text(pin.verificationNote).ui(12, .medium, Theme.waiting).lineLimit(1).help(pin.verificationNote)
+                    }
+                    if !pin.resolvedSteps.isEmpty || !pin.media.isEmpty { proposal }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, inset).padding(.vertical, compact ? 16 : 21)
+                .padding(.bottom, 18)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDisabled(!active)
+            .scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: false, vertical: true)
             Hairline()
-            Group {
-                if entry.status == .unread {
-                    BoardDecisionBar(state: state, pin: pin, active: active)
-                } else {
-                    BoardDeliveryLinks(entry: entry, interactive: active)
-                }
+            if entry.status == .unread {
+                BoardDispatchBar(state: state, pin: pin).padding(.vertical, 8)
+                BoardDecisionBar(state: state, pin: pin)
+            } else {
+                BoardDeliveryLinks(entry: entry).padding(.top, 14)
             }
-            .padding(.horizontal, inset).padding(.vertical, compact ? 14 : 17)
-            .animation(nil, value: active)
         }
-        .surfaceCard(radius: 16)
-        .controlID(active ? "board-card" : "board-side-" + entry.id)
+        .padding(.horizontal, inset).padding(.vertical, 12)
+        .background(Theme.canvas)
+        .controlID("board-card")
     }
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 9) {
-                Text(pin.severity.rawValue.uppercased() + "  " + pin.severity.label)
-                    .ui(12, .semibold, pin.severity.tone)
-                if pin.seenCount > 1 {
-                    Text("累计 \(pin.seenCount) 次").ui(12, .regular, Theme.control)
-                }
-                if !pin.prodAction.isEmpty, entry.status == .unread {
-                    Text("含线上动作").ui(11.5, .medium, Theme.waiting)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(pin.severity.rawValue.uppercased() + " · " + pin.severity.label)
+                    .ui(12, .semibold, pin.severity.tone).fixedSize()
+                Text(pin.environment).ui(12, .regular, Theme.control).lineLimit(1)
+                if pin.seenCount > 1 { Text("复现 \(pin.seenCount) 次").ui(12, .regular, Theme.control) }
+                if !pin.prodAction.isEmpty && entry.status == .unread {
+                    Text("含线上动作").ui(11.5, .medium, Theme.waiting).fixedSize()
                 }
                 Spacer(minLength: 0)
-                ActionButton("深研报告", icon: "doc.text", kind: .outline) {
-                    state.dossierOpen.toggle()
-                }.controlID(active ? "board-dossier" : "")
+                if hasReport {
+                    ActionButton("排查详情", height: 24) { state.dossierOpen.toggle() }.controlID("board-dossier")
+                }
+            }.frame(height: 24).controlID("board-card-header")
+            Text(pin.title).ui(20, .semibold).lineSpacing(3.5).lineLimit(compact ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true).help(pin.title).controlID("board-title")
+        }
+    }
+
+    private var metrics: some View {
+        HStack(spacing: 16) {
+            ForEach(pin.metrics.prefix(3).indices, id: \.self) { i in
+                let metric = pin.metrics[i]
+                if i > 0 { Hairline(axis: .vertical) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(metric.value).ui(16, .semibold).monospacedDigit().lineLimit(1)
+                    Text(metric.label).ui(11.5, .regular, Theme.control).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(metric.value + " " + metric.label).controlID("board-metric-" + String(i))
             }
-            Text(pin.title).ui(compact ? 19 : 21, .semibold).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .controlID(active ? "board-title" : "")
         }
-    }
-
-    @ViewBuilder private var cause: some View {
-        let evidence = pin.evidence.isEmpty ? pin.summary : pin.evidence
-        VStack(alignment: .leading, spacing: 9) {
-            if !evidence.isEmpty { fact("现象", evidence) }
-            if !pin.origin.isEmpty, pin.origin != evidence { fact("根因", pin.origin) }
-            if !pin.verificationNote.isEmpty { fact("复检", pin.verificationNote) }
-        }
-    }
-
-    private func fact(_ label: String, _ body: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(label).ui(12.5, .medium, Theme.control).fixedSize()
-            Text(body).ui(13.5, .regular, Theme.ink2).lineSpacing(4).lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true).help(body)
-        }
+        .frame(height: 40).padding(.vertical, 14).ruled().overlay(alignment: .top) { Hairline() }
+        .controlID("board-metrics")
     }
 
     private var proposal: some View {
         let steps = pin.resolvedSteps
-        return VStack(alignment: .leading, spacing: 11) {
-            Text("处理方案").ui(14, .semibold)
-            let layout = width >= 475 ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
-                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            layout {
+        let layout = width >= 475 ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                                  : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return layout {
+            if !steps.isEmpty {
                 VStack(alignment: .leading, spacing: 9) {
+                    Text("建议改动").ui(13.5, .semibold)
                     ForEach(steps.indices, id: \.self) { i in
-                        HStack(alignment: .firstTextBaseline, spacing: 11) {
-                            Text(String(format: "%02d", i + 1)).ui(12, .semibold, Theme.control)
-                            Text(steps[i]).ui(13.5, .medium).lineSpacing(3)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(String(i + 1)).ui(12, .medium, Theme.control).monospacedDigit()
+                                .frame(width: 18, alignment: .leading)
+                            Text(steps[i]).ui(13.5, .regular, Theme.ink2).lineSpacing(3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    if steps.isEmpty { Text("暂未提供具体步骤").ui(13, .regular, Theme.control) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .controlID(active ? "board-steps" : "")
-                if !pin.media.isEmpty {
-                    VStack(spacing: 7) {
-                        ForEach(pin.media, id: \.path) { file in
-                            BoardThumbnail(state: state, file: file, active: active, width: compact ? 116 : 148)
-                        }
+                .frame(maxWidth: .infinity, alignment: .leading).controlID("board-steps")
+            }
+            if !pin.media.isEmpty {
+                VStack(spacing: 7) {
+                    ForEach(pin.media, id: \.path) { file in
+                        BoardThumbnail(state: state, file: file)
                     }
                 }
             }
         }
-        .padding(.top, 3)
     }
 }
 
 private struct BoardDecisionBar: View {
     let state: BoardState
     let pin: BoardPin
-    let active: Bool
 
     var body: some View {
         let route = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
         let name = state.receiver(route)?.name ?? "接收端"
-        if active && state.sending {
+        if state.sending {
             Text("正在等待 \(name) 回执…").ui(13, .medium, Theme.control)
                 .frame(maxWidth: .infinity, minHeight: 32).controlID("board-sending")
         } else if let pending = state.pendingDispatches[pin.id] {
@@ -129,29 +129,25 @@ private struct BoardDecisionBar: View {
                 Spacer(minLength: 0)
                 ActionButton("查询回执", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
                     state.submit(pin)
-                }.controlID(active ? "board-check-receipt" : "")
+                }.controlID("board-check-receipt")
                 if !pending.queued {
                     ActionButton("放弃等待", height: 32) { state.abandon(pin) }
                         .help("已发出的消息无法撤回，请先在 \(name) 核对。")
-                        .controlID(active ? "board-abandon" : "")
+                        .controlID("board-abandon")
                 }
             }
-        } else if active, let editor = state.editor {
-            let note = editor == .note
-            let draft = Binding<String>(
-                get: { (note ? state.notes[pin.id] : state.reasons[pin.id]) ?? "" },
-                set: { if note { state.notes[pin.id] = $0 } else { state.reasons[pin.id] = $0 } }
-            )
+        } else if state.editingNote {
+            let draft = Binding(get: { state.notes[pin.id] ?? "" }, set: { state.notes[pin.id] = $0 })
             HStack(spacing: 6) {
-                WorkbenchTextField(note ? "写下补充意见" : "暂不同意的理由（可选）", text: draft, icon: nil,
+                WorkbenchTextField("写下补充要求", text: draft, icon: nil,
                                    height: 32, focusOnAppear: true, submit: { state.submit(pin) },
-                                   cancel: { state.editor = nil })
+                                   cancel: { state.editingNote = false })
                     .controlID("board-editor")
-                ActionButton("取消") { state.editor = nil }.controlID("board-editor-cancel")
-                ActionButton(note ? "补充并执行" : "确认不同意", kind: .primary, tint: Theme.ink, height: 32) {
+                ActionButton("取消") { state.editingNote = false }.controlID("board-editor-cancel")
+                ActionButton("补充并执行", kind: .primary, tint: Theme.ink, height: 32) {
                     state.submit(pin)
                 }
-                .disabled(note && draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .controlID("board-editor-submit")
             }
             .transition(.identity)
@@ -166,27 +162,26 @@ private struct BoardDecisionBar: View {
 
     private var start: some View {
         HStack(spacing: 8) {
-            ActionButton("OK，开始干活", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+            ActionButton("开始处理", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
                 state.submit(pin)
-            }.controlID(active ? "board-carousel-start" : "")
-            ActionButton("补充一句", kind: .outline, height: 32, radius: 8) { state.editor = .note }
-                .controlID(active ? "board-carousel-supplement" : "")
+            }.controlID("board-carousel-start")
+            ActionButton("补充要求", height: 32, radius: 8) { state.editingNote = true }
+                .controlID("board-carousel-supplement")
         }
     }
 
     private var deferActions: some View {
         HStack(spacing: 6) {
-            ActionButton("先跳过", height: 32) { state.skip(pin) }
-                .controlID(active ? "board-carousel-skip" : "")
-            ActionButton("暂不同意", height: 32) { state.editor = .reason }
-                .controlID(active ? "board-carousel-decline" : "")
+            ActionButton("跳过", height: 32) { state.skip(pin) }
+                .controlID("board-carousel-skip")
+            ActionButton("忽略", height: 32) { state.ignore(pin) }
+                .controlID("board-carousel-decline")
         }
     }
 }
 
 struct BoardDeliveryLinks: View {
     let entry: BoardPinEntry
-    var interactive = true
     var showStatus = true
     @Environment(Workspace.self) private var workspace
 
@@ -195,20 +190,19 @@ struct BoardDeliveryLinks: View {
         BoardWrap(spacing: 8) {
             if showStatus {
                 Text(entry.deliveryLabel ?? entry.status.label).ui(12.5, .medium, BoardPalette.sage)
-                    .padding(.horizontal, 9).frame(height: 30)
-                    .background(BoardPalette.sageWash, in: Capsule())
+                    .frame(height: 30)
             }
             if !pin.conversationID.isEmpty, let agent = workspace.board.receiver(pin.route) {
                 let source = WorkSource(agent.client, pin.conversationID, title: pin.route.conversationTitle)
                 let title = agent.opens(source) ? "打开对话" : "复制会话 ID"
                 ActionButton(title, brand: agent.brand, height: 30) {
                     workspace.delivery.open(source)
-                }.controlID(interactive ? "board-open-" + pin.id : "")
+                }.controlID("board-open-" + pin.id)
             }
             if !pin.linkedTaskID.isEmpty {
-                ActionButton("交付流水线", icon: "arrow.up.right", kind: .outline, height: 30) {
+                ActionButton("交付流水线", height: 30) {
                     workspace.navigate(.pipeline, id: "work:" + pin.linkedTaskID)
-                }.controlID(interactive ? "board-flow-" + pin.id : "")
+                }.controlID("board-flow-" + pin.id)
             }
         }
         .frame(maxWidth: showStatus ? .infinity : nil, alignment: .leading)

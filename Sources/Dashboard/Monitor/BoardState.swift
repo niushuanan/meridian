@@ -4,9 +4,9 @@ import Instrument
 import WorkbenchCore
 
 @Observable @MainActor final class BoardState {
-    enum Tool { case collector, environments, memories, schedule }
-    enum Mode: Int { case brief, carousel }
-    enum Editor { case note, reason }
+    enum Tool { case collector, environments, schedule }
+    enum Mode: Int { case brief, review }
+    enum Layout { case carousel, grid }
 
     let profile: URL?
     let ledger: BoardLedger?
@@ -37,13 +37,17 @@ import WorkbenchCore
         didSet { if environment != oldValue { resetReview() } }
     }
     var tool: Tool?
-    var mode = Mode.carousel
+    var mode = Mode.review
+    var layout = Layout.carousel
+    var fromGrid = false
+    var gridFilter = BoardGridFilter.all
     var selection: String?
     var position = 0
     var deferred = [String]()
-    var editor: Editor?
+    var editingNote = false
+    var ignored: Ignored?
+    @ObservationIgnored var undoTimer: Task<Void, Never>?
     var notes = [String: String]()
-    var reasons = [String: String]()
     var routes = [String: BoardRoutePlan]()
     var dossierOpen = false
     var preview: WorkMedia?
@@ -103,7 +107,7 @@ import WorkbenchCore
     }
 
     var scoped: [BoardPinEntry] {
-        snapshot.canvasEntries(day: selectedDay, environment: environment, includeDeclined: true)
+        snapshot.canvasEntries(day: selectedDay, environment: environment)
     }
 
     // Move skipped discoveries behind the remaining work, keeping delivered cards reachable.
@@ -113,7 +117,7 @@ import WorkbenchCore
         for id in deferred {
             if let i = pending.firstIndex(where: { $0.id == id }) { pending.append(pending.remove(at: i)) }
         }
-        return pending + entries.filter { $0.status != .declined && $0.status != .unread }
+        return pending + entries.filter { $0.status != .unread }
     }
 
     var current: BoardPinEntry? {
@@ -121,7 +125,7 @@ import WorkbenchCore
         return entries.first { $0.id == selection } ?? entries.first
     }
 
-    var briefOpen: Bool { mode == .brief && cards.first?.status == .unread }
+    var briefOpen: Bool { mode == .brief && !cards.isEmpty }
 
     func setVisible(_ active: Bool) {
         guard visible != active else { return }
@@ -144,6 +148,7 @@ import WorkbenchCore
         refreshTask?.cancel()
         refreshTask = nil
         noticeTask?.cancel()
+        finishIgnore()
         notice = ""
         visible = false
     }
@@ -168,13 +173,12 @@ import WorkbenchCore
         guard visible, let ledger, let factory else { return }
         refreshTask?.cancel()
         let day = selectedDay ?? snapshot.today
-        let memories = tool == .memories
         let requested = requestedPin
         let zone = config.monitor.zone
         refreshTask = Task {
             defer { if !Task.isCancelled { refreshTask = nil } }
             do {
-                var loaded = try await Self.read(ledger, factory, zone, day, memories, requested)
+                var loaded = try await Self.read(ledger, factory, zone, day, requested)
                 guard !Task.isCancelled else { return }
                 loaded.configuredEnvironments = config.monitor.environments
                 if snapshot.today != loaded.today, selectedDay == snapshot.today {
@@ -207,11 +211,11 @@ import WorkbenchCore
     }
 
     nonisolated private static func read(_ ledger: BoardLedger, _ factory: FactoryLedger, _ zone: TimeZone,
-                                        _ day: String, _ memories: Bool, _ requested: String?) async throws -> BoardSnapshot {
+                                        _ day: String, _ requested: String?) async throws -> BoardSnapshot {
         let today = BoardClock.dayKey(zone: zone)
         let week = BoardClock.shifted(today, by: -6)
         let selected = try requested.flatMap { try ledger.pin(id: $0)?.day } ?? day
-        let pins = try ledger.canvasPins(since: week, day: selected, memories: memories)
+        let pins = try ledger.canvasPins(since: week, day: selected)
         let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
         return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
                                  latest: factory.latest(for: ids),
@@ -223,8 +227,7 @@ import WorkbenchCore
     func showBrief() {
         closePanels()
         selection = nil
-        let first = cards.first
-        mode = first == nil || first?.status == .unread ? .brief : .carousel
+        mode = .brief
     }
 
     func markBriefSeen(duringTour tourActive: Bool) {
@@ -238,7 +241,7 @@ import WorkbenchCore
 
     func closePanels() {
         tool = nil
-        editor = nil
+        editingNote = false
         production = nil
         preview = nil
         dossierOpen = false
@@ -248,11 +251,12 @@ import WorkbenchCore
         closePanels()
         selection = nil
         deferred.removeAll()
+        gridFilter = .all
+        fromGrid = false
     }
 
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
-        if tool == .memories { reload() }
         if tool == .schedule { refreshSchedule(ifChanged: false) }
     }
 
@@ -267,17 +271,29 @@ import WorkbenchCore
         if wasOlder || (day ?? snapshot.today) < snapshot.weekStart { reload() }
     }
 
-    func openPin(_ id: String) {
+    func showGrid() {
+        closePanels()
+        mode = .review
+        layout = .grid
+        fromGrid = false
+    }
+
+    func openPin(_ id: String, fromGrid: Bool = false) {
         guard let entry = snapshot.entries.first(where: { $0.id == id }) else {
             requestedPin = id
             reload()
             return
         }
+        guard entry.status != .declined else {
+            flash("这条发现已忽略")
+            return
+        }
         if !environment.isEmpty && environment != entry.pin.environment { environment = "" }
         if !scoped.contains(where: { $0.id == id }) { selectDay(entry.pin.day) }
         closePanels()
-        if entry.status == .declined { toggle(.memories); return }
-        mode = .carousel
+        mode = .review
+        layout = .carousel
+        self.fromGrid = fromGrid
         selection = id
     }
 

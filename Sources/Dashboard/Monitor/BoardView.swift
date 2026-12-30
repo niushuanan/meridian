@@ -9,15 +9,15 @@ struct BoardView: View {
 
     var body: some View {
         let entries = state.cards
-        let finished = state.selection == nil && entries.first?.status != .unread && !state.scoped.isEmpty
         VStack(spacing: 0) {
             PageHeader(page: .board) { compact in
-                InsetSeg(items: ["每日简报", "轮盘审阅"], selected: Binding(
-                    get: { finished ? 0 : state.mode.rawValue },
+                InsetSeg(items: ["每日简报", "审阅看板"], selected: Binding(
+                    get: { state.mode.rawValue },
                     set: { choice in
                         if choice == 0 { state.showBrief() }
+                        else if state.layout == .grid { state.showGrid() }
                         else if let first = entries.first { state.openPin(first.id) }
-                        else { state.closePanels(); state.mode = .carousel }
+                        else { state.closePanels(); state.mode = .review }
                     }
                 ), compact: compact).controlID("board-mode")
                 Spacer(minLength: 2)
@@ -30,7 +30,6 @@ struct BoardView: View {
                     state.environment = $0
                     state.tool = nil
                 }.controlID("board-env-filter")
-                ActionButton("已避坑") { state.toggle(.memories) }.controlID("board-memories")
                 let time = state.schedule.map { "定时 " + $0.time } ?? (state.pausedSchedule == nil ? "定时未设置" : "定时已暂停")
                 ActionButton(time) { state.toggle(.schedule) }
                     .controlID("board-schedule").scrollTargetFrame(time)
@@ -40,7 +39,7 @@ struct BoardView: View {
             .disabled(state.sending)
             GeometryReader { area in
                 ZStack(alignment: .topTrailing) {
-                    content(entries, finished: finished, width: area.size.width)
+                    content(entries, width: area.size.width)
                         .frame(width: area.size.width, height: area.size.height)
                         .allowsHitTesting(state.tool == nil)
                         .accessibilityHidden(state.tool != nil)
@@ -55,9 +54,18 @@ struct BoardView: View {
                         .background(Theme.canvas)
                     }
                 }
-                .background(BoardPalette.canvas)
+                .background(Theme.canvas)
                 .clipped()
-                .overlay(alignment: .bottom) { feedback.padding(.bottom, 18) }
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 4) {
+                        feedback
+                        if let ignored = state.ignored, state.tool == nil {
+                            BoardUndoNotice(state: state, ignored: ignored)
+                                .transition(reduced ? .identity : .move(edge: .bottom))
+                        }
+                    }.padding(.bottom, 10)
+                }
+                .animation(reduced ? nil : .easeOut(duration: 0.16), value: state.ignored?.id)
             }
         }
         .background(Theme.canvas)
@@ -68,37 +76,29 @@ struct BoardView: View {
         }
     }
 
-    @ViewBuilder private func content(_ entries: [BoardPinEntry], finished: Bool, width: CGFloat) -> some View {
+    @ViewBuilder private func content(_ entries: [BoardPinEntry], width: CGFloat) -> some View {
         let run = state.snapshot.inspection(day: state.selectedDay, environment: state.environment)
-        let inspecting = run?.status == "running" || run?.status == "failed"
-        VStack(spacing: 0) {
-            if inspecting {
-                HStack(spacing: 10) {
-                    Text(run?.status == "failed" ? "巡检失败" : "正在巡检…").ui(13, .medium, Theme.ink2)
-                    if run?.status == "failed" {
-                        ActionButton("选时段补采", icon: "plus", kind: .outline, height: 26) { state.toggle(.collector) }
-                    }
+        if entries.isEmpty {
+            BoardQuietState(state: state, run: run)
+        } else if state.mode == .brief {
+            let rows = entries.filter { $0.status == .unread }
+            let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
+            BoardBriefHero(state: state, rows: rows, verified: verified, summary: summary(run, count: rows.count))
+        } else {
+            VStack(spacing: 0) {
+                BoardReviewBar(state: state, entries: entries)
+                if state.layout == .grid {
+                    BoardGridView(state: state, entries: entries, width: width)
+                } else if state.selection == nil && entries.first?.status != .unread {
+                    BoardResults(state: state, entries: entries)
+                } else {
+                    HStack(spacing: 0) {
+                        BoardCarousel(state: state, items: entries)
+                        if state.dossierOpen, state.visible, let entry = state.current {
+                            BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
+                        }
+                    }.animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
                 }
-                .frame(height: 38)
-                .controlID(run?.status == "failed" ? "board-failed" : "board-inspecting")
-            }
-            if finished {
-                BoardResults(state: state, entries: state.scoped)
-            } else if entries.isEmpty {
-                if !inspecting { BoardQuietState(state: state, width: width, inspected: run?.status == "done") }
-            } else if state.mode == .brief {
-                let rows = entries.filter { $0.status == .unread }
-                let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
-                BoardBriefHero(state: state, rows: rows, verified: verified,
-                               summary: summary(run, count: rows.count))
-            } else {
-                HStack(spacing: 0) {
-                    BoardCarousel(state: state, items: entries)
-                    if state.dossierOpen, state.visible, let entry = state.current {
-                        BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
-                    }
-                }
-                .animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
             }
         }
     }
@@ -111,13 +111,12 @@ struct BoardView: View {
             let time = calendar.dateComponents([.hour, .minute], from: run.finishedAt ?? run.startedAt)
             parts.append(String(format: "%02d:%02d 巡检完成", time.hour ?? 0, time.minute ?? 0))
         }
-        parts.append("\(count) 项待审阅")
+        if count > 0 { parts.append("\(count) 项待审阅") }
         return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private func panel(_ tool: BoardState.Tool) -> some View {
         switch tool {
-        case .memories: BoardMemories(state: state)
         case .collector: BoardCollectorPanel(state: state)
         case .environments: BoardEnvManager(state: state)
         case .schedule: BoardSchedulePanel(state: state)

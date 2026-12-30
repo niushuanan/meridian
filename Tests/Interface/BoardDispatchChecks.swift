@@ -65,10 +65,10 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-editor-submit")
         try require(try queueEmpty() && state.production?.note == draft, "Note bypassed production confirmation")
         try await boardKey(window, 53)
-        try require(state.production == nil && state.dossierOpen && state.editor == .note && state.notes["covers"] == draft,
+        try require(state.production == nil && state.dossierOpen && state.editingNote && state.notes["covers"] == draft,
                     "Escape discarded the draft or closed the drawer")
         try await boardKey(window, 53)
-        try require(state.editor == nil && state.dossierOpen, "Escape did not dismiss the editor first")
+        try require(!state.editingNote && state.dossierOpen, "Escape did not dismiss the editor first")
         try await boardKey(window, 53)
         try require(!state.dossierOpen && Capture.frame(window, "board-dossier-report") == nil, "Drawer retained report content")
         try await checkRoute(state, sample: sample, window: window, snap: snap)
@@ -85,7 +85,7 @@ extension InterfaceChecks {
         try require(try ledger.pin(id: "covers")?.status == .unread && state.sending, "Accepted without a receipt")
         _ = try await boardReply(bridge, conversation: "", ok: false)
         try await Capture.settle(window)
-        try require(state.noticeError && state.notice.contains("拒绝投递") && !state.sending && state.editor == .note &&
+        try require(state.noticeError && state.notice.contains("拒绝投递") && !state.sending && state.editingNote &&
                     state.notes["covers"] == draft && state.current?.id == "covers" && state.current?.status == .unread,
                     "Rejected receipt changed the review or lost the note")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
@@ -94,7 +94,7 @@ extension InterfaceChecks {
         try require(state.pendingDispatches["covers"] != nil && state.notes["covers"] == draft &&
                     Capture.frame(window, "board-carousel-start") == nil, "Uncertain receipt allowed another dispatch")
         try await Capture.click(window, "board-abandon")
-        try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editor == .note &&
+        try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editingNote &&
                     state.notes["covers"] == draft, "Abandonment resent the request or discarded the draft")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
         let request = object(try await boardReply(bridge, conversation: sample.ag))!
@@ -183,13 +183,13 @@ extension InterfaceChecks {
 
     private func checkRoute(_ state: BoardState, sample: ContextFixture, window: NSWindow,
                             snap: (String) throws -> Void) async throws {
+        guard let i = state.collaborationChoices.firstIndex(of: .agSolo) else { throw Problem("Missing migrated solo workflow") }
+        try await Capture.click(window, "board-route-mode")
+        guard let menu = SelectSurface.current(in: window) else { throw Problem("协作模式没有展开") }
+        try await Capture.click(window, x: menu.optionsRect.midX, y: menu.optionsRect.minY + 6 + (CGFloat(i) + 0.5) * Theme.rowHeight)
         try await Capture.click(window, "board-route")
         try require(Capture.frame(window, "board-route-list") != nil, "No route choices")
         try await wheel(window, dy: -55, expected: false)
-        guard let flow = state.collaborationChoices.first(where: { $0 == .agSolo }) else {
-            throw Problem("Missing migrated solo workflow")
-        }
-        try await Capture.click(window, state.loopName(flow))
         try snap("board-09-route")
         try await Capture.click(window, "board-target-" + sample.ag)
         guard let plan = state.routes["covers"] else { throw Problem("Missing selected route") }
@@ -227,7 +227,7 @@ extension InterfaceChecks {
                     "Recheck card linked the wrong pipeline task")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try await Capture.click(window, "每日简报")
-        try require(!state.briefOpen && Capture.frame(window, "board-results") != nil, "First visit repeated or no results")
+        try require(state.briefOpen && Capture.frame(window, "board-results") != nil, "手选简报没有保留已审结果")
         try snap("board-10-completed")
         try await Capture.click(window, "board-flow-covers")
         try require(model.page == .pipeline && model.delivery.selected == delivered.linkedTaskID,
@@ -248,7 +248,7 @@ extension InterfaceChecks {
         let state = model.board
         try require(!state.visible && state.cards.count == 3, "Offscreen board loaded incoming rows")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
-        try require(state.cards.count == 4 && !state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
+        try require(state.cards.count == 4 && state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
         state.openPin(pin.id)
         try await Capture.settle(window)
         try await Capture.click(window, "board-check-receipt")
@@ -272,7 +272,7 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         let run = try ledger.runs().first
         try require(run?.environments == ["新站"] && run?.windows == [windowText] && run?.conversationID == sample.ag && state.tool == nil &&
-                    Capture.frame(window, "board-inspecting") != nil, "Collection lost its targets or the receipt")
+                    Capture.frame(window, "board-inspecting") == nil, "Collection lost its targets or the receipt")
     }
 
     private func prepareBoard(_ sample: ContextFixture, bridge: URL, ledger: BoardLedger) throws {

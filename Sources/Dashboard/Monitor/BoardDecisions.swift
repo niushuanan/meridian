@@ -14,20 +14,21 @@ extension BoardState {
         return BoardDispatcher(profile: profile, root: ledger.directory.deletingLastPathComponent(), workspace: workspacePath)
     }
 
-    var inputBlocked: Bool { workspace?.tourActive == true || tool != nil || production != nil || preview != nil || editor != nil || sending }
+    var inputBlocked: Bool { workspace?.tourActive == true || tool != nil || production != nil || preview != nil || editingNote || ignored?.reason != nil || sending }
 
     func escape() -> Bool {
         if production != nil { production = nil }
         else if preview != nil { preview = nil }
         else if tool != nil { tool = nil }
-        else if editor != nil { editor = nil }
+        else if ignored?.reason != nil { offerUndo() }
+        else if editingNote { editingNote = false }
         else if dossierOpen { dossierOpen = false }
         else { return false }
         return true
     }
 
     func step(_ delta: Int) {
-        guard !inputBlocked, mode == .carousel else { return }
+        guard !inputBlocked, mode == .review, layout == .carousel else { return }
         let list = cards
         guard list.count > 1, selection != nil || list.first?.status == .unread else { return }
         let index = list.firstIndex { $0.id == selection } ?? 0
@@ -67,7 +68,7 @@ extension BoardState {
     }
 
     private func advance(to next: String?) {
-        editor = nil
+        editingNote = false
         dossierOpen = false
         selection = next
         position += 1
@@ -85,12 +86,8 @@ extension BoardState {
             deliver(pin, note: pending.note) { try await $0.checkReceipt(for: pending) }
             return
         }
-        if editor == .reason {
-            decline(pin)
-            return
-        }
-        let note = editor == .note ? (notes[pin.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        if editor == .note && note.isEmpty { return }
+        let note = editingNote ? (notes[pin.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if editingNote && note.isEmpty { return }
         let request = Request(pin: pin, route: route(for: pin), note: note)
         if pin.prodAction.isEmpty { execute(request, codeOnly: true) }
         else { production = request }
@@ -129,12 +126,12 @@ extension BoardState {
                 reload()
             } catch let pending as BoardPendingDispatch {
                 pendingDispatches[pin.id] = pending
-                editor = nil
+                editingNote = false
                 flash(pending.localizedDescription, isError: !pending.queued)
             } catch {
                 if pendingDispatches[pin.id]?.queued != true {
                     pendingDispatches[pin.id] = nil
-                    if !note.isEmpty { editor = .note }
+                    if !note.isEmpty { editingNote = true }
                 }
                 flash(error.localizedDescription, isError: true)
             }
@@ -146,47 +143,55 @@ extension BoardState {
         do {
             try dispatcher.abandon(pending)
             pendingDispatches[pin.id] = nil
-            if !pending.note.isEmpty { editor = .note }
+            if !pending.note.isEmpty { editingNote = true }
             flash("已放弃等待。原消息可能已送达，请先核对对话。")
         } catch { flash(error.localizedDescription, isError: true) }
     }
 
     private func clearDrafts(_ id: String) {
         notes[id] = nil
-        reasons[id] = nil
         routes[id] = nil
         deferred.removeAll { $0 == id }
     }
 
-    private func update(_ id: String, _ change: (inout BoardPin) -> Void) throws {
+    func changePin(_ id: String, _ change: (inout BoardPin) throws -> Void) throws {
         let saved = try ledger?.update(id, mutate: change)
         guard let i = snapshot.entries.firstIndex(where: { $0.id == id }) else { return }
         if let saved { snapshot.entries[i].pin = saved }
-        else { change(&snapshot.entries[i].pin) }
+        else { try change(&snapshot.entries[i].pin) }
     }
 
-    private func decline(_ pin: BoardPin) {
+    func ignore(_ pin: BoardPin) {
+        guard !inputBlocked, pendingDispatches[pin.id] == nil else { return }
         let next = successor(of: pin)
-        let reason = (reasons[pin.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try update(pin.id) {
+            try changePin(pin.id) {
+                guard $0.status == .unread && !$0.awaitingReceipt else { throw Problem("这条发现已交给 Agent 处理。") }
                 $0.status = .declined
-                $0.declinedReason = reason
+                $0.declinedReason = ""
             }
-            clearDrafts(pin.id)
-            advance(to: next)
-            flash("已加入「已避坑」")
+            finishIgnore()
+            if layout == .carousel { advance(to: next) }
+            else if selection == pin.id { selection = nil }
+            notice = ""
+            ignored = Ignored(id: pin.id, title: pin.title)
+            offerUndo()
         } catch { flash(error.localizedDescription, isError: true) }
     }
 
-    func restore(_ pin: BoardPin) {
-        let today = snapshot.today
-        do {
-            try update(pin.id) { $0.status = .unread; $0.declinedReason = ""; $0.day = today }
-            selectDay(today)
-            openPin(pin.id)
-            flash("已放回今日待审项")
-        } catch { flash(error.localizedDescription, isError: true) }
+    func offerUndo() {
+        ignored?.reason = nil
+        undoTimer?.cancel()
+        undoTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            if self?.ignored?.reason == nil { self?.finishIgnore() }
+        }
+    }
+
+    func finishIgnore() {
+        undoTimer?.cancel()
+        if let ignored { clearDrafts(ignored.id) }
+        ignored = nil
     }
 
     func triggerCollect() {

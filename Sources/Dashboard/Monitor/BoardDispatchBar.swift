@@ -9,7 +9,7 @@ extension BoardRoutePlan {
     }
 }
 
-struct BoardRouteCapsule: View {
+struct BoardDispatchBar: View {
     let state: BoardState
     let pin: BoardPin
     @State private var open = false
@@ -19,45 +19,44 @@ struct BoardRouteCapsule: View {
         let pending = state.pendingDispatches[pin.id]
         let locked = state.sending || pending != nil
         let plan = pending?.target.plan ?? state.route(for: pin)
-        let project = WorkProject.assigned(plan.workspace, in: state.config, profile: state.profile ?? home)
-            ?? WorkProject(plan.workspace, rules: state.config.projects).displayName
-        let target = project.isEmpty ? "选择工作区" : project + " / " + plan.destination
-        let flow = state.loopName(plan.collab)
+        let project = state.destinationName(plan)
+        let target = project.isEmpty ? "选择工作区" : project + " · " + plan.destination
         let agent = state.receiver(plan)
-        let label = HStack(spacing: 8) {
-            if let agent { AgentLogo(agent: agent).help(agent.name) }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Text(flow).ui(12, .semibold, HudPalette.primary)
-                    Text(target).ui(12, .medium, HudPalette.secondary)
-                }.fixedSize()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(flow).ui(11.5, .semibold, HudPalette.primary)
-                    Text(target).ui(11.5, .regular, HudPalette.secondary).lineLimit(1)
+        let choices = state.collaborationChoices
+        HStack(spacing: 8) {
+            Text("派发至").ui(12, .medium, Theme.control).fixedSize()
+            Button { open.toggle() } label: {
+                HStack(spacing: 6) {
+                    if let agent { AgentLogo(agent: agent, size: 15) }
+                    Text(target).ui(12.5, .medium, Theme.ink).lineLimit(1)
+                    if !locked { Image(systemName: "chevron.down").ui(9, .medium, Theme.control) }
                 }
+                .padding(.horizontal, 6).frame(height: 28)
+                .insetWell(radius: Theme.rowRadius, color: hovered && !locked ? Theme.pill : .clear)
+                .contentShape(Rectangle())
             }
-            if !locked { Image(systemName: "chevron.up").ui(10, .semibold, HudPalette.muted) }
-        }
-        .padding(.horizontal, 14).frame(height: 38)
-        .background(!locked && hovered ? HudPalette.hover : HudPalette.surface, in: Capsule())
-        .contentShape(Capsule())
-        if locked {
-            label
-        } else {
-            Button {
-                open.toggle()
-            } label: { label }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-            .controlID("board-route").help([agent?.name, flow, target].compactMap { $0 }.joined(separator: " · "))
+            .controlID(locked ? "" : "board-route").help([agent?.name, target].compactMap { $0 }.joined(separator: " · "))
             .background {
                 if open && state.visible {
-                    SelectAnchor(width: 392, aboveTrailing: true, close: { open = false }) {
+                    SelectAnchor(width: 392, close: { open = false }) {
                         BoardRouteList(state: state, pin: pin) { open = false }
                     }
                 }
             }
             .onChange(of: state.visible) { if !state.visible { open = false } }
+            Spacer(minLength: 0)
+            if choices.count > 1 || !choices.contains(plan.collab) {
+                Text("模式").ui(12, .regular, Theme.control).fixedSize()
+                SelectMenu(value: plan.collab, options: choices.map { SelectOption($0, state.loopName($0)) },
+                           maxWidth: 206, prompt: "重新选择") { mode in
+                    var next = plan
+                    next.collab = mode
+                    state.routes[pin.id] = next
+                }.controlID("board-route-mode")
+            }
         }
+        .frame(height: 34).disabled(locked).controlID("board-dispatch-bar")
     }
 }
 
@@ -72,20 +71,6 @@ private struct BoardRouteList: View {
     var body: some View {
         let plan = state.route(for: pin)
         VStack(alignment: .leading, spacing: 12) {
-            let choices = state.collaborationChoices
-            if choices.count > 1 || !choices.contains(plan.collab) {
-                ScrollView(.horizontal) {
-                    InsetSeg(items: choices.map(state.loopName), selected: Binding(
-                        get: { choices.firstIndex(of: plan.collab) ?? -1 },
-                        set: { index in
-                            var next = plan
-                            next.collab = choices[index]
-                            state.routes[pin.id] = next
-                        }
-                    ), itemWidth: 180)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-            }
             Text("项目与对话").ui(12, .medium, Theme.control).padding(.horizontal, 6)
             if let options, !options.isEmpty {
                 ScrollView {
@@ -130,15 +115,14 @@ private struct BoardRouteList: View {
             close()
         } label: {
             HStack(spacing: 9) {
-                Image(systemName: target.isNewConversation ? "folder" : "text.bubble").ui(13, .medium, Theme.control)
                 Text(option.projectName).ui(12.5, .medium).lineLimit(1)
-                Text("/").ui(12, .regular, Theme.muted)
+                Text("·").ui(12, .regular, Theme.muted)
                 Text(target.destination).ui(12.5, .regular, Theme.ink2).lineLimit(1)
                 Spacer(minLength: 0)
                 if selected { Image(systemName: "checkmark").ui(11, .semibold) }
             }
             .padding(.horizontal, 10).frame(height: 38)
-            .insetWell(radius: 8, color: selected ? Theme.selection : hover == option.id ? Theme.pill : .clear)
+            .insetWell(radius: 8, color: hover == option.id ? Theme.pill : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().onHover { hover = $0 ? option.id : nil }

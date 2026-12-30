@@ -187,8 +187,13 @@ extension Workspace {
         if event.keyCode == 53, page == .token, token.filtersOpen { token.filtersOpen = false; return true }
         if page == .board {
             if event.keyCode == 53 { return board.escape() }
-            guard flags.isEmpty, board.mode == .carousel, !board.inputBlocked, board.visible,
-                  !(event.window?.firstResponder is NSText), event.keyCode == 123 || event.keyCode == 124 else { return false }
+            guard flags.isEmpty, board.mode == .review, !board.inputBlocked, board.visible,
+                  !(event.window?.firstResponder is NSText) else { return false }
+            if event.charactersIgnoringModifiers?.lowercased() == "g", !board.cards.isEmpty {
+                board.changeLayout()
+                return true
+            }
+            guard board.layout == .carousel, event.keyCode == 123 || event.keyCode == 124 else { return false }
             board.step(event.keyCode == 123 ? -1 : 1)
             return true
         }

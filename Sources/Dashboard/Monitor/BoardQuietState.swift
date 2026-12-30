@@ -4,62 +4,76 @@ import WorkbenchCore
 
 struct BoardQuietState: View {
     let state: BoardState
-    let width: CGFloat
-    let inspected: Bool
+    let run: BoardRun?
     @Environment(Workspace.self) private var workspace
-    @State private var pointer: CGPoint?
-    @State private var spriteCenter: CGPoint?
-    @State private var hovered = false
-    @GestureState private var pressed = false
+
+    private var status: (title: String, detail: String, id: String) {
+        let period = state.selectedDay == nil ? "近 7 天" : "当日"
+        switch run?.status {
+        case "failed": return ("这次巡检没有完成", "可重新选择时段，补查遗漏的日志。", "board-failed")
+        case "running": return ("等待巡检结果", "本次巡检还没有返回发现。", "board-pending")
+        case "done":
+            if run?.pinCount == 0 {
+                return ("没有发现异常", "\(workspace.agentName) \(period)未发现明显异常或长时间等待。", "board-quiet")
+            }
+            return ("没有待审阅的发现", "已处理完所选时段的发现。", "board-quiet")
+        default:
+            if state.snapshot.configuredEnvironments.isEmpty {
+                return ("先添加监控环境", "选择代码仓库和需要巡检的环境。", "board-uninspected")
+            }
+            return ("还没有巡检结果", "所选时段尚未巡检，可以手动补采。", "board-uninspected")
+        }
+    }
+
+    private var nextInspection: String {
+        guard let plan = state.schedule else {
+            return state.pausedSchedule == nil ? "尚未设置自动巡检" : "已暂停自动巡检"
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: plan.timeZone) ?? state.config.monitor.zone
+        let now = Date()
+        let minutes = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        return "下次巡检　" + (minutes < plan.hour * 60 + plan.minute ? "今天 " : "明天 ") + plan.time
+    }
 
     var body: some View {
-        let day = state.selectedDay.map { BoardClock.shortLabel($0, today: "") } ?? "近 7 天"
-        let collecting = state.tool == .collector
-        let period = state.selectedDay == nil ? "近 7 天" : "当日"
-        let message = inspected ? "\(workspace.agentName) \(period)未发现明显异常或长时间等待。"
-            : (state.selectedDay == nil ? "近 7 天尚未执行巡检。" : "尚未对当日执行巡检。")
-        let visible = workspace.page == .board && workspace.delivery.windowVisible
-        ZStack {
-            VStack(alignment: .leading, spacing: 15) {
-                SpriteView(size: 112, phase: .idle, pointer: pointer, hovered: hovered, pressed: pressed,
-                           visible: visible, poster: workspace.agent.poster)
-                    .background {
-                        RadialGradient(colors: [BoardPalette.glow.opacity(0.24), .clear],
-                                       center: .center, startRadius: 36, endRadius: 114)
-                            .frame(width: 232, height: 232)
-                            .allowsHitTesting(false)
-                    }
-                    .onGeometryChange(for: CGPoint.self) { proxy in
-                        let rect = proxy.frame(in: .named("board-quiet-area"))
-                        return CGPoint(x: rect.midX, y: rect.midY)
-                    } action: { spriteCenter = $0 }
-                    .onHover { hovered = $0 }
-                    .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
-                    .controlID("board-quiet-sprite")
-                    .padding(.bottom, 26)
-                Text(inspected ? day + " 风平浪静" : "暂无巡检结果").ui(20, .semibold)
-                Text(message).ui(13.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
-                    .scrollTargetFrame(message)
-                Text(state.schedule.map { "每天 \($0.time) 自动巡检" } ?? state.scheduleIssue).ui(12, .medium, Theme.ink2)
-                    .padding(.horizontal, 10).padding(.vertical, 5).background(Theme.pill, in: Capsule())
-                ActionButton("选时段补采", icon: "plus", kind: .outline, height: 30) {
-                    state.toggle(.collector)
-                }.controlID("board-quiet-collect").padding(.top, 5)
+        let detail = status
+        let names = state.snapshot.configuredEnvironments
+        let day = state.selectedDay.map { BoardClock.shortLabel($0, today: state.snapshot.today) } ?? "近 7 天"
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                SpriteView(size: 40, poster: 0).controlID("board-quiet-sprite")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(day).ui(12, .medium, Theme.control)
+                    Text(detail.title).ui(20, .semibold)
+                }
             }
-            .frame(width: min(370, width - 410), alignment: .leading)
-            .padding(.trailing, collecting ? min(368, width - 396) : 0)
-            .padding(.bottom, 16).controlID(inspected ? "board-quiet" : "board-uninspected")
+            Text(detail.detail).ui(13.5, .regular, Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true).scrollTargetFrame(detail.detail)
+            if !names.isEmpty {
+                Hairline()
+                HStack(alignment: .firstTextBaseline, spacing: 18) {
+                    Text("监控环境").ui(12, .medium, Theme.control)
+                    ScrollView {
+                        Text(names.joined(separator: "　")).ui(13, .medium)
+                            .lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollBounceBehavior(.basedOnSize).frame(maxHeight: 108).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Text(nextInspection).ui(12.5, .regular, Theme.control)
+                    Spacer()
+                    ActionButton(run?.status == "failed" ? "重新补采" : "选时段补采", kind: .primary, height: 32) {
+                        state.toggle(.collector)
+                    }.controlID("board-quiet-collect")
+                }
+            } else {
+                ActionButton("添加监控环境", kind: .primary, height: 32) {
+                    state.tool = .environments
+                }.controlID("board-quiet-add")
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .coordinateSpace(name: "board-quiet-area")
-        .onContinuousHover { phase in
-            if case .active(let location) = phase, let center = spriteCenter, state.tool == nil {
-                pointer = CGPoint(x: location.x - center.x, y: location.y - center.y)
-            } else { pointer = nil }
-        }
-        .onChange(of: state.tool) { _, tool in
-            if tool != nil { pointer = nil; hovered = false }
-        }
+        .frame(maxWidth: 520, alignment: .leading).controlID(detail.id)
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

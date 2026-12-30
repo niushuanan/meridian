@@ -82,14 +82,12 @@ package struct BoardLedger: Sendable {
         return try BoardDB(file, writing: false).pin(id)
     }
 
-    // Always include the selected day. Its declined rows distinguish a finished review from no findings.
-    package func canvasPins(since start: String, day: String, memories: Bool) throws -> [BoardPin] {
+    package func canvasPins(since start: String, day: String) throws -> [BoardPin] {
         guard exists else { return [] }
         let db = try BoardDB(file, writing: false)
-        let filter = memories ? "OR status = 'declined'" : ""
         // An older discovery may have passed verification in the selected period.
         return try db.decodeRows("""
-            SELECT body FROM pins WHERE day >= ? OR day = ? \(filter)
+            SELECT body FROM pins WHERE day >= ? OR day = ?
             OR (status = 'done' AND (json_extract(CAST(body AS TEXT), '$.verifiedDay') >= ?
                                  OR json_extract(CAST(body AS TEXT), '$.verifiedDay') = ?))
             """, [start, day, start, day], as: BoardPin.self)
