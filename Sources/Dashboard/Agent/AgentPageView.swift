@@ -36,7 +36,7 @@ struct AgentPageView: View {
                 let compact = area.size.width < 820
                 let gap: CGFloat = compact ? 20 : 28
                 let width: CGFloat = compact ? 448 : 480
-                let x = active ? mid - (gap + (stage == .listening ? 162 : width)) / 2 : mid
+                let x = mid - (gap + width) / 2
                 let center = CGPoint(x: x, y: area.size.height * 0.46)
                 let leading = x + Self.heroSize / 2 + gap
                 let top = max(24, center.y - 96)
@@ -56,6 +56,10 @@ struct AgentPageView: View {
                             .transition(.identity)
                     }
                     Group {
+                        AgentIdleDeck(model: model)
+                            .frame(width: width)
+                            .position(x: leading + width / 2, y: center.y)
+                            .transition(still ? .identity : .opacity)
                         if stage == .listening {
                             VoicePulse(state: state)
                                 .transition(still ? .identity : .scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
@@ -101,9 +105,6 @@ struct AgentPageView: View {
         .onChange(of: model.config.value, initial: true) {
             state.workspace = model
             state.configure(model.config.value)
-        }
-        .task(id: model.agentPageVisible) {
-            if model.agentPageVisible { await state.routing.refresh() }
         }
     }
 }

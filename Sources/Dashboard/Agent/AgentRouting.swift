@@ -81,6 +81,10 @@ extension AgentState {
         if candidates.isEmpty { expanded = false }
         reconcilePreset()
         guard stage == .composing, profile != nil else { return }
+        refreshCandidates()
+    }
+
+    func refreshCandidates() {
         let request = beginSnapshot()
         locating = Task {
             let refreshed = await request.value

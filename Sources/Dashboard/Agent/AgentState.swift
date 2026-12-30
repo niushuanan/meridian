@@ -147,7 +147,7 @@ import WorkbenchCore
         showHud(paused: true)
     }
 
-    func manual(focus: Bool = true) {
+    func manual(focus: Bool = true, preferred: RouterCandidate? = nil) {
         guard !locked else { return }
         flight.clear()
         if stage == .listening || promptBusy {
@@ -161,7 +161,13 @@ import WorkbenchCore
         pose = .readyToConfirm
         focusRequested = focus && panel?.acceptsKeys != false
         if focusRequested { panel?.makeKey() }
-        if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
+        if let preferred {
+            // Keep the clicked conversation selected even if typing starts before the new snapshot arrives.
+            candidates = [preferred]
+            selected = 0
+            pinned = true
+            refreshCandidates()
+        } else if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
         else if locating == nil { routeBusy = false }
     }
 
