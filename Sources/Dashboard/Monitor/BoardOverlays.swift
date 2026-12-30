@@ -2,50 +2,6 @@ import SwiftUI
 import Instrument
 import WorkbenchCore
 
-struct BoardBrief: View {
-    let state: BoardState
-    @Environment(Workspace.self) private var workspace
-
-    var body: some View {
-        let entries = state.briefEntries
-        VStack(spacing: 15) {
-            HStack(spacing: 10) {
-                SpriteView(size: 30, poster: 0)
-                VStack(alignment: .leading, spacing: 4) {
-                    let title = workspace.agentName + " 今日早报"
-                    Text(title).ui(15, .semibold).fixedSize(horizontal: false, vertical: true)
-                        .scrollTargetFrame(title)
-                    Text(entries.isEmpty ? "今天暂无新发现" : "今天发现 \(entries.count) 项，可连续打开多张查看")
-                        .ui(11.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                ActionButton("", icon: "xmark", action: state.dismissBrief)
-                    .controlLabel("关闭早报")
-            }
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(entries) { entry in
-                        Button { state.openPin(entry.id) } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(entry.pin.title).ui(13, .semibold).lineSpacing(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                BoardLabels(entry: entry, limit: 2)
-                            }
-                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .boardSurface(entry.pin.kind, spread: 98, radius: 9,
-                                          edge: state.reviews.last?.id == entry.id ? Theme.muted : Theme.line)
-                        }
-                        .buttonStyle(.plain).focusEffectDisabled().controlID("board-brief-" + entry.id)
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            ActionButton("收起看画布", kind: .outline, height: 26, action: state.dismissBrief)
-        }
-        .padding(15).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .boardSurface(.ux, spread: 158).controlID("board-brief-card")
-    }
-}
-
 struct BoardCollectorCard: View {
     @Bindable var state: BoardState
     @Environment(Workspace.self) private var workspace
@@ -80,14 +36,14 @@ struct BoardCollectorCard: View {
             WorkbenchTextField("自定义时段（如 12/28 14:00–20:00）", text: $state.customWindow, icon: nil, height: 34)
             Button(action: state.triggerCollect) {
                 HStack(spacing: 7) {
-                    Text("立即巡检")
+                    Text(state.collecting ? "等待桌面回执…" : "立即巡检")
                     Image(systemName: "arrow.up.right")
                 }.ui(13.5, .medium, Theme.canvas).frame(maxWidth: .infinity, minHeight: 35)
                     .insetWell(radius: 8, color: Theme.ink)
             }
-            .buttonStyle(.plain).focusEffectDisabled().controlID("board-collect-submit")
+            .buttonStyle(.plain).focusEffectDisabled().disabled(state.collecting).controlID("board-collect-submit")
         }
-        .padding(20).frame(width: 326).boardSurface(.ux, spread: 155)
+        .padding(20).frame(width: 326).floatingPanel(radius: Theme.cardRadius)
         .controlID("board-collector-card")
     }
 

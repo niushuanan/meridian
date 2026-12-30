@@ -5,7 +5,7 @@ import WorkbenchCore
 extension Meridian {
     var boardLedger: BoardLedger { BoardLedger(root: root) }
 
-    func board() throws -> Record {
+    func board() async throws -> Record {
         switch args.action {
         case "add":
             guard let title = args["title"], !title.isEmpty else { throw Failure.usage }
@@ -13,10 +13,15 @@ extension Meridian {
             input.id = args["id"]
             input.day = args["day"]
             input.environment = args["env"]
-            if let raw = args["kind"] {
-                guard let kind = BoardPinKind(rawValue: raw) else { throw Failure.usage }
-                input.kind = kind
-            }
+            input.kind = try boardOption("kind") ?? .ux
+            input.severity = try boardOption("severity") ?? .p1
+            input.issueKey = args["issue-key"] ?? ""
+            input.steps = args.steps
+            input.dossierSourcePath = args["dossier"] ?? ""
+            input.prodAction = args["prod-action"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            input.route = BoardRoutePlan(workspace: args["route-workspace"] ?? "", conversationID: args["route-conv"] ?? "",
+                                         conversationTitle: args["route-conv-title"] ?? "",
+                                         collab: try boardOption("collab") ?? .agCodex)
             input.title = title
             input.summary = args["summary"] ?? ""
             input.metrics = try args.metrics.map { raw in
@@ -33,37 +38,73 @@ extension Meridian {
             if let raw = args["y"] { guard let v = Double(raw) else { throw Failure.usage }; input.posY = v }
             let saved = try boardLedger.add(input)
             var out = saved.record
-            out["text"] = "\(saved.id) · \(saved.kind.label) · \(saved.environment) · \(saved.title)"
+            out["text"] = "\(saved.id) · \(saved.severity.label) · \(saved.kind.label) · \(saved.environment) · \(saved.title)"
             return out
 
         case "list":
-            let status: BoardPinStatus?
-            if let raw = args["status"] {
-                guard let parsed = BoardPinStatus(rawValue: raw) else { throw Failure.usage }
-                status = parsed
-            } else { status = nil }
-            let kind: BoardPinKind?
-            if let raw = args["kind"] {
-                guard let parsed = BoardPinKind(rawValue: raw) else { throw Failure.usage }
-                kind = parsed
-            } else { kind = nil }
+            let status: BoardPinStatus? = try boardOption("status")
+            let kind: BoardPinKind? = try boardOption("kind")
             let env = args["env"] ?? ""
             let rows = try boardLedger.pins(day: args["day"], status: status).filter {
                 (kind == nil || $0.kind == kind) && (env.isEmpty || $0.environment == env)
             }
             let text = rows.isEmpty ? "监控画板还没有匹配的节点。" : rows.map {
-                "\($0.id)  \($0.day)  \($0.kind.label) · \($0.environment)  [\($0.status.label)]  \($0.title)"
+                "\($0.id)  \($0.day)  \($0.severity.label) · \($0.kind.label) · \($0.environment)  [\($0.status.label)]  \($0.title)"
             }.joined(separator: "\n")
             return ["pins": rows.map(\.record), "count": rows.count, "text": text]
+
+        case "routes":
+            let routes = try BoardRouting(profile: profile).options()
+            let text = routes.isEmpty ? "暂无可用的 Antigravity 项目。" : routes.map {
+                "\($0.label)  \($0.plan.workspace)  \($0.plan.conversationID)"
+            }.joined(separator: "\n")
+            return ["routes": routes.map(\.record), "count": routes.count, "text": text]
+
+        case "schedule":
+            let schedule = BoardSchedule(profile: profile)
+            let state: BoardScheduleState
+            if let raw = args["time"] {
+                let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 2, parts.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) }),
+                      let hour = Int(parts[0]), let minute = Int(parts[1]) else { throw Failure.usage }
+                state = try schedule.updateTime(hour: hour, minute: minute)
+            } else {
+                state = try schedule.read()
+            }
+            var out = state.record
+            out["text"] = ["每日 \(state.time)（\(state.timeZone)）", state.conflictHint]
+                .filter { !$0.isEmpty }.joined(separator: "\n")
+            return out
+
+        case "verify":
+            guard let id = args["id"], let result = args["result"], ["cleared", "recurred"].contains(result) else {
+                throw Failure.usage
+            }
+            let pin = try boardLedger.verify(id: id, cleared: result == "cleared", note: args["note"] ?? "")
+            var out = pin.record
+            out["text"] = "\(pin.id) · \(pin.status.label) · \(pin.title)"
+            return out
 
         case "act":
             guard let id = args["id"], let pin = try boardLedger.pin(id: id) else {
                 throw Problem("找不到指定的监控画板节点。")
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
-            let receipt = try dispatcher.dispatchExecute(pin: pin, userNote: args["note"] ?? "", dryRun: args.has("dry-run"))
+            let production = args.has("confirm-prod") ? pin.prodAction : ""
+            let receipt: BoardDispatchReceipt
+            do {
+                receipt = try await dispatcher.dispatchExecuteVerified(
+                    pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
+                )
+            } catch let pending as BoardPendingDispatch {
+                let id = pending.requestID.uuidString.lowercased()
+                throw Problem("\(pending.localizedDescription) 请核对回执 \(id) 和任务 \(pending.taskID)，不要重复派发。")
+            }
+            let scope = production.isEmpty ? "禁止生产写操作" : "仅授权生产动作「\(production)」"
             return ["id": pin.id, "mode": receipt.mode, "taskId": receipt.taskID, "title": receipt.title,
-                    "text": "\(pin.id) · \(receipt.summary)\(receipt.taskID.isEmpty ? "" : "（任务 \(receipt.taskID)）")"]
+                    "conversationId": receipt.conversationID, "route": receipt.route.record,
+                    "action": receipt.action, "fellBackToNew": receipt.fellBackToNew, "prodAction": production,
+                    "text": "\(pin.id) · \(receipt.summary)\(receipt.taskID.isEmpty ? "" : "（任务 \(receipt.taskID)）") · \(scope)"]
 
         case "decline":
             guard let id = args["id"] else { throw Failure.usage }
@@ -84,7 +125,7 @@ extension Meridian {
                 pin.day = BoardClock.dayKey()
             }
             var out = saved.record
-            out["text"] = "\(saved.id) · 已重新放回今日画布"
+            out["text"] = "\(saved.id) · 已放回今日待审项"
             return out
 
         case "run-start":
@@ -119,14 +160,20 @@ extension Meridian {
 
         case "collect":
             let dispatcher = BoardDispatcher(profile: profile, root: root)
-            let receipt = try dispatcher.dispatchCollect(environments: splitCSV(args["env"]),
-                                                         windows: splitCSV(args["window"]),
-                                                         dryRun: args.has("dry-run"))
-            return ["runId": receipt.runID, "mode": receipt.mode, "title": receipt.title,
+            let receipt = try await dispatcher.dispatchCollectVerified(
+                environments: splitCSV(args["env"]), windows: splitCSV(args["window"]), dryRun: args.has("dry-run")
+            )
+            return ["runId": receipt.runID, "mode": receipt.mode, "title": receipt.title, "conversationId": receipt.conversationID,
                     "text": "\(receipt.runID) · \(receipt.summary)"]
 
         default: throw Failure.usage
         }
+    }
+
+    private func boardOption<T: RawRepresentable>(_ key: String) throws -> T? where T.RawValue == String {
+        guard let raw = args[key] else { return nil }
+        guard let value = T(rawValue: raw) else { throw Failure.usage }
+        return value
     }
 
     private func splitCSV(_ raw: String?) -> [String] {

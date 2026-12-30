@@ -1,43 +1,32 @@
 import Foundation
-import SQLite3
 @testable import Instrument
 @testable import WorkbenchCore
 
 extension Core {
-    func testBoard() throws {
-        try checkBoardPlacement()
-        let dir = Self.scratch.appending(path: "board-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    func testBoard() async throws {
+        let fixture = ContextFixture()
+        let dir = fixture.profile
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let ledger = BoardLedger(root: dir)
-        try require(try ledger.pins().isEmpty, "Fresh board ledger should be empty without creating sqlite")
-        try require(!FileManager.default.fileExists(atPath: ledger.file.path), "Read-only query must not create DB")
+        try require(try ledger.pins().isEmpty && !ledger.file.exists, "Read-only query must not create DB")
 
         let now = BoardClock.date(from: "2026-12-29")!
         try checkInspectionScope(BoardLedger(root: dir.appending(path: "dates")), now: now)
         var fe = BoardPinInput()
         fe.title = "对话长任务等待缺乏阶段提示"
         fe.environment = "客户集群"
-        fe.kind = .ux
-        fe.day = "2026-12-29"
         fe.summary = "42 次卡顿 · 18.4s"
         fe.metrics = [.init("42 次", "昨日触发"), .init("18.4s", "平均等待")]
-        fe.evidence = "等待超 8s 高频重发"
         fe.origin = "12月19日前端重构气泡时去掉了长条 loading，跨店查询慢时界面一片空白。"
-        fe.proposal = "嵌入阶段胶囊"
         let savedFE = try ledger.add(fe, now: now)
         try require(savedFE.origin == fe.origin, "Origin explanation should persist")
-        try require(savedFE.posX == 0 && savedFE.posY == 0, "New pins must wait for the canvas size")
-        try checkUnavailableDispatch(in: dir, pin: savedFE)
-        try checkLegacyPins(ledger)
+        try checkLegacyPins(ledger, fixture: fixture)
 
         var be = BoardPinInput()
         be.title = "并发导出连接池阻塞"
-        be.environment = "线上主站"
         be.kind = .perf
         be.day = "2026-12-27"
-        be.modules = "export-worker"
         let savedBE = try ledger.add(be, now: now)
 
         let run = try ledger.startRun(environments: ["客户集群"], windows: ["昨晚全天"], now: now)
@@ -55,97 +44,98 @@ extension Core {
         try require(today.first?.labels(limit: 3) == ["客户集群", "42 次 昨日触发", "18.4s 平均等待"], "Metric chips")
         try require(snap.canvasEntries(day: nil, environment: "线上主站").map(\.id) == [savedBE.id], "Weekly environment")
         try require(try ledger.unreadCount(since: snap.weekStart) == snap.unreadCount, "Sidebar and canvas disagree")
-        let moved = try ledger.update(savedFE.id) { $0.posX = 0.18; $0.posY = 1.75 }
-        try require(try ledger.pin(id: moved.id)?.posY == 1.75, "A scrolled drop was clamped to the first screen")
-
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-29")
         let snap2 = BoardSnapshot(pins: try ledger.pins(), runs: try ledger.runs(),
                                   seenWelcomeDay: try ledger.meta("welcomeSeenDay") ?? "", now: now)
         try require(!snap2.shouldShowWelcome, "Welcome card hides after first visit")
 
-        _ = try ledger.update(savedBE.id) { pin in
-            pin.status = .declined
-            pin.declinedReason = "不叠多余弹窗"
-        }
-        let declined = try ledger.pins(status: .declined)
-        try require(declined.count == 1 && declined[0].declinedReason == "不叠多余弹窗", "Declined memory saved")
-        let displayed = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
-        try require(displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
-        let remembered = try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true)
-        try require(remembered.count == 4, "Selected older day or avoided issues missing")
-        try checkLinkedProgress(FactoryLedger(root: dir), pin: savedFE, now: now)
+        try ledger.update(savedBE.id) { $0.status = .declined; $0.declinedReason = "不叠多余弹窗" }
+        equal(try ledger.pins(status: .declined).map(\.declinedReason), ["不叠多余弹窗"])
+        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
+        let displayed = BoardSnapshot(pins: scoped, runs: [], now: now).canvasEntries(day: nil, environment: "")
+        try require(scoped.count == 2 && displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
+        equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true).count, 4)
 
-        let dispatcher = BoardDispatcher(profile: dir, root: dir, workspace: dir.path)
-        let dry = try dispatcher.dispatchExecute(pin: savedFE, userNote: "放右侧", dryRun: true)
-        try require(dry.mode == "dry-run", "Dry-run dispatch works without launching external processes")
-        let col = try dispatcher.dispatchCollect(environments: ["线上主站"], windows: ["近 6 小时"], dryRun: true)
-        try require(col.mode == "dry-run" && col.runID == "dryrun", "Dry-run collect works")
-        let bridge = dir.appending(path: ".gemini/config/meridian-monitor")
-        try FileManager.default.createDirectory(at: bridge, withIntermediateDirectories: true)
-        try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
-        let queued = try dispatcher.dispatchCollect(environments: ["示例"], windows: [])
-        let files = try FileManager.default.contentsOfDirectory(at: bridge.appending(path: "queue"),
-                                                               includingPropertiesForKeys: nil)
-        let runID = try ledger.runs().first { $0.status == "running" }?.id
-        try require(queued.mode == "desktop-bridge" && runID == queued.runID && files.count == 1,
-                    "An available bridge must queue one inspection")
-        let payload = try object(Data(contentsOf: files[0]))
-        try require(payload?.text("runId") == runID && payload?.text("prompt").contains(BoardRun.yesterday) == true,
-                    "Queued prompt and ledger run disagree")
-        let execution = try dispatcher.dispatchExecute(pin: savedFE, userNote: "保留原稿")
-        let accepted = try ledger.pin(id: savedFE.id)
-        try require(accepted?.linkedTaskID == execution.taskID && accepted?.status == .active &&
-                    accepted?.userNote == "保留原稿" && !execution.taskID.isEmpty, "Successful retry lost the link or note")
+        try checkAggregation(in: dir, now: now)
+        try checkVerifiedDays(BoardLedger(root: dir.appending(path: "verified")), now: now)
+        try fixture.prepare()
+        try fixture.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET last_modified_time=datetime('now')")
+        try await checkBoardCLI(fixture)
+        try await checkBoardDelivery(fixture, root: dir.appending(path: "delivery"))
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
         try require(Message.destination(URL(string: "meridian://board?id=abc")!)?.id == "pin:abc", "URL routes pin")
-        print("PASS Board · legacy SQLite, positions, chips, brief, inspection scope, delivery states and dispatch rollback")
+        print("PASS Board · legacy SQLite, aggregation, dossiers, rechecks, schedule, routing, v2 receipts and CLI")
     }
 
-    private func checkUnavailableDispatch(in root: URL, pin: BoardPin) throws {
-        // The private profile has neither a bridge heartbeat nor an agy binary.
-        let dispatcher = BoardDispatcher(profile: root, root: root, workspace: root.path)
-        let board = BoardLedger(root: root)
-        func attemptBoth() -> [String] {
-            var errors = [String]()
-            do { _ = try dispatcher.dispatchCollect(environments: [pin.environment], windows: []) }
-            catch { errors.append(error.localizedDescription) }
-            do { _ = try dispatcher.dispatchExecute(pin: pin, userNote: "保留原稿") }
-            catch { errors.append(error.localizedDescription) }
-            return errors
-        }
-        let failures = attemptBoth()
-        try require(failures.count == 2 && failures.allSatisfy { $0.contains("派发桥") && $0.contains("agy") },
-                    "Missing dispatch channel must give an actionable error on both paths")
-        try require(try board.runs().isEmpty, "Unavailable collection left a running inspection")
-        try require(try board.pin(id: pin.id) == pin, "Unavailable execution changed the pin or note")
-        try require(!FileManager.default.fileExists(atPath: FactoryLedger(root: root).file.path),
-                    "Unavailable execution created a delivery ledger")
+    private func checkAggregation(in dir: URL, now: Date) throws {
+        let board = BoardLedger(root: dir)
+        let source = dir.appending(path: "source.md")
+        try Data("研究原文".utf8).write(to: source)
+        var item = BoardPinInput()
+        item.issueKey = "export"
+        item.title = "导出卡住"
+        item.proposal = " 定位 → 修复 → 验证 "
+        item.dossierSourcePath = source.path
+        let first = try board.add(item, now: now)
+        equal(first.resolvedSteps, ["定位", "修复", "验证"])
+        equal(first.dossierPath, board.directory.appending(path: "dossiers/\(first.id).md").path)
+        equal(try FileManager.default.attributesOfItem(atPath: first.dossierPath)[.posixPermissions] as? Int, 0o600)
+        try FileManager.default.removeItem(at: source)
+        equal(try board.readDossier(for: first), "研究原文")
+        expectFailure { try board.add(item) }
+        equal(try board.pin(id: first.id), first)
+        try Data("次日证据".utf8).write(to: source)
+        item.steps = ["限制并发"]
+        item.metrics = [.init("12", "请求")]
+        item.evidence = "队列积压"
+        item.route = BoardRoutePlan(workspace: dir.path, collab: .agSolo)
+        let second = try board.add(item, now: now.addingTimeInterval(86400))
+        equal([second.id, second.firstDay, second.day], [first.id, first.day, "2026-12-30"])
+        equal(second.seenCount, 2)
+        equal(second.resolvedSteps, item.steps)
+        equal(second.route, item.route)
+        equal(second.metrics, item.metrics)
+        equal(second.evidence, item.evidence)
+        equal(try board.readDossier(for: first), "次日证据")
+        var other = item
+        other.environment = "客户集群"
+        other.prodAction = "调整客户机并发"
+        let separate = try board.add(other, now: now)
+        try require(separate.id != second.id && separate.seenCount == 1, "Same key merged different environments")
+        equal(try board.pin(id: second.id), second)
+        equal(try board.add(other, now: now.addingTimeInterval(86400)).id, separate.id)
+        other.id = second.id
+        other.environment = "第三站"
+        expectFailure { try board.add(other) }
+        try board.update(second.id) { $0.status = .declined }
+        try require(try board.add(item).id != second.id, "Declined memory must survive aggregation")
+    }
 
-        // Pass the executable check, then fail at process launch without starting an external client.
-        let agy = root.appending(path: ".local/bin/agy")
-        try FileManager.default.createDirectory(at: agy.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/missing-meridian-test-interpreter\n".utf8).write(to: agy)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: agy.path)
-        let launch = attemptBoth()
-        try require(launch.count == 2 && launch.allSatisfy { $0.contains("无法启动 agy") },
-                    "Expected a launch failure after dispatch preflight")
-
-        // A writable directory without search permission still rejects creation of a queue file.
-        let bridge = root.appending(path: ".gemini/config/meridian-monitor")
-        let queue = bridge.appending(path: "queue")
-        try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true)
-        try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: queue.path)
-        let write = attemptBoth()
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: queue.path)
-        try require(write.count == 2 && write.allSatisfy { $0.contains("无法写入派发队列") },
-                    "Expected a queue write failure after dispatch preflight")
-        let runs = try board.runs()
-        try require(runs.count == 2 && runs.allSatisfy { $0.status == "failed" && $0.finishedAt != nil },
-                    "A failed dispatch left a running inspection")
-        try require(try board.pin(id: pin.id) == pin && FactoryLedger(root: root).histories().isEmpty,
-                    "A failed dispatch changed the review or created a delivery")
+    private func checkVerifiedDays(_ board: BoardLedger, now: Date) throws {
+        var item = BoardPinInput()
+        item.title = "跨日复检"
+        item.day = "2026-11-20"
+        item.environment = "主站"
+        let pin = try board.add(item)
+        do {
+            try board.verify(id: pin.id, cleared: true)
+            preconditionFailure("Unreviewed discovery marked resolved")
+        } catch let error as Problem { equal(error.localizedDescription.contains("待审阅"), true) }
+        equal(try board.pin(id: pin.id), pin)
+        try board.update(pin.id) { $0.status = .verifying }
+        let resolved = try board.verify(id: pin.id, cleared: true, now: now)
+        equal([resolved.firstDay, resolved.day, resolved.verifiedDay], [pin.day, pin.day, "2026-12-29"])
+        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28", memories: false)
+        let snap = BoardSnapshot(pins: pins, runs: [], now: now)
+        equal(snap.verifiedCount(day: snap.today, environment: "主站"), 1)
+        equal(snap.verifiedCount(day: snap.today, environment: "客户机"), 0)
+        equal(snap.verifiedCount(day: pin.day, environment: ""), 0)
+        equal(snap.verifiedCount(day: nil, environment: ""), 1)
+        equal(try board.canvasPins(since: "2027-01-01", day: snap.today, memories: false), [resolved])
+        var legacy = resolved
+        legacy.verifiedDay = ""
+        equal(BoardSnapshot(pins: [legacy], runs: []).verifiedCount(day: pin.day, environment: ""), 1)
     }
 
     private func checkInspectionScope(_ ledger: BoardLedger, now: Date) throws {
@@ -156,6 +146,7 @@ extension Core {
         let retry = try ledger.startRun(environments: ["客户机"], windows: [], now: now.addingTimeInterval(-86300))
         try ledger.finishRun(id: retry.id)
         let active = try ledger.startRun(environments: ["客户机"], windows: [], now: now)
+        equal(try ledger.earliestDay(), old.day)
         let runs = try ledger.canvasRuns(since: "2026-12-23", day: old.day)
         let snap = BoardSnapshot(pins: [], runs: runs, now: now)
         try require(snap.inspection(day: old.day, environment: "")?.id == old.id, "Missing historical inspection")
@@ -166,94 +157,112 @@ extension Core {
                     snap.inspection(day: nil, environment: "主站")?.id == yesterday.id, "Weekly scope or priority")
     }
 
-    private func checkBoardPlacement() throws {
-        func check(_ frames: [CGRect], width: CGFloat) throws {
-            for (i, frame) in frames.enumerated() {
-                try require(frame.minX >= 0 && frame.maxX <= width && frame.minY >= BoardPlacement.top,
-                            "Off-canvas card at \(frame)")
-                for other in frames.prefix(i) {
-                    try require(!frame.insetBy(dx: -18, dy: -18).intersects(other), "Collision \(frame) vs \(other)")
-                }
+    private func checkLegacyPins(_ ledger: BoardLedger, fixture: ContextFixture) throws {
+        for (old, wire) in [("agCodex", "ag-codex"), ("agSolo", "ag-solo")] {
+            for raw in [old, wire] {
+                let mode = try JSONDecoder().decode(BoardCollabMode.self, from: Data("\"\(raw)\"".utf8))
+                equal(try JSONEncoder().encode(mode), Data("\"\(wire)\"".utf8))
             }
         }
-        for width: CGFloat in [748, 968, 1300] {
-            for count in [6, 45] {
-                let viewport = CGSize(width: width, height: 660)
-                let layout = BoardPlacement(viewport: viewport, count: count)
-                var pins = (0..<count).map { i in
-                    BoardPin(id: String(i), day: "2026-12-29", environment: "示例", kind: .perf,
-                             title: i.isMultiple(of: 2) ? "根盘告警" : "任务并发量快速上涨，多个会话占用了全部连接池",
-                             posX: i > 5 ? 0.5 : 0, posY: i > 5 ? 0.35 : 0)
-                }
-                let sizes = pins.enumerated().map { i, pin in
-                    CGSize(width: layout.width(for: pin), height: CGFloat(118 + i % 4 * 15))
-                }
-                let frames = layout.frames(pins: pins, sizes: sizes)
-                try require(frames.count == count && frames[0].width < frames[1].width, "Lost cards or natural widths")
-                if count == 6 {
-                    try require(frames[0].minY != frames[1].minY, "No stagger on an empty canvas")
-                } else {
-                    try require(frames[0].maxY < viewport.height && frames[1].maxY < viewport.height,
-                                "Repeated legacy positions displaced new cards below the first screen")
-                }
-                try check(frames, width: width)
-                let from = frames[0], to = frames[1]
-                let offset = CGSize(width: to.midX - from.midX, height: to.midY - from.midY)
-                let point = layout.drop(from, translation: offset, among: Array(frames.dropFirst()))
-                var dropped = frames
-                dropped[0].origin = CGPoint(x: point.x * width - from.width / 2,
-                                            y: point.y * viewport.height - from.height / 2)
-                try check(dropped, width: width)
-                pins[0].posX = point.x
-                pins[0].posY = point.y
-                let restored = layout.frames(pins: pins, sizes: sizes)
-                try require(abs(restored[0].midX - dropped[0].midX) < 1 && abs(restored[0].midY - dropped[0].midY) < 1,
-                            "Reopen lost saved position")
-                try check(restored, width: width)
-                if count > 6, let last = frames.max(by: { $0.maxY < $1.maxY }) {
-                    let moved = layout.drop(last, translation: .zero, among: frames.filter { $0 != last })
-                    try require(moved.y > 1 && abs(moved.y * viewport.height - last.midY) < 1,
-                                "Bottom card jumped into a previous row")
-                }
-            }
-        }
-    }
-
-    private func checkLegacyPins(_ ledger: BoardLedger) throws {
-        var db: OpaquePointer?
-        try require(sqlite3_open(ledger.file.path, &db) == SQLITE_OK, "Missing test ledger")
-        defer { sqlite3_close(db) }
         for (wire, kind) in [("backend", BoardPinKind.error), ("frontend", .ux)] {
             let legacy = """
                 {"id":"\(wire)","day":"2026-11-29","environment":"示例","kind":"\(wire)","title":"旧记录","posX":0.4,"posY":0.2}
                 """
             let sql = "INSERT INTO pins VALUES ('\(wire)', '2026-11-29', 'unread', 0, CAST('\(legacy)' AS BLOB))"
-            try require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, "Failed to seed \(wire)")
+            try fixture.database("Monitor/board.sqlite", sql)
             let pin = try ledger.pin(id: wire)
             try require(pin?.kind == kind && pin?.origin == "" && pin?.posX == 0.4, "Legacy \(wire) did not decode")
+            try require(pin?.severity == .p1 && pin?.firstDay == pin?.day && pin?.verifiedDay == "" && pin?.seenCount == 1 &&
+                        pin?.route == BoardRoutePlan() && pin?.steps == [] && pin?.dossierPath == "", "Missing legacy defaults")
             try ledger.update(wire) { $0.posY = 0.8 }
             try require(try ledger.pin(id: wire)?.kind == kind, "Legacy \(wire) did not survive a move")
         }
     }
 
-    private func checkLinkedProgress(_ factory: FactoryLedger, pin: BoardPin, now: Date) throws {
-        var update = WorkUpdate()
-        update.project = "示例"
-        update.title = pin.title
-        update.client = .codex
-        let first = try factory.append(update)
-        update.id = first.taskID
-        update.progress = 65
-        var linked = pin
-        linked.linkedTaskID = first.taskID
-        linked.status = .active
-        for (state, label) in [(WorkState.needsYou, "等你拍板"), (.blocked, "卡住了"), (.paused, "已暂停"),
-                               (.working, "处理中 65%"), (.done, "已完成")] {
-            update.state = state
-            try factory.append(update)
-            let events = try factory.latest(for: [first.taskID])
-            let snap = BoardSnapshot(pins: [linked], runs: [], latest: events, now: now)
-            try require(events.count == 1 && snap.entries.first?.deliveryLabel == label, "Wrong linked label for \(state)")
+    private func checkBoardCLI(_ sample: ContextFixture) async throws {
+        let profile = sample.profile
+        func run(_ args: String...) throws -> [String: Any] {
+            let process = Process(), pipe = Pipe()
+            let env = ProcessInfo.processInfo.environment
+            guard let binary = env["MERIDIAN_TEST_BINARY"] ?? env["MERIDIAN_RELEASE_BINARY"] else { throw Problem("Missing CLI") }
+            process.executableURL = URL(fileURLWithPath: binary)
+            process.arguments = ["board"] + args + ["--json"]
+            process.environment = ["MERIDIAN_TEST_HOME": profile.path, "HOME": profile.path, "TMPDIR": FileManager.default.temporaryDirectory.path]
+            process.standardOutput = pipe
+            try process.run()
+            let result = object(pipe.fileHandleForReading.readDataToEndOfFile())
+            process.waitUntilExit()
+            guard process.terminationStatus == 0, let row = result?["data"] as? [String: Any] else {
+                throw Problem("Board CLI failed: \(args[0])")
+            }
+            return row
+        }
+
+        let schedule = BoardSchedule(profile: profile)
+        expectFailure { try schedule.updateTime(hour: 3, minute: 0) }
+        for (name, cron) in [("daily-monitor-board", "0 3 * * *"), ("sync", "0 5 * * *"), ("monthly", "0 4 1 * *")] {
+            let folder = profile.appending(path: ".gemini/config/sidecars/" + name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let json = #"{"builtin":"schedule","args":["CRON_TZ=Asia/Shanghai \#(cron)","unchanged"],"keep":42}"#
+            try Data(json.utf8).write(to: folder.appending(path: "sidecar.json"))
+        }
+        let initial = try schedule.read()
+        equal(initial.conflicts.map(\.id), ["sync"])
+        equal(initial.preview(hour: 2, minute: 30).conflictHint, "")
+        equal(initial.preview(hour: 3, minute: 0).conflictHint, initial.conflictHint)
+        equal(try schedule.read().time, "03:00")
+        equal(try run("schedule", "--time", "02:30").text("conflictHint"), "")
+        equal(try run("schedule").text("time"), "02:30")
+        let file = profile.appending(path: ".gemini/config/sidecars/daily-monitor-board/sidecar.json")
+        let changed = object(try Data(contentsOf: file))
+        equal(changed?["args"] as? [String], ["CRON_TZ=Asia/Shanghai 30 2 * * *", "unchanged"])
+        equal(changed?.number("keep"), 42)
+        var template = changed!
+        template["display_name"] = "每日 02:00 监控画板深度巡检"
+        template["description"] = "每天 02:00（Asia/Shanghai）启动 2–3 小时的只读巡检。复检昨日修复。"
+        let legacy = "执行 02:00 监控画板深度巡检。允许用 2–3 小时查透高价值问题，05:00 前收尾，避开 05:30 磁盘清理。只读取证。"
+        template["args"] = ["30 2 * * *", "agentapi", "--", legacy]
+        try JSONSerialization.data(withJSONObject: template).write(to: file)
+        try schedule.updateTime(hour: 9, minute: 10)
+        let migrated = object(try Data(contentsOf: file))!
+        let args = migrated["args"] as! [String]
+        equal(Array(args.prefix(3)), ["10 9 * * *", "agentapi", "--"])
+        try require(!migrated.text("display_name").contains("02:00") && !migrated.text("description").contains("02:00") &&
+                    args[3].contains("meridian board schedule --json") && args[3].hasSuffix("只读取证。") &&
+                    !args[3].contains("05:00") && !args[3].contains("02:00"), "Schedule copy kept a fixed window")
+        equal(try run("routes").number("count"), 2)
+        let pin = try run("add", "--title", "导出", "--issue-key", "export", "--severity", "p0", "--step", "看日志",
+                          "--step", "改代码", "--collab", "agSolo", "--route-workspace", sample.folder.path,
+                          "--route-conv", sample.ag, "--route-conv-title", "扫码方式", "--prod-action", "更新配置")
+        equal(pin["steps"] as? [String], ["看日志", "改代码"])
+        equal(pin.text("severity"), "p0")
+        equal((pin["route"] as? [String: Any])?.text("collab"), "ag-solo")
+        let standard = try run("add", "--title", "排查", "--collab", "ag-codex")
+        equal((standard["route"] as? [String: Any])?.text("collab"), "ag-codex")
+        let id = pin.text("id")
+        equal(try run("act", "--id", id, "--code-only", "--dry-run").text("prodAction"), "")
+        expectFailure { _ = try run("act", "--id", id, "--code-only", "--confirm-prod", "--dry-run") }
+        expectFailure { _ = try run("verify", "--id", id, "--result", "cleared") }
+        let bridge = profile.appending(path: ".gemini/config/meridian-monitor")
+        for name in ["receipts", "queue"] {
+            try FileManager.default.createDirectory(at: bridge.appending(path: name), withIntermediateDirectories: true)
+        }
+        let heartbeat = bridge.appending(path: "dispatch-bridge.alive")
+        try Data().write(to: heartbeat)
+        defer { try? FileManager.default.removeItem(at: heartbeat) }
+        for confirm in [false, true] {
+            async let reply = boardReply(bridge, conversation: sample.ag)
+            let result = try confirm ? run("act", "--id", id, "--confirm-prod") : run("act", "--id", id)
+            let prompt = object(try await reply)!.text("prompt")
+            equal(result.text("prodAction"), confirm ? "更新配置" : "")
+            equal(prompt.contains("更新配置"), confirm)
+            equal(prompt.contains("禁止任何生产写操作"), !confirm)
+            let cleared = try run("verify", "--id", id, "--result", "cleared")
+            equal(cleared.text("statusLabel"), "已验真解决")
+            equal(cleared.text("verifiedDay"), BoardClock.dayKey())
+            let reopened = try run("verify", "--id", id, "--result", "recurred", "--note", "再次出现")
+            equal([reopened.text("status"), reopened.text("verificationNote"), reopened.text("verifiedDay")],
+                  ["unread", "再次出现", ""])
         }
     }
 }

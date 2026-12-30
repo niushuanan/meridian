@@ -4,57 +4,127 @@ import WorkbenchCore
 
 struct BoardView: View {
     @Bindable var state: BoardState
+    @Environment(Workspace.self) private var workspace
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
+        let entries = state.cards
+        let finished = state.selection == nil && entries.first?.status != .unread && !state.scoped.isEmpty
         VStack(spacing: 0) {
             PageHeader(page: .board) { compact in
-                ActionButton("早报", icon: "sun.max", kind: .outline, height: 26, action: state.showBrief)
-                    .controlID("board-brief")
-                Spacer(minLength: 4)
-                if state.snapshot.hasHistory {
-                    BoardDateControl(state: state, compact: compact)
-                }
+                InsetSeg(items: ["每日简报", "轮盘审阅"], selected: Binding(
+                    get: { finished ? 0 : state.mode.rawValue },
+                    set: { choice in
+                        if choice == 0 { state.showBrief() }
+                        else if let first = entries.first { state.openPin(first.id) }
+                        else { state.closePanels(); state.mode = .carousel }
+                    }
+                ), compact: compact).controlID("board-mode")
+                Spacer(minLength: 2)
+                if state.snapshot.hasHistory { BoardDateControl(state: state, compact: compact) }
                 SelectMenu(value: state.environment, options: [SelectOption("", "全部环境")] +
-                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 126 : 190) {
+                           state.snapshot.environments.map { SelectOption($0, $0) }, maxWidth: compact ? 94 : 148) {
                     state.environment = $0
+                    state.tool = nil
                 }.controlID("board-env-filter")
-                ActionButton("已避坑", kind: state.tool == .memories ? .outline : .ghost) {
-                    state.toggle(.memories)
-                }.controlID("board-memories")
-                ActionButton("采集", icon: "plus", kind: .outline) {
-                    state.toggle(.collector)
-                }.controlID("board-collect-trigger")
+                ActionButton("已避坑") { state.toggle(.memories) }.controlID("board-memories")
+                let time = state.schedule.map { "定时 " + $0.time } ?? "定时未设置"
+                ActionButton(time, icon: compact ? nil : "clock") { state.toggle(.schedule) }
+                    .controlID("board-schedule").scrollTargetFrame(time)
+                ActionButton("补采", icon: "plus", kind: .outline) { state.toggle(.collector) }
+                    .controlID("board-collect-trigger")
             }
+            .disabled(state.sending)
             GeometryReader { area in
                 ZStack(alignment: .topTrailing) {
-                    BoardCanvasView(state: state)
-                    BoardReviewLayer(state: state, size: area.size)
+                    content(entries, finished: finished, width: area.size.width)
+                        .frame(width: area.size.width, height: area.size.height)
+                        .allowsHitTesting(state.tool == nil)
+                        .accessibilityHidden(state.tool != nil)
                     if let tool = state.tool {
                         Color.clear.contentShape(Rectangle()).onTapGesture { state.tool = nil }
                             .accessibilityHidden(true)
-                        Group {
-                            switch tool {
-                            case .memories: BoardMemories(state: state)
-                            case .collector: BoardCollectorCard(state: state)
-                            }
-                        }.padding(.top, 8).padding(.trailing, 20)
-                            .transition(reduced ? .identity : .opacity)
+                        panel(tool).padding(.top, 8).padding(.trailing, 16)
                     }
                 }
-                .frame(width: area.size.width, height: area.size.height)
+                .background(BoardPalette.canvas)
                 .clipped()
-                .animation(reduced ? nil : .easeOut(duration: 0.15), value: state.tool)
-                .overlay(alignment: .bottom) {
-                    if !state.notice.isEmpty {
-                        Text(state.notice).ui(12, .medium, state.noticeError ? Theme.failed : Theme.ink)
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .floatingPanel(radius: 16).padding(.bottom, 24).allowsHitTesting(false)
-                    }
-                }
+                .overlay(alignment: .bottom) { feedback.padding(.bottom, 18) }
             }
         }
         .background(Theme.canvas)
+    }
+
+    @ViewBuilder private func content(_ entries: [BoardPinEntry], finished: Bool, width: CGFloat) -> some View {
+        let run = state.snapshot.inspection(day: state.selectedDay, environment: state.environment)
+        let inspecting = run?.status == "running" || run?.status == "failed"
+        VStack(spacing: 0) {
+            if inspecting {
+                HStack(spacing: 10) {
+                    Text(run?.status == "failed" ? "巡检失败" : "正在巡检…").ui(13, .medium, Theme.ink2)
+                    if run?.status == "failed" {
+                        ActionButton("选时段补采", icon: "plus", kind: .outline, height: 26) { state.toggle(.collector) }
+                    }
+                }
+                .frame(height: 38)
+                .controlID(run?.status == "failed" ? "board-failed" : "board-inspecting")
+            }
+            if finished {
+                BoardResults(state: state, entries: state.scoped)
+            } else if entries.isEmpty {
+                if !inspecting { BoardQuietState(state: state, width: width, inspected: run?.status == "done") }
+            } else if state.mode == .brief {
+                let rows = entries.filter { $0.status == .unread }
+                let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
+                BoardBriefHero(state: state, rows: rows, verified: verified,
+                               summary: summary(run, count: rows.count))
+            } else {
+                HStack(spacing: 0) {
+                    BoardCarousel(state: state, items: entries)
+                    if state.dossierOpen, state.visible, let entry = state.current {
+                        BoardDossierDrawer(pin: entry.pin, ledger: state.ledger) { state.dossierOpen = false }
+                    }
+                }
+                .animation(reduced ? nil : .easeInOut(duration: 0.2), value: state.dossierOpen)
+            }
+        }
+    }
+
+    private func summary(_ run: BoardRun?, count: Int) -> String {
+        var parts = [state.selectedDay.map { BoardClock.shortLabel($0, today: "") } ?? "近 7 天"]
+        if let run, run.status == "done", state.selectedDay != nil {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = BoardClock.zone
+            let time = calendar.dateComponents([.hour, .minute], from: run.finishedAt ?? run.startedAt)
+            parts.append(String(format: "%02d:%02d 巡检完成", time.hour ?? 0, time.minute ?? 0))
+        }
+        parts.append("\(count) 项待审阅")
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private func panel(_ tool: BoardState.Tool) -> some View {
+        switch tool {
+        case .memories: BoardMemories(state: state)
+        case .collector: BoardCollectorCard(state: state)
+        case .schedule:
+            if let schedule = state.schedule {
+                BoardSchedulePanel(state: state, schedule: schedule)
+            } else {
+                Text(state.scheduleIssue).ui(13, .regular, Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(18).frame(width: 310).floatingPanel()
+            }
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if state.visible, let feedback = workspace.delivery.launch {
+            LaunchToast(feedback: feedback, state: workspace.delivery).id(feedback.id)
+        } else if !state.notice.isEmpty {
+            Text(state.notice).ui(12, .medium, state.noticeError ? Theme.failed : Theme.ink)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .floatingPanel(radius: 16).allowsHitTesting(false).controlID("board-notice")
+        }
     }
 }
 
@@ -85,46 +155,5 @@ private struct BoardDateControl: View {
                 state.selectDay(BoardClock.shifted(day, by: 1))
             }.controlLabel("后一天").disabled(!canForward)
         }.controlID("board-dates")
-    }
-}
-
-private struct BoardReviewLayer: View {
-    let state: BoardState
-    let size: CGSize
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    var body: some View {
-        let inset: CGFloat = size.width < 840 ? 14 : 26
-        let top: CGFloat = size.height < 630 ? 64 : 104
-        let usable = size.height - top - BoardPlacement.bottom
-        let briefWidth = min(350, size.width * 0.35)
-        let left = state.briefOpen ? briefWidth + 2 * inset : inset
-        let width = min(560, size.width - left - inset)
-        let start = min(38, max(0, usable - 440))
-        let span = max(0, usable - 276 - start)
-        let slots = state.reviews.map(\.slot).max() ?? 0
-        let step = min(85, span / CGFloat(max(2, slots)))
-        ZStack(alignment: .topLeading) {
-            if state.briefOpen {
-                BoardBrief(state: state)
-                    .frame(width: briefWidth, height: usable)
-                    .offset(x: inset, y: top)
-                    .transition(reduced ? .identity : .opacity)
-            }
-            ForEach(state.reviews) { review in
-                if let entry = state.snapshot.entries.first(where: { $0.id == review.id }) {
-                    let x = state.briefOpen ? left : (size.width - width) / 2
-                    let shift = start + CGFloat(review.slot) * step
-                    let inset = review.slot.isMultiple(of: 2) ? CGFloat(14) : 0
-                    let origin = CGPoint(x: x + inset, y: top + shift)
-                    BoardPinSheet(state: state, entry: entry, viewport: size, origin: origin,
-                                  width: width - 2 * inset, maxHeight: usable - shift)
-                        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 8)))
-                }
-            }
-        }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .animation(reduced ? nil : .easeOut(duration: 0.15), value: state.briefOpen)
-        .animation(reduced ? nil : .easeOut(duration: 0.14), value: state.reviews.count)
     }
 }

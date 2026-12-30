@@ -67,6 +67,7 @@ retired='linen|sand|amberWash|AmountBar|WorkbenchSegmentedControl|StateTag|Under
 chrome=(${surfaces:#Sources/MenuPanel/BrandLogos.swift})
 if /usr/bin/grep -inE '(0x|#)2563EB|\.tint\(\.blue\)|\.accentColor\(\.blue\)' $chrome ||
    /usr/bin/grep -nE '●|○|•|size *\* *scale|pointSize *-' Sources/MenuPanel/*.swift ||
+   /usr/bin/grep -nE '(chevron|arrow)\.(left|right)|\.(shadow|blur|mask|opacity)\(|LinearGradient' Sources/Dashboard/Monitor/{BoardCarousel,BoardCardView}.swift ||
    /usr/bin/grep -nE '\.minimumScaleFactor' Sources/Dashboard/Pipeline/*.swift ||
    /usr/bin/grep -nE '•|\.overlay\(alignment: \.leading' Sources/Dashboard/**/*.swift ||
    /usr/bin/grep -nE '\.minimumScaleFactor|\.truncationMode' Sources/Dashboard/Token/*.swift "$design/DataPrimitives.swift" ||

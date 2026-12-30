@@ -5,6 +5,12 @@ import AppKit
 
 extension InterfaceChecks {
     func testBoardInterface(captureTo folder: URL? = nil) async throws {
+        try await checkReviewSurface(folder)
+        try await checkBoardDispatch(folder)
+        print("PASS Board UI · brief, 64 cards, navigation, media, reports, routes, production scope, receipts, schedule and delivery")
+    }
+
+    private func checkReviewSurface(_ folder: URL?) async throws {
         let model = Scenes.make()
         let state = model.board
         let date = BoardClock.date(from: "2026-12-30")!
@@ -12,338 +18,266 @@ extension InterfaceChecks {
         state.selectedDay = state.snapshot.today
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { window.close(); if NSApp.isActive { previous?.activate() } }
-        controller.show(activate: true)
+        defer { model.stop(); window.close() }
+        controller.show(activate: false)
+        window.makeKey()
         Capture.isolatePointer(in: window)
-        window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-        try await Capture.focusForGesture(window)
-        try await Capture.click(window, "page-\(Page.board.rawValue)")
+        model.setWindowVisible(true)
 
+        // Use a native, isolated delivery view as the sample of an existing progress display.
+        let image = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: "progress-example.png")
+        defer { try? FileManager.default.removeItem(at: image) }
+        model.delivery.tab = .timeline
+        model.navigate(.pipeline)
+        try await Capture.settle(window)
+        guard let frame = window.contentView?.superview, let row = state.snapshot.entries.firstIndex(where: { $0.id == "polling" }),
+              let png = try Capture.raster(frame).representation(using: .png, properties: [:]) else {
+            throw Problem("Missing sample progress view")
+        }
+        try png.write(to: image)
+        state.snapshot.entries[row].pin.media = [WorkMedia(path: image.path, caption: "现有任务进度展示")]
+        try await Capture.click(window, "page-\(Page.board.rawValue)")
         func snap(_ name: String) throws {
-            if let folder, let frame = window.contentView?.superview { try Capture.save(frame, folder, name) }
+            if let folder { try Capture.save(frame, folder, name) }
         }
-        func esc() async throws {
-            NSApp.sendEvent(key("\u{1b}", code: 53, cmd: false, window))
-            try await Capture.settle(window)
-        }
-        func cards() throws -> [CGRect] {
-            let frames = try state.canvasEntries.map { try headerFrame(window, "board-pin-" + $0.id) }
-            for (i, card) in frames.enumerated() {
-                try require(card.minX >= Theme.sidebarWidth && card.maxX <= window.frame.width &&
-                            card.minY >= Theme.headerHeight && card.maxY <= window.frame.height, "Card outside canvas \(card)")
-                for neighbor in frames.prefix(i) {
-                    try require(!card.insetBy(dx: -18, dy: -18).intersects(neighbor), "Overlapping cards \(card) \(neighbor)")
-                }
-            }
-            return frames
-        }
-
-        try require(model.page == .board && state.briefOpen, "New findings should open the brief")
-        let dates = try headerFrame(window, "board-dates")
-        try require(dates.maxY <= Theme.headerHeight, "Board dates must live in the header: \(dates)")
+        try require(model.page == .board && state.briefOpen, "Unread findings missed the brief")
+        try checkBoardHeader(window)
+        try snap("board-01-brief")
         try await Capture.click(window, "前一天")
-        try require(Capture.frame(window, "board-quiet") != nil, "Today's brief obscured another day")
-        try await Capture.click(window, "board-quiet-sprite")
-        try require(state.tool == nil && state.reviews.isEmpty, "Quiet sprite should stay inert on click")
-        try await Capture.click(window, ["前一天", "前一天"])
-        try require(state.selectedDay == "2026-12-28", "Date arrow retreated past earliest day")
-        try await Capture.click(window, ["后一天", "后一天"])
-        try require(state.briefOpen, "Browsing a different day dismissed today's brief")
-        let brief = try headerFrame(window, "board-brief-card")
-        try await Capture.click(window, ["board-brief-covers", "board-brief-polling"])
-        let first = try headerFrame(window, "board-sheet-covers")
-        let top = try headerFrame(window, "board-sheet-polling")
-        try require(state.briefOpen && state.reviews.map(\.id) == ["covers", "polling"], "Brief lost a review")
-        try require(brief == Capture.frame(window, "board-brief-card") && first.minX > brief.maxX &&
-                    first.intersects(top) && top.minY > first.minY + 35, "Unusable review stack \(brief), \(first), \(top)")
-        try snap("board-01-brief-reviews")
-        try await Capture.focusForGesture(window)
-        try await Capture.click(window, "board-note-polling")
-        guard let editor = window.firstResponder as? NSTextView else { throw Problem("Missing review editor") }
-        let draft = "切回前台时，先同步一次任务进度"
-        editor.selectAll(nil)
-        editor.insertText(draft, replacementRange: editor.selectedRange())
-        try await Capture.settle(window)
-        try await Capture.focusForGesture(window)
-        try require((window.firstResponder as? NSTextView)?.string == draft, "Missing draft before switching sheets")
-        try snap("board-07-edit")
-        let title = try headerFrame(window, "board-sheet-title-covers")
-        try await Capture.click(window, "board-sheet-title-covers")
-        try require(state.reviews.last?.id == "covers",
-                    "Review at \(title) not raised on click, stack \(state.reviews), window key \(window.isKeyWindow)")
-        try require((window.firstResponder as? NSTextView)?.isFieldEditor != true, "Background sheet kept keyboard focus")
-        NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
-        try await Capture.settle(window)
-        try require(state.reviews.count == 2 && state.canvasEntries.contains { $0.id == "polling" && $0.status == .unread },
-                    "Return submitted a background decision")
-        let start = try Capture.center(window, "board-sheet-title-covers")
-        try await Capture.drag(window, from: start, to: .init(x: start.x - 18, y: start.y + 24))
-        let moved = try headerFrame(window, "board-sheet-covers")
-        try require(moved.minY > first.minY + 15 && top == Capture.frame(window, "board-sheet-polling"),
-                    "Dragging a title did not move only that sheet")
-        try await esc()
-        try require(state.reviews.map(\.id) == ["polling"] && state.briefOpen, "Escape must close the top review only")
-        try require((window.firstResponder as? NSTextView)?.string == draft, "Raising the sheet lost its draft")
-        try await esc()
-        try require(state.reviews.last?.id == "polling" && Capture.frame(window, "board-confirm-polling") == nil,
-                    "First Escape must exit editing without closing the review")
-        try await esc()
-        try require(state.briefOpen && state.reviews.isEmpty, "Closing a review also closed the brief")
-        try await Capture.click(window, "收起看画布")
-        try require(!state.briefOpen && !state.snapshot.shouldShowWelcome, "Brief dismissal did not persist")
-        let frames = try cards()
-        try require(frames.count == 6 && frames[0].minY != frames[1].minY && frames[0].width != frames[4].width,
-                    "Expected six staggered cards with different widths")
-        try require(state.canvasEntries[4].deliveryLabel == "处理中 65%", "Missing linked task progress")
-        try await Capture.focusForGesture(window)
-        try snap("board-02-canvas")
-        try await Capture.click(window, "board-flow-review")
-        try require(model.page == .pipeline && model.delivery.inspected?.id == "work-1" && state.reviews.isEmpty,
-                    "Progress must go directly to its delivery task")
-        try await Capture.click(window, "page-\(Page.board.rawValue)")
-        try await openCanvasPin("polling", in: window, state: state)
-        try require(!state.briefOpen && state.reviews.map(\.id) == ["polling"] &&
-                    Capture.frame(window, "board-log-polling") == nil,
-                    "Direct review on \(model.page), brief \(state.briefOpen), reviews \(state.reviews), key \(window.isKeyWindow)")
-        try await Capture.click(window, "board-logs-polling")
-        try require(Capture.frame(window, "board-log-polling") != nil, "Sample log did not expand")
-        try await esc()
-        let origin = try Capture.center(window, "board-pin-covers")
-        let destination = try Capture.center(window, "board-pin-polling")
-        try await Capture.drag(window, from: origin, to: destination)
-        let saved = state.canvasEntries[0].pin
-        try require(saved.posX > 0 && state.reviews.isEmpty, "Drag became a click or lost position")
-        // Measure the saved landing position, not an intermediate frame of the spring.
-        let x = (window.frame.width - Theme.sidebarWidth) * saved.posX - frames[0].width / 2
-        let y = (window.frame.height - Theme.headerHeight) * saved.posY - frames[0].height / 2
-        let landing = CGPoint(x: Theme.sidebarWidth + x.rounded(), y: Theme.headerHeight + y.rounded())
-        let deadline = ContinuousClock.now + .seconds(1)
-        while Capture.frame(window, "board-pin-covers")?.origin != landing, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(16))
-        }
-        let dropped = try cards()
-        try require(dropped[0].origin == landing, "Drop did not reach \(landing), got \(dropped[0].origin)")
-        try require(dropped[0] != frames[0] && dropped[1] == frames[1], "Drop moved a neighbor or did not move")
-        try snap("board-03-dropped")
-
-        try await Capture.click(window, "前一天")
-        try require(state.selectedDay == "2026-12-29" && state.canvasEntries.isEmpty, "Date arrow did not step back")
-        try await Capture.click(window, "board-quiet-collect")
-        try require(state.tool == .collector && Capture.frame(window, "board-collector-card") != nil,
-                    "Quiet-day collection failed")
-        try snap("board-04-quiet-collect")
-        try await esc()
-        try await Capture.click(window, "board-date-menu")
-        guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing board date list") }
-        try await Capture.click(window, x: list.midX, y: list.minY + 6 + 3.5 * SelectMetrics.row)
-        try require(state.selectedDay == nil && state.canvasEntries.count == 7, "Week should include the older pin")
-        try await Capture.click(window, "board-date-menu")
-        guard let days = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing board date list") }
-        try await Capture.click(window, x: days.midX, y: days.minY + 6 + 0.5 * SelectMetrics.row)
-        try require(try headerFrame(window, "board-pin-covers") == dropped[0], "Day switch lost saved drop")
-        try await Capture.click(window, ["board-brief", "board-brief-covers", "board-brief-polling", "board-brief-tunnel"])
-        try require(state.reviews.count == 3 && state.briefOpen, "Cannot open three reviews continuously")
-        try await Capture.click(window, "board-brief-covers")
-        try require(state.reviews.last?.id == "covers" && state.reviews.count == 3, "Duplicate on reselect")
-        try await Capture.click(window, "board-decline-covers")
-        guard let pending = state.canvasEntries.first(where: { $0.id == "covers" })?.pin,
-              (window.firstResponder as? NSTextView)?.isFieldEditor == true else { throw Problem("Missing decline editor") }
-        model.navigate(.board, id: "pin:tunnel")
-        try await Capture.settle(window)
-        try require(state.reviews.last?.id == "tunnel" && (window.firstResponder as? NSTextView)?.isFieldEditor != true,
-                    "Deep link left the background editor active")
-        // A late callback from either action must be rejected even after the field has lost focus.
-        state.execute(pending, note: "补充意见")
-        state.decline(pending, reason: "保留原方案")
-        try require(state.canvasEntries.first { $0.id == pending.id }?.pin == pending, "Accepted a background decision")
-        try await esc()
-        try await esc()
-        try require(state.reviews.last?.id == "covers" && Capture.frame(window, "board-confirm-covers") == nil,
-                    "Escape did not cancel decline editing first")
-        for _ in 0..<2 { try await esc() }
-        try require(state.reviews.isEmpty && state.briefOpen, "Last Escape dismissed the brief")
-        try await Capture.click(window, "关闭早报")
-
-        try await checkBoardFilters(model, window, date: date, snap: snap)
-        try await checkBoardScroll(state, window, date: date, snap: snap)
-        try await checkBoardDecisions(model, window)
-        try await checkBoardMedia(model, window)
-        try await Capture.click(window, ["board-collect-trigger", "board-collect-submit"])
-        try require(state.tool == nil && state.snapshot.runs.first?.status == "running" &&
-                    Capture.frame(window, "board-inspecting") != nil, "Collection lost the in-place running state")
-        try await Capture.click(window, "前一天")
-        try require(Capture.frame(window, "board-quiet") != nil, "Today's inspection leaked into yesterday")
-        let failed = BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"], windows: [], status: "failed")
-        state.snapshot.runs.append(failed)
-        try await Capture.settle(window)
-        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
-                    "An empty failed inspection appeared healthy")
+        try require(Capture.frame(window, "board-quiet") != nil && state.cards.isEmpty, "Today's brief obscured another day")
+        try snap("board-02-quiet")
         state.environment = "Linlee 客户机"
         try await Capture.settle(window)
-        try require(Capture.frame(window, "board-quiet") != nil, "Failure leaked into another environment")
-        try await checkBoardActivity(window)
-        print("PASS Board UI · review focus, drafts, Escape, canvas, delivery, dates, inspections, targets and media")
-    }
-
-    private func checkBoardScroll(_ state: BoardState, _ window: NSWindow, date: Date,
-                                  snap: (String) throws -> Void) async throws {
-        let original = state.snapshot
-        let pins = (0..<16).map { i in
-            BoardPin(id: "many-\(i)", day: original.today, environment: "示例站 \(i + 1)",
-                     kind: i.isMultiple(of: 2) ? .perf : .error,
-                     title: "同时导出多份月报时，其他门店需要等待上一批报表完成才能开始下载",
-                     summary: "18 次等待 · 8.6s 平均耗时", createdAt: date.addingTimeInterval(Double(i)))
-        }
-        window.setContentSize(DashboardWindow.compact)
-        state.snapshot = BoardSnapshot(pins: pins, runs: original.runs, now: date)
+        try require(Capture.frame(window, "board-uninspected") != nil && Capture.frame(window, "board-quiet") == nil &&
+                    Capture.frame(window, "board-quiet-collect") != nil, "No inspection appeared healthy or hid collection")
+        try snap("board-02c-uninspected")
+        state.environment = ""
         try await Capture.settle(window)
-        try await Capture.scroll(window, at: "board-pin-many-0", dy: 4000)
-        let last = try headerFrame(window, "board-pin-many-15")
-        try require(Capture.frame(window, "board-dates") == nil && last.minY > Theme.headerHeight &&
-                    last.maxY <= window.frame.height, "Single-day dates shown or last card clipped")
-        try snap("board-06-scrolled-compact")
-        state.snapshot = original
+        try await Capture.click(window, ["轮盘审阅", "每日简报"])
+        try require(state.mode == .brief && state.cards.isEmpty, "Quiet day ignored the selected review mode")
+        try await Capture.click(window, "board-quiet-sprite")
+        try require(state.tool == nil, "Quiet sprite should not trigger collection")
+        try await Capture.click(window, "board-quiet-collect")
+        try await waitForBoard(window, "board-collector-card")
+        try require(state.tool == .collector, "Quiet day collection")
+        try snap("board-02a-collect")
+        try await boardKey(window, 53)
+        try await Capture.click(window, "前一天")
+        try require(state.selectedDay == "2026-12-28", "Missed earliest discovery")
+        window.setContentSize(DashboardWindow.compact)
+        try await Capture.settle(window)
+        guard let row = Capture.target(window, "board-brief-import") else { throw Problem("Missing historical brief") }
+        try require(row.bounds.height > 53 && row.visibleRect.height >= row.bounds.height - 1,
+                    "Single wrapped title clipped to \(row.visibleRect) in \(row.bounds)")
+        try snap("board-02b-brief-compact")
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-    }
-
-    private func checkBoardActivity(_ window: NSWindow) async throws {
-        let root = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: "board-live")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let ledger = BoardLedger(root: root)
-        let live = BoardState(root: root, profile: root)
-        defer { live.stop() }
-        var input = BoardPinInput()
-        input.title = "导入后封面无法显示"
-        let saved = try ledger.add(input)
-        live.setVisible(true)
+        state.selectDay("2026-12-27")
+        try require(state.selectedDay == "2026-12-28", "Date stepped past the earliest day")
+        try await Capture.click(window, "board-date-menu")
+        guard let days = SelectSurface.current(in: window)?.optionsRect else { throw Problem("No board date choices") }
+        try await Capture.click(window, x: days.midX, y: days.minY + 6 + 3.5 * SelectMetrics.row)
+        try require(state.selectedDay == nil && state.cards.count == 8, "Week must include the older pin")
+        try await Capture.click(window, "board-date-menu")
+        guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing date menu") }
+        try await Capture.click(window, x: list.midX, y: list.minY + 6 + 0.5 * SelectMetrics.row)
+        try require(state.selectedDay == state.snapshot.today && state.briefOpen, "Today lost the brief")
+        try await waitForBoard(window, "board-brief-polling")
+        try await Capture.click(window, "board-brief-polling")
+        try require(state.current?.id == "polling" && state.mode == .carousel, "Brief selected \(state.current?.id ?? "none") in \(state.mode), key \(window.isKeyWindow)")
+        for size in [Capture.wide, DashboardWindow.compact] {
+            window.setContentSize(size)
+            try await Capture.settle(window)
+            try checkBoardHeader(window)
+            try checkBoardCard(window)
+            try snap(size == Capture.wide ? "board-03-carousel-wide" : "board-04-carousel-compact")
+        }
+        window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-        try require(live.briefOpen && live.canvasEntries.first?.id == saved.id, "Live board missed the first brief")
-        live.toggle(.collector)
-        live.triggerCollect()
-        try require(live.noticeError && live.tool == .collector && live.snapshot.runs.isEmpty,
-                    "An unavailable channel should leave the collection form open")
-        live.openPin(saved.id)
-        live.execute(saved, note: "保留意见")
-        try require(live.noticeError && live.reviews.last?.id == saved.id && live.canvasEntries.first?.status == .unread,
-                    "A failed handoff closed the review or changed the decision")
-        live.close(saved.id)
-        live.dismissBrief()
-        live.movePin(saved.id, to: CGPoint(x: 0.63, y: 1.4))
-        try await Capture.settle(window)
-        try require(try ledger.pin(id: saved.id)?.posY == 1.4, "Dropped position did not reach SQLite")
-        live.setVisible(false)
-        let config = root.appending(path: ".gemini/config/meridian-monitor")
-        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-        let targets = config.appending(path: "targets.json")
-        try Data(#"{"targets":[{"name":"线上主站"},{"name":"客户集群","enabled":false},{"name":"新站"}]}"#.utf8).write(to: targets)
-        input.title = "根盘空间不足"
-        try ledger.add(input)
-        try await Capture.settle(window)
-        try require(live.canvasEntries.count == 1, "Hidden board loaded the incoming pin")
-        live.setVisible(true)
-        try await Capture.settle(window)
-        try require(live.canvasEntries.count == 2 && !live.briefOpen, "Re-entry lost data or repeated the brief")
-        try require(live.collectEnvs == ["线上主站"], "Refresh lost a valid selection or kept a disabled target")
-        input.title = "缺少阶段提示"
-        try ledger.add(input)
-        try await Capture.settle(window)
-        try require(live.canvasEntries.count == 3, "Visible board did not resume updates")
-        live.toggle(.collector)
-        try Data().write(to: config.appending(path: "dispatch-bridge.alive"))
-        try Data(#"{"targets":[{"name":"线上主站","enabled":false},{"name":"新站"}]}"#.utf8).write(to: targets)
-        live.triggerCollect()
-        try require(try ledger.runs().first?.environments == ["新站"] && live.collectEnvs == ["新站"],
-                    "Submission failed to pick valid targets after the last selection was disabled")
-        try Data(#"{"targets":[{"name":"新站","enabled":false}]}"#.utf8).write(to: targets)
-        live.triggerCollect()
-        try require(try ledger.runs().count == 1 && live.collectEnvs.isEmpty && live.noticeError,
-                    "An empty configuration dispatched disabled targets")
-    }
-
-    // Each canvas card uses a zero-distance drag even for a single click.
-    private func openCanvasPin(_ id: String, in window: NSWindow, state: BoardState) async throws {
-        try await Capture.focusForGesture(window)
-        let frame = try headerFrame(window, "board-pin-" + id)
-        try await Capture.click(window, x: frame.midX, y: frame.midY)
-        try require(state.reviews.last?.id == id, "Missed \(id) at \(frame), key \(window.isKeyWindow)")
-    }
-
-    private func checkBoardDecisions(_ model: Workspace, _ window: NSWindow) async throws {
-        let state = model.board
-        try await openCanvasPin("waiting", in: window, state: state)
-        try await Capture.click(window, "board-decline-waiting")
-        guard let editor = window.firstResponder as? NSTextView else { throw Problem("No decline field") }
-        editor.insertText("保留现有提示", replacementRange: editor.selectedRange())
-        try await Capture.click(window, "board-confirm-waiting")
-        try require(!state.canvasEntries.contains { $0.id == "waiting" } && state.reviews.isEmpty,
-                    "Declined item is still on the canvas")
-        try await Capture.click(window, ["board-memories", "board-restore-waiting"])
-        try require(state.canvasEntries.contains { $0.id == "waiting" && $0.status == .unread },
-                    "Restore did not return the item to today's canvas")
-        try await openCanvasPin("waiting", in: window, state: state)
-        try await Capture.click(window, "board-note-waiting")
-        guard let note = window.firstResponder as? NSTextView else { throw Problem("No note field") }
-        note.insertText("只改进度提示", replacementRange: note.selectedRange())
-        try await Capture.click(window, "board-confirm-waiting")
-        try require(state.canvasEntries.contains { $0.pin.userNote == "只改进度提示" && $0.status == .active },
-                    "Decision lost the note")
-        try await openCanvasPin("storage", in: window, state: state)
-        try await Capture.click(window, "board-execute-storage")
-        try require(state.canvasEntries.contains { $0.id == "storage" && $0.status == .active }, "Direct execution failed")
-    }
-
-    private func checkBoardMedia(_ model: Workspace, _ window: NSWindow) async throws {
-        let state = model.board
-        let folder = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: "board-images")
-        let files = try MediaFixture(folder)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        guard let index = state.snapshot.entries.firstIndex(where: { $0.id == "tunnel" }) else { throw Problem("No media pin") }
-        state.snapshot.entries[index].pin.media = [WorkMedia(path: files.png.path)]
-        model.setWindowVisible(true)
-        try await Capture.settle(window)
-        try await openCanvasPin("tunnel", in: window, state: state)
-        let key = "board-image-tunnel"
-        try require(Capture.frame(window, key) != nil, "Proposal image not loaded, visible \(model.delivery.windowVisible)")
+        try await Capture.click(window, "board-image")
+        try require(Capture.frame(window, "board-image-full") != nil, "Thumbnail did not open the large image")
+        try snap("board-05-image")
         model.setWindowVisible(false)
         try await Capture.settle(window)
-        try require(Capture.frame(window, key) == nil, "Hidden window retained a decoded board image")
+        try require(Capture.frame(window, "board-image-full") == nil && Capture.frame(window, "board-image") == nil,
+                    "Hidden board kept image decoders alive")
         model.setWindowVisible(true)
         try await Capture.settle(window)
-        try require(Capture.frame(window, key) != nil, "Visible window did not reload its image")
+        try await boardKey(window, 53)
+        try require(state.preview == nil && Capture.frame(window, "board-image") != nil, "Preview did not restore the card")
+        try await Capture.click(window, "board-carousel-next")
+        try require(state.current?.id == "tunnel" && Capture.frame(window, "board-image") == nil, "Right neighbor selected \(state.current?.id ?? "none"), image \(Capture.frame(window, "board-image") as Any), " +
+                    "key \(window.isKeyWindow), visible \(state.visible)")
+        try await Capture.click(window, "board-carousel-previous")
+        try require(state.current?.id == "polling", "Left neighbor did not reach center")
+        try await boardKey(window, 123)
+        try require(state.current?.id == "covers", "Left key skipped a card")
+        try await boardKey(window, 124)
+        try require(state.current?.id == "polling", "Right key skipped a card")
+        try await wheel(window, dy: -55)
+        try require(state.current?.id == "tunnel", "Vertical wheel did not advance")
+        try await wheel(window, dx: 55)
+        try require(state.current?.id == "polling", "Horizontal wheel did not go back: \(state.current?.id ?? "none")")
+        try await Capture.click(window, "board-env-filter")
+        try await wheel(window, dy: -55, expected: false)
+        try await boardKey(window, 53)
+        try require(state.current?.id == "polling", "A menu allowed scroll-through")
+        try await Capture.click(window, ["每日简报", "board-brief-enter"])
+        try require(state.current?.id == "covers", "Entry action should start at the first pending card")
+        try await Capture.click(window, "board-carousel-skip")
+        try require(state.current?.id == "polling" && state.cards.filter { $0.status == .unread }.last?.id == "covers",
+                    "Skip must move exactly one pending item to the back")
+        try await Capture.click(window, "board-carousel-decline")
+        try await boardText("保留现有交互", in: window)
+        try await boardKey(window, 124)
+        try require(state.current?.id == "polling", "An editor allowed navigation")
+        try await Capture.click(window, "board-editor-submit")
+        try require(state.current?.id == "tunnel" && !state.cards.contains { $0.id == "polling" }, "Decline did not advance")
+        try await Capture.click(window, ["board-memories", "board-restore-polling"])
+        try require(state.current?.id == "polling" && state.current?.status == .unread, "Restore did not reopen the discovery")
         model.navigate(.token)
         try await Capture.settle(window)
-        try files.discardOriginals()
+        try FileManager.default.removeItem(at: image)
         model.navigate(.board)
         try await Capture.settle(window)
-        try require(Capture.frame(window, key) == nil, "Returning to a deleted attachment reused a hidden image")
-        try await Capture.click(window, "board-close-tunnel")
+        try require(Capture.frame(window, "board-image") == nil, "Off-page image was cached after its file disappeared")
+        try await checkBoardFilters(state, window, date: date)
+        try await checkManyCards(model, window, date: date)
     }
 
-    private func checkBoardFilters(_ model: Workspace, _ window: NSWindow, date: Date,
-                                   snap: (String) throws -> Void) async throws {
-        let state = model.board
-        let names = BoardSample.environments + (1...32).map { "测试站 \($0)" }
-        state.snapshot = BoardSnapshot(pins: state.snapshot.entries.map(\.pin), runs: state.snapshot.runs,
-            latest: model.delivery.data.tasks.map(\.latest), seenWelcomeDay: state.snapshot.today,
-            configuredEnvironments: names, now: date)
-        try await Capture.settle(window)
-        try await Capture.click(window, "board-env-filter")
-        guard SelectSurface.current(in: window) != nil, let search = window.firstResponder as? NSTextView else {
-            throw Problem("Environment list must support search")
+    private func checkBoardHeader(_ window: NSWindow) throws {
+        let ids = ["board-mode", "board-dates", "board-env-filter", "board-memories", "board-schedule", "board-collect-trigger"]
+        var right = Theme.sidebarWidth
+        for id in ids {
+            let frame = try headerFrame(window, id)
+            try require(frame.minX >= right && frame.maxX <= window.frame.width && frame.minY >= 0 &&
+                        frame.maxY <= Theme.headerHeight, "\(id) outside the 44pt toolbar or overlapping: \(frame)")
+            right = frame.maxX
         }
-        search.insertText("Linlee", replacementRange: search.selectedRange())
+    }
+
+    private func checkBoardCard(_ window: NSWindow) throws {
+        let card = try headerFrame(window, "board-card")
+        let steps = try headerFrame(window, "board-steps")
+        let image = try headerFrame(window, "board-image")
+        let start = try headerFrame(window, "board-carousel-start")
+        let route = try headerFrame(window, "board-route")
+        let end = try headerFrame(window, "board-carousel-position")
+        let center = (window.frame.width + Theme.sidebarWidth) / 2
+        try require(abs(card.midX - center) <= 1 && abs(route.midX - center) <= 1 && card.contains(steps) &&
+                    card.contains(image) && !steps.intersects(image) && max(steps.maxY, image.maxY) < start.minY &&
+                    start.maxY < route.minY && route.maxY < end.minY && end.maxY < window.frame.height,
+                    "Card, steps, thumbnail or footer clipped: \(card) \(steps) \(image) \(start) \(route) \(end)")
+        let side = try headerFrame(window, "board-carousel-next")
+        try require(abs(side.height / card.height - 0.94) < 0.01 && side.minX > card.maxX, "Side card scale or gap: \(side)")
+    }
+
+    private func checkManyCards(_ model: Workspace, _ window: NSWindow, date: Date) async throws {
+        let state = model.board
+        let pins = (0..<64).map { i in
+            BoardPin(id: "many-\(i)", day: state.snapshot.today, environment: "示例站", kind: .perf,
+                     title: "并发导出时，门店需要等待上一批报表完成", proposal: "限制并发 → 复测下载",
+                     createdAt: date.addingTimeInterval(Double(i)))
+        }
+        state.snapshot = BoardSnapshot(pins: pins, runs: [], now: date)
+        model.navigate(.board, id: "pin:many-0")
         try await Capture.settle(window)
-        try snap("board-05-environment-search")
-        NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
+        func mounted(_ view: NSView) -> Int {
+            let name = view.identifier?.rawValue ?? ""
+            return (name == "board-card" || name.hasPrefix("board-side-") ? 1 : 0) +
+                view.subviews.reduce(0) { $0 + mounted($1) }
+        }
+        try require(Capture.frame(window, "board-dates") == nil && state.cards.count == 64, "Single-day history")
+        try await wheel(window, dx: 12, at: "board-carousel", phase: .began)
+        try await wheel(window, dx: 550, at: "board-carousel", phase: .changed)
+        let moving = mounted(window.contentView!)
+        try require(state.current?.id == "many-0" && (3...4).contains(moving), "Trackpad mounted \(moving) of 64 cards")
+        try await wheel(window, at: "board-carousel", phase: .ended)
+        try require(state.current?.id == "many-63", "Trackpad wrap lost the last card")
+        for _ in 0..<12 { NSApp.sendEvent(key("\u{f703}", code: 124, cmd: false, window)) }
         try await Capture.settle(window)
-        try require(state.environment == "Linlee 客户机" && state.canvasEntries.map(\.id) == ["tunnel"],
-                    "Search did not filter the canvas")
+        let count = mounted(window.contentView!)
+        try require(state.current?.id == "many-11" && count == 3, "Mounted \(count) cards for 64 entries")
+        model.showCommands()
+        try await Capture.settle(window)
+        try await boardKey(window, 123)
+        try require(state.current?.id == "many-11", "Command bar leaked an arrow event")
+        model.commands.close()
+    }
+
+    private func checkBoardFilters(_ state: BoardState, _ window: NSWindow, date: Date) async throws {
+        state.snapshot.configuredEnvironments += (1...12).map { "测试站 \($0)" }
+        try await Capture.settle(window)
         try await Capture.click(window, "board-env-filter")
-        NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
+        try await boardText("Linlee", in: window)
+        try await boardKey(window, 36)
+        try require(state.environment == "Linlee 客户机" && state.cards.map(\.id) == ["tunnel"], "Environment search")
+        try await Capture.click(window, "board-env-filter")
+        try await boardKey(window, 36)
+        try require(state.environment.isEmpty && state.cards.count == 6, "Environment reset failed")
+        try await Capture.click(window, "前一天")
+        state.snapshot.runs.insert(BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"],
+                                            windows: [], status: "failed"), at: 0)
         try await Capture.settle(window)
-        try require(state.environment.isEmpty && state.canvasEntries.count == 6, "All environments did not reset")
+        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
+                    "A failed inspection appeared healthy")
+        state.environment = "Linlee 客户机"
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-uninspected") != nil, "Inspection status leaked across environments")
+        state.environment = ""
+        state.selectDay(BoardClock.dayKey(date))
+    }
+
+    func waitForBoard(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while Capture.frame(window, name) == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try headerFrame(window, name)
+    }
+
+    func boardKey(_ window: NSWindow, _ code: UInt16) async throws {
+        let text: String = switch code {
+        case 123: "\u{f702}"
+        case 124: "\u{f703}"
+        case 36: "\r"
+        default: "\u{1b}"
+        }
+        NSApp.sendEvent(key(text, code: code, cmd: false, window))
+        try await Capture.settle(window)
+    }
+
+    func boardText(_ text: String, in window: NSWindow) async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !(window.firstResponder is NSTextView), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard let editor = window.firstResponder as? NSTextView else {
+            throw Problem("Missing board input for \(text), key \(window.isKeyWindow), menu \(SelectSurface.current(in: window) != nil)")
+        }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        try await Capture.settle(window)
+    }
+
+    func wheel(_ window: NSWindow, dx: Int32 = 0, dy: Int32 = 0, at id: String = "board-card",
+               phase: CGScrollPhase? = nil, expected: Bool = true) async throws {
+        func receiver(_ view: NSView) -> BoardWheelInput.Receiver? {
+            if let input = view as? BoardWheelInput.Receiver { return input }
+            for child in view.subviews { if let input = receiver(child) { return input } }
+            return nil
+        }
+        guard let input = receiver(window.contentView!),
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                  wheel1: dy, wheel2: dx, wheel3: 0) else { throw Problem("No mounted wheel receiver") }
+        wheel.timestamp = DispatchTime.now().uptimeNanoseconds
+        if let phase { wheel.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
+        guard let event = NSEvent(cgEvent: wheel) else { throw Problem("Invalid scroll event") }
+        let center = try Capture.center(window, id)
+        let point = input.convert(CGPoint(x: center.x, y: window.frame.height - center.y), from: nil)
+        try require(input.consume(event, at: point) == expected, "Wheel routing at \(id) failed: \(dx),\(dy) phase \(event.phase.rawValue), expected \(expected), " +
+                    "point \(point) in \(input.bounds), menu \(SelectSurface.current(in: window) != nil), key \(window.isKeyWindow)")
+        try await Capture.settle(window)
     }
 }

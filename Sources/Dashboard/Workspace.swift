@@ -29,7 +29,8 @@ import MenuPanel
     // The mounted sprite only needs enter/leave events, even when other pages switch rapidly.
     private(set) var agentPageVisible = false
 
-    init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
+    init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil,
+         actions: ConversationActions? = nil) {
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
         agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
@@ -44,7 +45,7 @@ import MenuPanel
         agent = AgentState(profile: profile, root: root, client: commands.client, preferences: self.preferences)
         board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
-                                 actions: profile == nil ? Scenes.inertConversations : .init())
+                                 actions: actions ?? (profile == nil ? Scenes.inertConversations : .init()))
         memory = MemoryState(live: profile != nil)
         agent.flight.activeCount = { [weak delivery] in delivery?.activeCount }
         agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
@@ -90,6 +91,7 @@ import MenuPanel
         if agentPageVisible != showAgent { agentPageVisible = showAgent }
         let pipeline = shown && page == .pipeline
         if delivery.visible != pipeline { delivery.visible = pipeline }
+        board.setVisible(shown && page == .board)
         guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory
@@ -97,7 +99,6 @@ import MenuPanel
             if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
         } else if shown { memory.readBadge() }
         delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
-        board.setVisible(shown && page == .board)
         if shown { board.refreshBadgeIfNeeded() }
         if pipeline { delivery.now = Date(); lastPipelineTick = delivery.now }
         if shown && page == .accounts { accounts.now = Date() }
@@ -132,6 +133,7 @@ import MenuPanel
             lastPipelineTick = now
             delivery.now = now
         }
+        if page == .board { board.refreshSchedule(ifChanged: true) }
         if page == .memory { memory.sample() }
         else { memory.readBadge() }
         if page == .accounts || !accounts.pending.isEmpty || now.timeIntervalSince(lastCheck) >= 15 {
@@ -173,6 +175,10 @@ import MenuPanel
             if delivery.preview != nil { delivery.dismissPreview() }
         }
         if page != target {
+            if page == .board {
+                board.closePanels()
+                delivery.launch = nil
+            }
             if page == .agent, !agent.floating {
                 agent.recorder.cancel()
                 agent.expanded = false
@@ -226,7 +232,7 @@ import MenuPanel
     }
 
     private var hasModal: Bool {
-        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil
+        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil || board.production != nil || board.preview != nil
     }
 
     func showCommands() {
@@ -270,6 +276,10 @@ import MenuPanel
     }
 
     func shortcut(_ event: NSEvent) -> Bool {
+        if page == .board, board.production != nil || board.preview != nil {
+            if event.keyCode == 53 { return board.escape() }
+            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
+        }
         if delivery.finishPrompt != nil {
             if event.keyCode == 53 { delivery.cancelFinish(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
@@ -319,12 +329,13 @@ import MenuPanel
             }
             return true
         }
-        if event.keyCode == 53 {
-            if page == .token && token.filtersOpen { token.filtersOpen = false; return true }
-        }
+        if event.keyCode == 53, page == .token, token.filtersOpen { token.filtersOpen = false; return true }
         if page == .board {
-            if board.tool == nil, (event.window?.firstResponder as? NSTextView)?.isFieldEditor == true { return false }
-            return board.shortcut(event)
+            if event.keyCode == 53 { return board.escape() }
+            guard flags.isEmpty, board.mode == .carousel, !board.inputBlocked, board.visible,
+                  !(event.window?.firstResponder is NSText), event.keyCode == 123 || event.keyCode == 124 else { return false }
+            board.step(event.keyCode == 123 ? -1 : 1)
+            return true
         }
         if page == .pipeline {
             let typing = event.window?.firstResponder is NSTextView

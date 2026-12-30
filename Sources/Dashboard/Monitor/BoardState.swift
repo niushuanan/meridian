@@ -4,22 +4,21 @@ import Instrument
 import WorkbenchCore
 
 @Observable @MainActor final class BoardState {
-    enum Tool { case collector, memories }
-    struct Review: Identifiable, Equatable {
-        let id: String
-        let slot: Int
-    }
+    enum Tool { case collector, memories, schedule }
+    enum Mode: Int { case brief, carousel }
+    enum Editor { case note, reason }
 
-    private let profile: URL?
-    private let ledger: BoardLedger?
+    let profile: URL?
+    let ledger: BoardLedger?
     private let factory: FactoryLedger?
-    private let dispatcher: BoardDispatcher?
+    private let scheduler: BoardSchedule?
+    private(set) var workspacePath: String
     @ObservationIgnored private var observers = [NSObjectProtocol]()
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var positionWrite: Task<Void, Never>?
     @ObservationIgnored private var requestedPin: String?
-    @ObservationIgnored private var visible = false
+    @ObservationIgnored private var scheduleStamp: FileStamp?
+    private(set) var visible = false
     private var initialBadge: Int?
     var snapshot: BoardSnapshot {
         didSet {
@@ -29,21 +28,33 @@ import WorkbenchCore
                 selectedDay = snapshot.today
             }
             let available = snapshot.configuredEnvironments
-            guard available != oldValue.configuredEnvironments else { return }
-            let kept = collectEnvs.filter(available.contains)
-            collectEnvs = kept.isEmpty ? available : kept
+            if available != oldValue.configuredEnvironments {
+                let kept = collectEnvs.filter(available.contains)
+                collectEnvs = kept.isEmpty ? available : kept
+            }
         }
     }
     var selectedDay: String?
     var environment = "" {
-        didSet {
-            if environment != oldValue { reviews.removeAll(); tool = nil }
-        }
+        didSet { if environment != oldValue { resetReview() } }
     }
     var tool: Tool?
-    private var wantsBrief = false
-    var briefOpen: Bool { wantsBrief && selectedDay == snapshot.today }
-    private(set) var reviews = [Review]()
+    var mode = Mode.carousel
+    var selection: String?
+    var position = 0
+    var deferred = [String]()
+    var editor: Editor?
+    var notes = [String: String]()
+    var reasons = [String: String]()
+    var routes = [String: BoardRoutePlan]()
+    var dossierOpen = false
+    var preview: WorkMedia?
+    var production: Request?
+    var pendingDispatches = [String: BoardPendingDispatch]()
+    var sending = false
+    var collecting = false
+    private(set) var schedule: BoardScheduleState?
+    private(set) var scheduleIssue = ""
     var notice = ""
     var noticeError = false
     var collectEnvs: [String]
@@ -54,8 +65,9 @@ import WorkbenchCore
         self.profile = profile
         ledger = root.map(BoardLedger.init)
         factory = root.map(FactoryLedger.init)
-        if let root, let profile { dispatcher = BoardDispatcher(profile: profile, root: root) }
-        else { dispatcher = nil }
+        scheduler = profile.map { BoardSchedule(profile: $0) }
+        workspacePath = profile.map { BoardDispatcher.configuredWorkspace(profile: $0) } ?? "Limix"
+        if profile == nil { schedule = BoardSample.schedule }
         let envs = profile.map { BoardDispatcher.configuredEnvironments(profile: $0) } ?? BoardSample.environments
         collectEnvs = envs
         selectedDay = BoardClock.dayKey(now)
@@ -67,24 +79,39 @@ import WorkbenchCore
         return n > 0 ? String(n) : ""
     }
 
-    var canvasEntries: [BoardPinEntry] {
-        snapshot.canvasEntries(day: selectedDay, environment: environment)
+    var scoped: [BoardPinEntry] {
+        snapshot.canvasEntries(day: selectedDay, environment: environment, includeDeclined: true)
     }
 
-    var briefEntries: [BoardPinEntry] {
-        snapshot.canvasEntries(day: snapshot.today, environment: environment)
+    // Move skipped discoveries behind the remaining work, keeping delivered cards reachable.
+    var cards: [BoardPinEntry] {
+        let entries = scoped
+        var pending = entries.filter { $0.status == .unread }
+        for id in deferred {
+            if let i = pending.firstIndex(where: { $0.id == id }) { pending.append(pending.remove(at: i)) }
+        }
+        return pending + entries.filter { $0.status != .declined && $0.status != .unread }
     }
+
+    var current: BoardPinEntry? {
+        let entries = cards
+        return entries.first { $0.id == selection } ?? entries.first
+    }
+
+    var briefOpen: Bool { mode == .brief && cards.first?.status == .unread }
 
     func setVisible(_ active: Bool) {
         guard visible != active else { return }
         visible = active
         guard active else { stop(); return }
+        if !notice.isEmpty { flash(notice, isError: noticeError) }
         guard let ledger, let factory else { return }
         observers = [ledger.observe { [weak self] in self?.reload() },
                      factory.observe { [weak self] in
                          guard let self, snapshot.entries.contains(where: { !$0.pin.linkedTaskID.isEmpty }) else { return }
                          reload()
                      }]
+        refreshSchedule()
         reload()
     }
 
@@ -92,12 +119,13 @@ import WorkbenchCore
         for token in observers { DistributedNotificationCenter.default().removeObserver(token) }
         observers.removeAll()
         refreshTask?.cancel()
+        refreshTask = nil
         noticeTask?.cancel()
         notice = ""
         visible = false
     }
 
-    // The sidebar needs a count, not the board bodies or the delivery history.
+    // The sidebar only needs a count while the board is hidden.
     func refreshBadgeIfNeeded() {
         guard !visible, refreshTask == nil, let ledger else { return }
         let start = snapshot.weekStart
@@ -107,30 +135,30 @@ import WorkbenchCore
         }
     }
 
-    private func reload() {
+    func reload() {
         guard visible, let ledger, let factory else { return }
         refreshTask?.cancel()
         let day = selectedDay ?? snapshot.today
         let memories = tool == .memories
         let requested = requestedPin
-        let profile = profile
-        let saving = positionWrite
         refreshTask = Task {
-            await saving?.value
-            guard !Task.isCancelled else { return }
             do {
                 let loaded = try await Self.read(ledger, factory, profile, day, memories, requested)
                 guard !Task.isCancelled else { return }
-                if selectedDay == snapshot.today { selectedDay = loaded.today }
+                if snapshot.today != loaded.today, selectedDay == snapshot.today {
+                    selectedDay = loaded.today
+                    resetReview()
+                }
                 initialBadge = nil
                 if snapshot != loaded { snapshot = loaded }
-                reviews.removeAll { review in !loaded.entries.contains { $0.id == review.id && $0.status != .declined } }
                 if let requested {
                     requestedPin = nil
                     if loaded.entries.contains(where: { $0.id == requested }) { openPin(requested) }
                     else { flash("找不到这条发现", isError: true) }
-                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, reviews.isEmpty {
-                    wantsBrief = true
+                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, selection == nil, !sending {
+                    showBrief()
+                } else if let selection, !sending, !cards.contains(where: { $0.id == selection }) {
+                    resetReview()
                 }
             } catch {
                 if !Task.isCancelled { flash(error.localizedDescription, isError: true) }
@@ -154,29 +182,68 @@ import WorkbenchCore
     }
 
     func showBrief() {
-        tool = nil
-        if selectedDay != snapshot.today { selectDay(snapshot.today) }
-        wantsBrief = true
-    }
-
-    func dismissBrief() {
-        wantsBrief = false
-        guard snapshot.shouldShowWelcome else { return }
+        closePanels()
+        selection = nil
+        let first = cards.first
+        mode = first == nil || first?.status == .unread ? .brief : .carousel
+        guard snapshot.shouldShowWelcome, selectedDay == snapshot.today else { return }
         snapshot.seenWelcomeDay = snapshot.today
         do { try ledger?.setMeta("welcomeSeenDay", value: snapshot.today) }
         catch { flash(error.localizedDescription, isError: true) }
+    }
+
+    func closePanels() {
+        tool = nil
+        editor = nil
+        production = nil
+        preview = nil
+        dossierOpen = false
+    }
+
+    private func resetReview() {
+        closePanels()
+        selection = nil
+        deferred.removeAll()
     }
 
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
         if tool == .memories { reload() }
         if tool == .collector { refreshTargets() }
+        if tool == .schedule { refreshSchedule() }
     }
 
-    private func refreshTargets() {
+    func refreshTargets() {
         guard let profile else { return }
         let names = BoardDispatcher.configuredEnvironments(profile: profile)
         if names != snapshot.configuredEnvironments { snapshot.configuredEnvironments = names }
+        workspacePath = BoardDispatcher.configuredWorkspace(profile: profile)
+    }
+
+    func refreshSchedule(ifChanged: Bool = false) {
+        guard let scheduler else { return }
+        let stamp = FileStamp(scheduler.file)
+        if ifChanged && stamp == scheduleStamp { return }
+        scheduleStamp = stamp
+        do {
+            schedule = try scheduler.read()
+            scheduleIssue = ""
+        } catch {
+            schedule = nil
+            scheduleIssue = error.localizedDescription
+        }
+    }
+
+    func saveSchedule(hour: Int, minute: Int) {
+        do {
+            if let scheduler {
+                schedule = try scheduler.updateTime(hour: hour, minute: minute)
+                scheduleStamp = FileStamp(scheduler.file)
+            } else {
+                schedule = schedule?.preview(hour: hour, minute: minute)
+            }
+            tool = nil
+        } catch { flash(error.localizedDescription, isError: true) }
     }
 
     func selectDay(_ day: String?) {
@@ -186,7 +253,7 @@ import WorkbenchCore
         guard day != selectedDay else { return }
         let wasOlder = selectedDay.map { $0 < snapshot.weekStart } ?? false
         selectedDay = day
-        reviews.removeAll()
+        resetReview()
         if wasOlder || (day ?? snapshot.today) < snapshot.weekStart { reload() }
     }
 
@@ -196,124 +263,22 @@ import WorkbenchCore
             reload()
             return
         }
-        tool = nil
-        if selectedDay != nil && selectedDay != entry.pin.day { selectedDay = entry.pin.day }
-        if reviews.contains(where: { $0.id == id }) { focus(id); return }
-        let slot = (0...reviews.count).first { slot in !reviews.contains { $0.slot == slot } } ?? reviews.count
-        reviews.append(Review(id: id, slot: slot))
+        if !environment.isEmpty && environment != entry.pin.environment { environment = "" }
+        if !scoped.contains(where: { $0.id == id }) { selectDay(entry.pin.day) }
+        closePanels()
+        if entry.status == .declined { toggle(.memories); return }
+        mode = .carousel
+        selection = id
     }
 
-    func focus(_ id: String) {
-        guard reviews.last?.id != id, let i = reviews.firstIndex(where: { $0.id == id }) else { return }
-        var ordered = reviews
-        let review = ordered.remove(at: i)
-        ordered.append(review)
-        reviews = ordered
-    }
-
-    func close(_ id: String) { reviews.removeAll { $0.id == id } }
-
-    func shortcut(_ event: NSEvent) -> Bool {
-        guard event.keyCode == 53 else { return false }
-        if tool != nil { tool = nil; return true }
-        if let top = reviews.last { close(top.id); return true }
-        return false
-    }
-
-    func movePin(_ id: String, to point: CGPoint) {
-        guard let i = snapshot.entries.firstIndex(where: { $0.id == id }) else { return }
-        var pin = snapshot.entries[i].pin
-        pin.posX = point.x
-        pin.posY = point.y
-        snapshot.entries[i].pin = pin
-        guard let ledger else { return }
-        refreshTask?.cancel()
-        let previous = positionWrite
-        positionWrite = Task {
-            await previous?.value
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try ledger.update(id) { $0.posX = point.x; $0.posY = point.y }
-                }.value
-            } catch { flash("位置未保存，" + error.localizedDescription, isError: true); reload() }
-        }
-    }
-
-    func execute(_ pin: BoardPin, note: String = "") {
-        guard reviews.last?.id == pin.id else { return }
-        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            if let dispatcher {
-                let receipt = try dispatcher.dispatchExecute(pin: pin, userNote: trimmed)
-                flash(receipt.summary)
-                reload()
-            } else if ledger == nil {
-                try update(pin.id) { $0.status = .active; $0.userNote = trimmed }
-                flash("已在样本中采纳")
-            }
-            close(pin.id)
-        } catch { flash(error.localizedDescription, isError: true) }
-    }
-
-    private func update(_ id: String, _ change: (inout BoardPin) -> Void) throws {
-        if let ledger { try ledger.update(id, mutate: change) }
-        if let i = snapshot.entries.firstIndex(where: { $0.id == id }) { change(&snapshot.entries[i].pin) }
-    }
-
-    func decline(_ pin: BoardPin, reason: String) {
-        guard reviews.last?.id == pin.id else { return }
-        do {
-            try update(pin.id) {
-                $0.status = .declined
-                $0.declinedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            close(pin.id)
-            flash("已加入「已避坑」")
-        } catch { flash(error.localizedDescription, isError: true) }
-    }
-
-    func restore(_ pin: BoardPin) {
-        let today = snapshot.today
-        do {
-            try update(pin.id) { $0.status = .unread; $0.declinedReason = ""; $0.day = today }
-            if environment != pin.environment { environment = "" }
-            selectDay(today)
-            flash("已放回今日画布")
-        } catch { flash(error.localizedDescription, isError: true) }
-    }
-
-    func triggerCollect() {
-        refreshTargets()
-        var windows = collectWindows
-        let custom = customWindow.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !custom.isEmpty { windows.append(custom) }
-        guard !snapshot.configuredEnvironments.isEmpty else {
-            flash("请先在监控配置中启用采集环境", isError: true)
-            return
-        }
-        guard !collectEnvs.isEmpty, !windows.isEmpty else {
-            flash("请至少选择一个环境和一个时段", isError: true)
-            return
-        }
-        do {
-            if let dispatcher {
-                _ = try dispatcher.dispatchCollect(environments: collectEnvs, windows: windows)
-                reload()
-            } else if ledger == nil {
-                let run = BoardRun(id: "sample-run", day: snapshot.today, environments: collectEnvs, windows: windows)
-                snapshot.runs.insert(run, at: 0)
-            }
-            tool = nil
-        } catch { flash(error.localizedDescription, isError: true) }
-    }
-
-    private func flash(_ text: String, isError: Bool = false) {
+    func flash(_ text: String, isError: Bool = false) {
         notice = text
         noticeError = isError
         noticeTask?.cancel()
+        guard visible else { return }
         noticeTask = Task {
-            try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled { notice = "" }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            notice = ""
         }
     }
 }

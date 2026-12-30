@@ -6,11 +6,13 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
     package var pin: BoardPin
     package var progress: Int?
     package var workState: WorkState?
-    package var status: BoardPinStatus { workState == .done ? .done : pin.status }
+    package var status: BoardPinStatus { pin.reviewStatus(workState) }
 
     package var deliveryLabel: String? {
-        guard !pin.linkedTaskID.isEmpty, status == .active || status == .done else { return nil }
-        if status == .done { return "已完成" }
+        guard !pin.linkedTaskID.isEmpty else { return nil }
+        if status == .verifying { return "已合入 · 待复检" }
+        if status == .done { return status.label }
+        guard status == .active else { return nil }
         if let workState, workState != .working { return workState.label }
         return progress.map { "处理中 \($0)%" } ?? "处理中"
     }
@@ -56,7 +58,7 @@ package struct BoardSnapshot: Equatable, Sendable {
         self.runs = runs
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
-        // Updating a position changes the ledger timestamp, never the layout order.
+        // Delivery updates must not reorder a review in progress.
         entries = pins.sorted {
             if $0.day != $1.day { return $0.day > $1.day }
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
@@ -102,10 +104,18 @@ package struct BoardSnapshot: Equatable, Sendable {
         return date >= weekStart && date <= today
     }
 
-    package func canvasEntries(day: String?, environment: String) -> [BoardPinEntry] {
+    package func verifiedCount(day: String?, environment: String) -> Int {
+        entries.count { entry in
+            let pin = entry.pin
+            return pin.status == .done && (environment.isEmpty || pin.environment == environment)
+                && includes(pin.verifiedDay.isEmpty ? pin.day : pin.verifiedDay, day: day)
+        }
+    }
+
+    package func canvasEntries(day: String?, environment: String, includeDeclined: Bool = false) -> [BoardPinEntry] {
         entries.filter { entry in
             let pin = entry.pin
-            return entry.status != .declined && (environment.isEmpty || pin.environment == environment)
+            return (includeDeclined || entry.status != .declined) && (environment.isEmpty || pin.environment == environment)
                 && includes(pin.day, day: day)
         }
     }
