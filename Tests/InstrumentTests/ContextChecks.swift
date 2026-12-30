@@ -39,6 +39,11 @@ extension Core {
         equal(turns.last?["text"], "已修复 〔已隐藏〕")
         equal(try probe.messages(client: "codex", conversationId: sample.codex, lastN: 1).compactMap { $0["text"] },
               ["调低 延时", "已调整"])
+        try sample.database(".codex/thread_history_1.sqlite", """
+            INSERT INTO thread_items VALUES('init','userMessage',1,'{"content":[{"text":"核对周报口径"}]}');
+            """)
+        let refreshed = await ContextSnapshot.capture(profile: sample.profile)
+        equal(refreshed.candidates.first { $0.conversationId == "init" }?.summaryText, "核对周报口径")
         print("PASS Router · desktop snapshots, active handoff, reverse transcripts, indexed search and local target checks")
     }
 }

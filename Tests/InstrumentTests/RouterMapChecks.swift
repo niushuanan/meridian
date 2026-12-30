@@ -62,7 +62,8 @@ extension Core {
         try map.save(record, replacing: nil)
         let contents = try map.read(scope)
         equal(contents.records[target.key], record)
-        for query in ["盘点", "quick", "router", "mono", "ickRou", "供应链"] {
+        equal(RouterTerms.substrings("库存盘点", words: ["库存", "盘点"]), ["库存盘点"])
+        for query in ["盘点", "存盘点", "quick", "router", "mono", "ickRou", "供应链"] {
             equal(try map.matches(query, candidates: [target], limit: 3).first?.key, target.key)
         }
         let next = SummaryRecord(target, alias: target.alias, summary: update, cursor: SummaryCursor(ordinal: 7))

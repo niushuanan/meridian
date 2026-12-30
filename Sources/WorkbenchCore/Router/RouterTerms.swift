@@ -15,6 +15,18 @@ enum RouterTerms {
         return result
     }
 
+    // A Han phrase may consist entirely of one- or two-character words. Keep the contiguous phrase for trigrams.
+    static func substrings(_ text: String, words: [String]) -> [String] {
+        var parts = words.filter { $0.count >= 3 }
+        for run in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "_" })
+            where run.count >= 3 && run.count <= 64 {
+            let part = run.lowercased()
+            if !parts.contains(part) { parts.append(part) }
+            if parts.count >= 96 { break }
+        }
+        return parts
+    }
+
     static func split(_ text: String) -> [String] {
         var result = [String]()
         func include(_ part: String) {

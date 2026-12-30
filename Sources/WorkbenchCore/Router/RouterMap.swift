@@ -60,8 +60,9 @@ struct RouterMap: Sendable {
     }
 
     func matches(_ query: String, candidates: [RouterCandidate], limit: Int) throws -> [RouterCandidate] {
+        guard file.exists else { return [] }
         let parts = RouterTerms.split(query)
-        guard !parts.isEmpty, file.exists else { return [] }
+        guard !parts.isEmpty else { return [] }
         var index = [String: RouterCandidate]()
         for candidate in candidates where !candidate.isNew { index[candidate.key] = candidate }
         return try Database.readSQLite(.file(file)) { db in
@@ -83,7 +84,7 @@ struct RouterMap: Sendable {
                 }
             }
             try rank("room_words", parts, 1)
-            try rank("room_parts", parts.filter { $0.count >= 3 }, 0.8)
+            try rank("room_parts", RouterTerms.substrings(query, words: parts), 0.8)
             let now = Date()
             let ranked = scores.compactMap { key, score -> (RouterCandidate, Double)? in
                 guard let item = index[key] else { return nil }

@@ -3,8 +3,8 @@ import Instrument
 
 package struct RouterCandidate: Equatable, Sendable {
     package let client: WorkClient
-    package let folderPath, projectId, conversationId, lastUserQuestion: String
-    package internal(set) var meridianTaskId: String
+    package let folderPath, projectId, conversationId: String
+    package internal(set) var lastUserQuestion, meridianTaskId: String
     package let updatedAt: Date
     package let title: String
     package internal(set) var alias = ""

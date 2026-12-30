@@ -34,7 +34,7 @@ package struct ContextProbe: Sendable {
     }
 
     struct Hit: Sendable {
-        let candidate: RouterCandidate
+        var candidate: RouterCandidate
         var snippet = ""
         var rollout = ""
     }
@@ -44,6 +44,26 @@ package struct ContextProbe: Sendable {
         case .antigravity: antigravity(request, scope)
         case .codex: codex(request, scope)
         default: []
+        }
+    }
+
+    // An initialization prompt can remain the thread title even after the user starts real work.
+    // Only consult transcripts for missing labels, after applying both client and directory filters.
+    func labeled(_ hits: [Hit]) -> [Hit] {
+        func missing(_ hit: Hit) -> Bool { !hit.candidate.isNew && hit.candidate.lastUserQuestion.isEmpty }
+        guard hits.contains(where: missing) else { return hits }
+        return withHistory { history in
+            hits.compactMap { hit in
+                guard missing(hit) else { return hit }
+                let item = hit.candidate
+                let turns = item.client == .codex
+                    ? transcript.codex(item.conversationId, path: hit.rollout, db: history)
+                    : transcript.antigravity(item.conversationId)
+                guard let question = turns.first?["text"] else { return nil }
+                var entry = hit
+                entry.candidate.lastUserQuestion = question
+                return entry
+            }
         }
     }
 
@@ -173,7 +193,7 @@ private extension ContextProbe {
                         seen[id] = true
                         let title = ContextTranscript.title(row.text(3))
                         let question = request.catalogOnly ? title : transcript.antigravity(id).first?["text"] ?? title
-                        guard !question.isEmpty else { return }
+                        guard request.catalogOnly || !question.isEmpty else { return }
                         let candidate = RouterCandidate(client: .antigravity, folderPath: path, projectId: row.text(1),
                                                         conversationId: id, lastUserQuestion: question,
                                                         updatedAt: Date(timeIntervalSince1970: Double(row.number(4)) / 1000), title: title)
@@ -232,7 +252,7 @@ private extension ContextProbe {
                     let title = ContextTranscript.title(row.text(3))
                     let label = title.isEmpty ? ContextTranscript.title(row.text(5)) : title
                     let question = request.catalogOnly ? label : transcript.codex(id, path: file, db: history).first?["text"] ?? label
-                    guard !question.isEmpty else { return }
+                    guard request.catalogOnly || !question.isEmpty else { return }
                     let candidate = RouterCandidate(client: .codex, folderPath: path, projectId: project?.id ?? "",
                                                     conversationId: id, lastUserQuestion: question,
                                                     updatedAt: Date(timeIntervalSince1970: Double(row.number(1)) / 1000), title: title)

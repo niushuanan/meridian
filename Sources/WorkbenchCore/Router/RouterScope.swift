@@ -100,7 +100,7 @@ struct RouterCatalog: Sendable {
         let all = RouterScope.clients.flatMap { source.rows($0, .index) }
         let scope = RouterScope.discover(all.map(\.candidate), profile: profile, saved: try RouterScope.read(profile))
         self.scope = scope
-        hits = all.filter { scope.allows($0.candidate.client, $0.candidate.folderPath) }
+        hits = source.labeled(all.filter { scope.allows($0.candidate.client, $0.candidate.folderPath) })
     }
 
     func contains(_ source: WorkSource) -> Bool {
