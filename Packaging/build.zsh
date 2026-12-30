@@ -76,16 +76,29 @@ function link_program {
     $linker -emit-executable -module-name "$module" -Xlinker -no_exported_symbols \
         -Xlinker -alias -Xlinker "_${module}_main" -Xlinker _main $objects "$@" "$library" -o "$output"
 }
-target_objects Instrument
-$linker -emit-library -module-name Instrument -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libInstrument.dylib \
+# Export the symbols referenced by the other targets. Keep Swift metadata and protocol conformances intact.
+function library_objects {
+    local module=$1
+    shift
+    local -x LC_ALL=C
+    target_objects "$@"
+    xcrun nm --quiet -ju $objects | sort -u > "$stage/imports"
+    target_objects "$module"
+    xcrun nm --quiet -gjU $objects | sort -u | comm -12 - "$stage/imports" | grep '^_' > "$stage/exports"
+}
+visibility=(-Xlinker -exported_symbols_list -Xlinker "$stage/exports")
+library_objects Instrument Resident MenuPanel WorkbenchCore MeridianCLI Dashboard
+$linker -emit-library $visibility -module-name Instrument -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libInstrument.dylib \
     $objects -o "$library"
 target_objects Resident MenuPanel
 link_program Resident "$resident"
 # On a case-insensitive volume the lower-case entry already points to the host.
 if [[ -e "$cli" ]]; then cli="$app/Contents/Helpers/meridian"; fi
-target_objects WorkbenchCore
-$linker -emit-library -module-name WorkbenchCore -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libWorkbenchCore.dylib \
+library_objects WorkbenchCore MeridianCLI Dashboard
+$linker -emit-library $visibility -module-name WorkbenchCore -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libWorkbenchCore.dylib \
     $objects "$library" -o "$core"
+unlink "$stage/imports"
+unlink "$stage/exports"
 target_objects MeridianCLI
 link_program MeridianCLI "$cli" "$core"
 target_objects Dashboard MenuPanel
@@ -95,8 +108,7 @@ link_program Dashboard "$dashboard" "$core" -Xlinker -sectcreate -Xlinker __TEXT
 mkdir -p "$resources/Router" "$resources/Skills/meridian/references"
 install -m 644 Packaging/Router/presets.json "$resources/Router/"
 install -m 644 Packaging/Skills/meridian/SKILL.md "$resources/Skills/meridian/"
-install -m 644 Packaging/Skills/meridian/references/account-switching.md "$resources/Skills/meridian/references/"
-install -m 644 Packaging/Skills/meridian/references/monitor-board.md "$resources/Skills/meridian/references/"
+install -m 644 Packaging/Skills/meridian/references/{account-switching,monitor-board,configure}.md "$resources/Skills/meridian/references/"
 install -m 644 Packaging/Skills/AGENTS_SNIPPET.md "$resources/Skills/"
 install -m 644 Packaging/App.plist "$app/Contents/Info.plist"
 install -m 644 Packaging/LobeHub-LICENSE.txt "$app/Contents/Resources/LobeHub-LICENSE.txt"

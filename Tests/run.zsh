@@ -34,10 +34,16 @@ fi
 skill=Packaging/Skills/meridian/SKILL.md
 switchRef=Packaging/Skills/meridian/references/account-switching.md
 boardRef=Packaging/Skills/meridian/references/monitor-board.md
+configRef=Packaging/Skills/meridian/references/configure.md
 templates=(Packaging/Skills/**/SKILL.md)
-(( $#templates == 1 && $(wc -l < "$skill") <= 35 && $(wc -l < Packaging/Skills/AGENTS_SNIPPET.md) <= 3 )) && [[ -f "$switchRef" && -f "$boardRef" ]]
-for rule in 'meridian work update' 'data.id' '--id' '--stage' '8–22' '--state needs_you' '--state working' '用户本人' '--ask' 'meridian work done' '--media' 'meridian token' 'accounts policy' 'meridian memory' 'references/account-switching.md' 'references/monitor-board.md'; do /usr/bin/grep -qF -- "$rule" "$skill"; done
+for script in Packaging/{build,install-cli}.zsh Tests/BundleChecks.zsh; do zsh -fn "$script"; done
+/usr/bin/awk '/config init --json/ { init=NR } /skill install --target all --json/ { sync=NR }
+    END { exit !(init && init < sync) }' Packaging/install-cli.zsh
+(( $#templates == 1 && $(wc -l < "$skill") <= 35 && $(wc -l < Packaging/Skills/AGENTS_SNIPPET.md) <= 3 ))
+[[ -f "$switchRef" && -f "$boardRef" && -f "$configRef" ]]
+for rule in 'meridian work update' 'data.id' '--id' '--stage' '8–22' '--state needs_you' '--state working' '用户本人' '--ask' 'meridian work done' '--media' 'meridian token' 'accounts policy' 'meridian memory' 'references/account-switching.md' 'references/monitor-board.md' 'references/configure.md' 'meridian config show --for'; do /usr/bin/grep -qF -- "$rule" "$skill"; done
 for rule in 'meridian accounts policy' 'meridian accounts list' 'meridian accounts refresh' 'meridian accounts switch' 'lastSwitch' 'alreadyActive'; do /usr/bin/grep -qF -- "$rule" "$switchRef"; done
+for rule in 'meridian config init' 'meridian config detect' 'meridian config apply' '--if-revision' 'meridian skill check'; do /usr/bin/grep -qF -- "$rule" "$configRef"; done
 for rule in 'meridian board memories' 'meridian board add' '--origin' 'meridian board run-finish'; do /usr/bin/grep -qF -- "$rule" "$boardRef"; done
 if /usr/bin/grep -nE 'meridian_quota_recover\.py|accounts auto-switch' "$skill" "$switchRef"; then exit 1; fi
 (( $(wc -l < Sources/Resident/ResidentApp.swift) <= 330 ))
