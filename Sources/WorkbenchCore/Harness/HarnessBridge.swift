@@ -90,12 +90,13 @@ package actor HarnessBridge {
             sessions[key] = entry
         }
         var session = HarnessSession(key, [])
-        let name = value.model.isEmpty ? value.name : value.model
+        let name = value.supportsModel ? value.model : ""
         session.model = HarnessModel(id: name, provider: value.name, model: name)
-        session.models = [session.model]
-        session.mode = "default"
-        session.effort = value.effort
-        session.efforts = value.effort.isEmpty ? [] : [value.effort]
+        if !name.isEmpty { session.models = [session.model] }
+        if value.supportsEffort, !value.effort.isEmpty {
+            session.effort = value.effort
+            session.efforts = [value.effort]
+        }
         return session
     }
 
@@ -125,7 +126,12 @@ package actor HarnessBridge {
         guard audio == nil else { throw Problem("这个基座只接受文字，请改用文字输入或支持语音的基座。") }
         guard entry.request == nil else { throw Problem("此会话正在执行任务。") }
         let messages = entry.messages + [["role": "user", "content": text]]
-        let request = Task { try await entry.provider.respond(messages: messages, installation: installation) }
+        let policy: AgentAccess = switch entry.purpose {
+        case .interactive: access
+        case .route: .routerOnly
+        case .polish, .summarize: .noTools
+        }
+        let request = Task { try await entry.provider.respond(messages: messages, installation: installation, access: policy) }
         sessions[id]?.request = request
         let deadline = timeout.map { duration in Task { try await Task.sleep(for: duration); request.cancel() } }
         defer { deadline?.cancel(); sessions[id]?.request = nil }

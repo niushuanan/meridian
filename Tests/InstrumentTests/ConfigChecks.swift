@@ -134,8 +134,11 @@ extension Core {
         equal(try RuntimeProvider.reply(Data(#"{"choices":[{"message":{"content":"完成"}}]}"#.utf8)), "完成")
         let harness = HarnessBridge(home: store.profile)
         let session = try await harness.open(purpose: .polish)
+        equal(session.models.isEmpty && session.efforts.isEmpty, true)
+        equal(config.runtime.provider(for: .polish)?.accessOptions, [])
         equal(try await harness.prompt(session.id, "核对两次"), "核对两次")
         await harness.shutdown()
+        try await checkCLIArguments(store)
         let routes = try BoardRouting(profile: store.profile).options()
         equal(routes.first?.plan.agentID, "writer")
         let candidate = RouterCandidate(client: WorkClient(rawValue: "writer"), folderPath: store.profile.path)
@@ -177,6 +180,29 @@ extension Core {
         equal(receipt.mode, "app-server")
         equal(receipt.conversationID, thread)
         equal(try FactoryLedger(root: store.root).latest(for: [receipt.taskID]).first?.client.rawValue, "audit")
+    }
+
+    private func checkCLIArguments(_ store: ConfigStore) async throws {
+        let bin = store.profile.appending(path: ".local/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["claude", "codex"] {
+            let executable = bin.appending(path: name)
+            try Data("#!/bin/sh\nprintf '%s\\n' \"$@\"\ncat".utf8).write(to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+            let command = name == "claude" ? [name, "-p"] : [name, "exec", "-"]
+            try store.update {
+                $0.runtime.providers.append(.init(id: name, name: name, driver: .cli, command: command, model: "sample", effort: "high"))
+            }
+            let client = HarnessBridge(home: store.profile, provider: name)
+            let session = try await client.open()
+            let answer = try await client.prompt(session.id, "正文", access: .verify)
+            let flags = name == "claude" ? "--permission-mode\nplan" : "--sandbox\nread-only"
+            equal(answer.contains(flags) && answer.contains("--model\nsample\n--effort\nhigh") && answer.hasSuffix("正文"), true)
+            let polish = try await client.open(purpose: .polish)
+            let text = try await client.prompt(polish.id, "润色", access: .full)
+            equal(text.contains(name == "claude" ? "--tools\n\n" : "--sandbox\nread-only"), true)
+            await client.shutdown()
+        }
     }
 
     private func checkMigration(_ profile: URL) throws {

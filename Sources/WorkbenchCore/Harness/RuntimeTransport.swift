@@ -3,6 +3,52 @@ import Instrument
 import Security
 
 extension RuntimeProvider {
+    private var cliAdapter: AgentProfile.Adapter? {
+        guard driver == .cli, let program = command.first else { return nil }
+        switch (program as NSString).lastPathComponent {
+        case "codex": return .codex
+        case "claude": return .claudeCode
+        case "opencode": return .openCode
+        default: return nil
+        }
+    }
+
+    package var supportsModel: Bool { driver != .cli || cliAdapter != nil }
+    var supportsEffort: Bool { supportsModel && cliAdapter != .openCode }
+    package var accessOptions: [AgentAccess] {
+        if driver == .acp { return AgentAccess.interactive }
+        // A one-shot CLI has no interactive approval channel.
+        return cliAdapter == nil ? [] : [.verify, .full]
+    }
+
+    func invocation(_ access: AgentAccess) -> [String] {
+        guard let adapter = cliAdapter else { return command }
+        var args = command
+        let stdin = args.last == "-"
+        if stdin { args.removeLast() }
+        switch adapter {
+        case .codex:
+            if args.count == 1 { args.append("exec") }
+            args += ["--skip-git-repo-check", "--sandbox", access == .full ? "danger-full-access" : "read-only"]
+            if access == .noTools || access == .routerOnly {
+                args += ["--ignore-user-config", "--web-search", "disabled", "--no-subagents"]
+            }
+        case .claudeCode:
+            if !args.contains("-p") && !args.contains("--print") { args.append("-p") }
+            let mode = access == .full ? "bypassPermissions" : access == .confirm ? "default" : "plan"
+            args += ["--permission-mode", mode]
+            if access == .noTools || access == .routerOnly { args += ["--strict-mcp-config", "--tools", ""] }
+        case .openCode:
+            if args.count == 1 { args.append("run") }
+            args += access == .full ? ["--auto"] : ["--agent", "plan"]
+        default: break
+        }
+        if !model.isEmpty { args += ["--model", model] }
+        if supportsEffort && !effort.isEmpty { args += ["--effort", effort] }
+        if stdin { args.append("-") }
+        return args
+    }
+
     private var credential: String? {
         apiKeyEnv.isEmpty ? nil : ProcessInfo.processInfo.environment[apiKeyEnv]
     }
@@ -56,10 +102,10 @@ extension RuntimeProvider {
         return request
     }
 
-    func respond(messages: [[String: String]], installation: HarnessInstallation) async throws -> String {
+    func respond(messages: [[String: String]], installation: HarnessInstallation, access: AgentAccess) async throws -> String {
         if driver == .cli {
             let input = messages.map { $0["content"] ?? "" }.joined(separator: "\n\n")
-            let data = try await LocalCommand.run(command, input: Data(input.utf8), profile: installation.profile,
+            let data = try await LocalCommand.run(invocation(access), input: Data(input.utf8), profile: installation.profile,
                                                   directory: installation.workspace)
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -92,7 +138,7 @@ enum LocalCommand {
         task.standardOutput = output
         task.standardError = FileHandle.nullDevice
         try Task.checkCancellation()
-        try task.run()
+        let status = try task.runTrackingExit()
         return try await withTaskCancellationHandler {
             let writer = source.fileHandleForWriting
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -102,13 +148,12 @@ enum LocalCommand {
             }
             let data: Data = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    task.waitUntilExit()
-                    continuation.resume(returning: data)
+                    continuation.resume(returning: output.fileHandleForReading.readDataToEndOfFile())
                 }
             }
+            guard let code = await status.first(where: { _ in true }) else { throw CancellationError() }
             try Task.checkCancellation()
-            guard task.terminationStatus == 0 else { throw Problem("本地命令执行失败，退出码 \(task.terminationStatus)。") }
+            guard code == 0 else { throw Problem("本地命令执行失败，退出码 \(code)。") }
             return data
         } onCancel: {
             if task.isRunning { task.terminate() }

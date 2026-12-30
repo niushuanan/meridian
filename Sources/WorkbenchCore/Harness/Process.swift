@@ -1,6 +1,19 @@
 import Foundation
 import Instrument
 
+extension Process {
+    // Register before launch so even an immediate exit is buffered until the caller has drained stdout.
+    func runTrackingExit() throws -> AsyncStream<Int32> {
+        let (status, exit) = AsyncStream<Int32>.makeStream()
+        terminationHandler = { child in
+            exit.yield(child.terminationStatus)
+            exit.finish()
+        }
+        try run()
+        return status
+    }
+}
+
 struct HarnessInstallation: Sendable {
     let profile: URL
     let cli: URL
@@ -23,6 +36,7 @@ final class HarnessProcess: Sendable {
     let task = Process()
     private let input = Pipe()
     let frames: AsyncStream<Data>
+    let exitStatus: AsyncStream<Int32>
     var pid: pid_t { task.processIdentifier }
 
     init(_ install: HarnessInstallation, provider: RuntimeProvider) throws {
@@ -42,7 +56,7 @@ final class HarnessProcess: Sendable {
         task.standardInput = input
         task.standardOutput = output
         task.standardError = FileHandle.nullDevice
-        try task.run()
+        exitStatus = try task.runTrackingExit()
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         DispatchQueue.global(qos: .utility).async {
             let pipe = output.fileHandleForReading

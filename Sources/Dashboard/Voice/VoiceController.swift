@@ -54,7 +54,7 @@ import WorkbenchCore
         finishing = nil
     }
 
-    // Request speech permission only if online dictation failed. Intermediate hypotheses stay private.
+    // Text-only providers and failed audio requests share one on-device transcription path.
     static func offline(_ audio: VoiceAudio, words: [String]) async -> String {
         guard !Task.isCancelled, await VoiceAccess.speech(), !Task.isCancelled,
               let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),

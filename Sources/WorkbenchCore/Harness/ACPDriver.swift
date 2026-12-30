@@ -80,9 +80,7 @@ actor ACPDriver {
         for id in turns.keys { cancel(id) }
         for id in sessions.keys { endSession(id) }
         disconnect(CancellationError())
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async { process.task.waitUntilExit(); done.resume() }
-        }
+        _ = await process.exitStatus.first { _ in true }
     }
 
     private func scheduleIdle() {

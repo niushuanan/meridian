@@ -37,6 +37,7 @@ private struct FlowArrow: View {
 
 struct RuntimeBranchDiagram: View {
     let logo: BrandLogos?
+    let agentName: String
 
     var body: some View {
         VStack(spacing: 6) {
@@ -60,7 +61,7 @@ struct RuntimeBranchDiagram: View {
             .frame(height: 26).accessibilityHidden(true)
             HStack(spacing: 0) {
                 Text("⌘K 问答").frame(maxWidth: .infinity)
-                Text("Super Agent").frame(maxWidth: .infinity)
+                Text(agentName).lineLimit(1).frame(maxWidth: .infinity)
                 Text("监控画板").frame(maxWidth: .infinity)
             }.ui(13, .medium)
         }

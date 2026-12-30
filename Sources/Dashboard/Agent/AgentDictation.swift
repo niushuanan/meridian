@@ -76,20 +76,34 @@ extension AgentState {
         let before = prompt, priorSpoken = spoken
         let prefix = appended("")
         clearSuggestion()
-        if !pinned { locate(prompt, .request(audio)) }
+        let purposes: [RuntimePurpose] = pinned ? [.polish] : [.polish, .route]
+        let needsText = purposes.contains { (runtime.provider(for: $0)?.driver ?? .acp) != .acp }
+        if !pinned && !needsText { locate(prompt, .request(audio)) }
         let source = beginSnapshot()
         polishing = Task {
             let snapshot = await source.value
             guard !Task.isCancelled else { return }
-            var result = await router?.polish("", snapshot: snapshot, audio: audio) { [weak self] text in
+            let transcript = needsText ? await offline(audio, snapshot.contextualStrings) : ""
+            guard !Task.isCancelled else { return }
+            if needsText && transcript.isEmpty {
+                routeBusy = false
+                stopPolishing()
+                issue = "本机未能转写语音，请检查语音识别权限或直接输入。"
+                focusRequested = true
+                return
+            }
+            if needsText && !pinned { locate(prefix + transcript, .request(nil)) }
+            var result = await router?.polish(transcript, snapshot: snapshot, audio: needsText ? nil : audio) { [weak self] text in
                 guard let self, polishing != nil, !Task.isCancelled else { return }
                 if !streaming { pose = .bubblePop(.prompt) }
                 streaming = true
                 prompt = prefix + text
                 spoken = prompt
+            } onFailure: { [weak self] reason in
+                if needsText && !Task.isCancelled { self?.issue = "已保留转写原文。润色失败，\(reason)" }
             } ?? ""
             guard !Task.isCancelled else { return }
-            if result.isEmpty {
+            if result.isEmpty && !needsText {
                 result = await offline(audio, snapshot.contextualStrings)
                 guard !Task.isCancelled else { return }
             }

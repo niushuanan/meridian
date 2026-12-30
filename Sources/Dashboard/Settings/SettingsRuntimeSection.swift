@@ -27,7 +27,8 @@ struct SettingsRuntimeSection: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) })
+            RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) },
+                                 agentName: config.value.agentDisplayName ?? Page.agent.title)
                 .padding(.vertical, 14).frame(maxWidth: .infinity).insetWell()
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 8) {
                 ForEach(providers) { provider in
@@ -74,6 +75,8 @@ struct SettingsRuntimeSection: View {
 
     private func editor(_ draft: Binding<RuntimeProvider>) -> some View {
         let provider = draft.wrappedValue
+        var configured = provider
+        configured.command = (try? SettingsCommand.parse(command)) ?? []
         let drivers: [RuntimeProvider.Driver] = [.acp, .cli, .api]
         let saved = runtime.providers.contains(provider) && SettingsCommand.format(provider.command) == command
         return VStack(spacing: 10) {
@@ -84,8 +87,10 @@ struct SettingsRuntimeSection: View {
                 if provider.id == "custom" {
                     WorkbenchTextField("基座名称", text: draft.name, icon: nil)
                 }
-                Text("默认模型").ui(13)
-                WorkbenchTextField("模型名称", text: draft.model, icon: nil).controlID("runtime-model")
+                if configured.supportsModel {
+                    Text("默认模型").ui(13)
+                    WorkbenchTextField("模型名称", text: draft.model, icon: nil).controlID("runtime-model")
+                } else { Spacer() }
             }
             if provider.driver == .api {
                 HStack {

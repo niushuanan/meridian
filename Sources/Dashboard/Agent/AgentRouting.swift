@@ -50,11 +50,11 @@ extension AgentState {
         let old = routing.agents
         let refreshScope = old.map(\.id) != agents.map(\.id) || old.map(\.adapter) != agents.map(\.adapter)
             || workspaces != config.workspaces || routingConfig.contextSources != config.routing.contextSources
-        let provider = config.runtime.provider(for: .route)
-        let reroute = refreshScope || routingConfig.defaultAgentID != config.routing.defaultAgentID || routeProvider != provider
+        let reroute = refreshScope || routingConfig.defaultAgentID != config.routing.defaultAgentID ||
+            runtime.provider(for: .route) != config.runtime.provider(for: .route)
         workspaces = config.workspaces
         routingConfig = config.routing
-        routeProvider = provider
+        runtime = config.runtime
         routing.configure(config, refresh: refreshScope)
         if presets != config.routing.presets {
             presets = config.routing.presets
@@ -156,7 +156,9 @@ extension AgentState {
                 reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets)
+            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets) { [weak self] reason in
+                if case .request(nil) = input, !Task.isCancelled { self?.issue = "路由失败，请手动选择目标。\(reason)" }
+            }
             guard !Task.isCancelled, !pinned else { return }
             if case .edit = input, expanded { return }
             guard audio != nil else { suggest(plan); return }

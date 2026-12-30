@@ -90,6 +90,7 @@ import MenuPanel
             loading = false
             ready = false
             provider = next
+            access = next?.driver == .acp ? .confirm : .verify
         }
         guard visible, client != nil, next != nil, opening == nil else { return }
         Task {

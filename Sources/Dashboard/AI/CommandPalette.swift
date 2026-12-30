@@ -52,7 +52,7 @@ struct CommandPalette: View {
                 if let brand = BrandLogos.provider(state.ready ? state.option.provider : state.providerName) {
                     BrandSymbol(brand: brand).frame(width: 16, height: 16)
                 } else { ModuleIcon(name: "ai-orb", size: 16) }
-                Text(state.ready ? state.option.label : state.providerName).ui(12.5, .semibold)
+                Text(state.ready && !state.options.isEmpty ? state.option.label : state.providerName).ui(12.5, .semibold)
                 Spacer()
                 let checked = state.steps.count { $0.status == "completed" }
                 if checked > 0 {
@@ -167,7 +167,7 @@ struct CommandPalette: View {
         HStack(spacing: 5) {
             Text("↑↓ 选择  ·  ↩ 执行").ui(11, .regular, Theme.ink2).fixedSize()
             Spacer(minLength: 0)
-            if state.ready {
+            if state.ready, !state.options.isEmpty {
                 let models = state.options.map { model in
                     var item = SelectOption(model.id, model.label, brand: BrandLogos.provider(model.provider))
                     item.matches = { model.id.localizedCaseInsensitiveContains($0) }
@@ -184,9 +184,11 @@ struct CommandPalette: View {
                     }.disabled(state.busy || state.loading).controlID("command-effort")
                 }
             }
-            let policies = AgentAccess.interactive.map { SelectOption($0, $0.rawValue) }
-            SelectMenu(value: state.access, options: policies, maxWidth: 106, onOpen: menuChanged) { state.access = $0 }
-                .disabled(state.busy).controlID("command-access")
+            if let options = state.provider?.accessOptions, !options.isEmpty {
+                let policies = options.map { SelectOption($0, $0.rawValue) }
+                SelectMenu(value: state.access, options: policies, maxWidth: 106, onOpen: menuChanged) { state.access = $0 }
+                    .disabled(state.busy).controlID("command-access")
+            }
             Text(state.loading ? "连接中" : state.ready ? "已连接" : state.providerName)
                 .ui(11.5, .medium, state.ready && !state.loading ? Theme.done : Theme.control).fixedSize()
         }

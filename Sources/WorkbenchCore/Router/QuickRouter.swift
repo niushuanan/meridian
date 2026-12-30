@@ -60,17 +60,19 @@ package actor QuickRouter {
     }
 
     package func route(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
-                       presets: [RouterPreset] = []) async -> RoutePlan {
+                       presets: [RouterPreset] = [], onFailure: @MainActor @Sendable (String) -> Void = { _ in }) async -> RoutePlan {
         let hints = snapshot.hints(for: text)
         let clues = hints.map { item in
             [item.client.rawValue, item.conversationId] + (item.active ? [] : [item.fullSummary])
         }
         let prompt = "本地检索线索\n" + RoutingIndex.json(clues) + "\n本轮输入\n" + text
-        let reply = try? await response(.route(snapshot.index, presets), prompt, audio: audio)
+        let reply: String
+        do { reply = try await response(.route(snapshot.index, presets), prompt, audio: audio) }
+        catch { await onFailure(error.localizedDescription); reply = "" }
         let fallback = snapshot.fallback(for: text, hints: hints)
         var choices = [RouteChoice]()
         var row = [String: Any]()
-        if !Task.isCancelled, let reply, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end {
+        if !Task.isCancelled, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end {
             row = object(Data(reply[start...end].utf8)) ?? [:]
         }
         let entries = row["candidates"] as? [[String: Any]] ?? []
@@ -123,11 +125,14 @@ package actor QuickRouter {
     }
 
     package func polish(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
-                        onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
+                        onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+                        onFailure: @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
         let prompt = "整理本轮口述\n" + text
-        let draft = try? await response(.polish(snapshot.contextualStrings), prompt, audio: audio, onPartial: onPartial)
-        guard let draft, !draft.isEmpty else { return audio == nil ? text : "" }
-        return draft
+        do {
+            let draft = try await response(.polish(snapshot.contextualStrings), prompt, audio: audio, onPartial: onPartial)
+            if !draft.isEmpty { return draft }
+        } catch { await onFailure(error.localizedDescription) }
+        return audio == nil ? text : ""
     }
 
     private func response(_ prefix: Prefix, _ prompt: String, audio: VoiceAudio?,
