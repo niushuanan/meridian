@@ -177,7 +177,21 @@ fi
 for item in WorkTimeline:180 FactoryOverview:220 DigestView:150; do
     (( $(wc -l < "Sources/Dashboard/Pipeline/${item%:*}.swift") <= ${item##*:} ))
 done
-print 'PASS Controls · shared borderless dropdown, text field and button styles'
+/usr/bin/grep -qF '.scrollIndicators(.never)' Sources/Dashboard/WorkspaceView.swift
+[[ "$(/usr/bin/grep -cF '.scrollIndicators(' Sources/Dashboard/WorkspaceView.swift)" == 1 ]]
+[[ "$(/usr/bin/grep -cF '.workbenchStyle()' Sources/Dashboard/WorkspaceView.swift)" == 2 ]]
+/usr/bin/grep -qF '.workbenchStyle()' Sources/Dashboard/SelectSurface.swift
+/usr/bin/grep -qF '.workbenchStyle()' Sources/Dashboard/Agent/AgentHudPanel.swift
+/usr/bin/grep -qF 'scroll.hasVerticalScroller = false' Sources/Dashboard/Agent/PromptEditor.swift
+/usr/bin/grep -qF 'scroll.hasHorizontalScroller = false' Sources/Dashboard/Agent/PromptEditor.swift
+if /usr/bin/grep -nF 'showsIndicators:' $surfaces ||
+   /usr/bin/grep -nF '.scrollIndicators(' ${surfaces:#Sources/Dashboard/WorkspaceView.swift} ||
+   /usr/bin/grep -nE 'has(Vertical|Horizontal)Scroller[[:space:]]*=[[:space:]]*true' $surfaces ||
+   /usr/bin/grep -nF 'NSScrollView' ${surfaces:#Sources/Dashboard/Agent/PromptEditor.swift}; then
+    print -u2 '滚动条配置未收敛或出现显式滑条回流'
+    exit 1
+fi
+print 'PASS Controls · shared borderless dropdown, text field, button styles and hidden scrollbars'
 project="$PWD"
 build=(swift build -j 1)
 compiler=(xcrun swiftc -j 1 -swift-version 6 -package-name Meridian -parse-as-library -target arm64-apple-macosx15.0)

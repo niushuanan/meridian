@@ -58,7 +58,7 @@ struct WorkspaceView: View {
 extension View {
     func workbenchStyle() -> some View {
         font(.ui()).foregroundStyle(Theme.ink).buttonStyle(.plain)
-            .focusEffectDisabled().tint(Theme.graphite)
+            .focusEffectDisabled().tint(Theme.graphite).scrollIndicators(.never)
             .transformEnvironment(\.accessibilityEnabled) { if Capture.needsControlFrames { $0 = true } }
             .environment(\.colorScheme, .light).environment(\.locale, Locale(identifier: "zh_CN"))
     }

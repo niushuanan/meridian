@@ -110,7 +110,7 @@ struct MediaGallery: View {
                 }
             }
             .frame(height: width * 0.59 + 24)
-            .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+            .scrollBounceBehavior(.basedOnSize)
             .onChange(of: preview?.index, initial: true) { _, index in
                 if let index { reader.scrollTo(index) }
             }
