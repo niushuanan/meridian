@@ -44,7 +44,8 @@ struct SettingsStagesSection: View {
                                options: approvalOptions, choose: selectApproval)
                         .controlID("stage-approval")
                 }
-                FoldHeader(title: "更多选项", expanded: moreOpen, fullWidth: true) {
+                FoldHeader(title: workflow.outside == nil ? "更多选项" : "更多选项 · 流程外已开启",
+                           expanded: moreOpen, fullWidth: true) {
                     moreOpen.toggle()
                 }.controlID("settings-stage-more")
                 if moreOpen {

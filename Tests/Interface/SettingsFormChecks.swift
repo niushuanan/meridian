@@ -6,8 +6,8 @@ import AppKit
 extension SettingsChecks {
     static func checkOutside(_ window: NSWindow, store: ConfigStore) async throws {
         func visible(_ id: String) -> Bool { Capture.frame(window, id) != nil }
-        try require(!visible("settings-outside") && !visible("stage-outside-name") && !visible("preview-outside"),
-                    "更多选项默认应折叠")
+        try require(visible("更多选项") && !visible("settings-outside") &&
+                    !visible("stage-outside-name") && !visible("preview-outside"), "更多选项默认应折叠且不提示已开启")
         try await Capture.click(window, "settings-stage-more")
         try require(visible("settings-outside") && !visible("stage-outside-name") && !visible("preview-outside"),
                     "未开启单列时显示了名称或预览")
@@ -16,17 +16,29 @@ extension SettingsChecks {
         try require(workflow.outside?.name == "流程外" && workflow.resolve("other") == .other &&
                     visible("stage-outside-name") && visible("preview-outside"), "单列预览或命令行标识异常")
         try await Capture.click(window, "settings-stage-more")
-        try require(try !visible("settings-outside") && !visible("preview-outside") && store.load().workflow == workflow,
-                    "折叠后还显示流程外内容，或已保存的流程被改动")
+        try require(try visible("更多选项 · 流程外已开启") && !visible("settings-outside") &&
+                    !visible("preview-outside") && store.load().workflow == workflow, "折叠后应保留开启提示和配置，收起预览")
         try await Capture.click(window, "settings-stage-more")
         try require(visible("stage-outside-name") && visible("preview-outside"), "重新打开后丢失已启用的单列")
         try await Capture.click(window, "settings-outside")
-        try require(try store.load().workflow.outside == nil && !visible("stage-outside-name") && !visible("preview-outside"),
-                    "关闭单列后配置或预览仍有残留")
+        try require(try store.load().workflow.outside == nil && visible("更多选项") &&
+                    !visible("stage-outside-name") && !visible("preview-outside"), "关闭单列后应恢复原标题并清除单列配置和预览")
         try await Capture.click(window, "settings-outside")
     }
 
-    static func checkSkillSync(_ window: NSWindow, config: ConfigState, profile: URL, expected: Int) async throws {
+    static func checkHealthAndSync(_ window: NSWindow, config: ConfigState, profile: URL, expected: Int) async throws {
+        let runtime = config.value.runtime
+        config.save { $0.runtime.defaultProvider = "custom" }
+        try await waitForControl(window, "已找到命令")
+        let api = RuntimeProvider(id: "test-api", name: "测试 API", driver: .api,
+                                  endpoint: "https://fixture.invalid/v1", model: "test")
+        config.save {
+            $0.runtime.providers.append(api)
+            $0.runtime.defaultProvider = api.id
+        }
+        try await waitForControl(window, "配置完整")
+        config.save { $0.runtime = runtime }
+        try await Capture.settle(window)
         try await Capture.click(window, "settings-detect")
         try await Capture.settle(window)
         try require(config.health?.issue == "" && config.health?.skills.values.count(where: { !$0 }) == expected,

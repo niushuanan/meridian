@@ -87,9 +87,13 @@ struct SettingsProtocolSection: View {
             let runtime = config.value.runtime
             if let provider = runtime.providers.first(where: { $0.id == runtime.defaultProvider }) {
                 let ready = health.available.contains(provider.id)
-                let label = provider.driver == .api && !provider.credentialRef.isEmpty ? "钥匙串待验证" :
-                    ready ? "已就绪" : provider.driver == .api ? "缺少环境变量" : "未找到"
+                let label = if ready {
+                    provider.driver == .api ? "配置完整" : "已找到命令"
+                } else if provider.driver == .api {
+                    provider.credentialRef.isEmpty ? "缺少环境变量" : "钥匙串待验证"
+                } else { "未找到" }
                 status(provider.name, label, ok: ready, icon: "cpu", logo: BrandLogos.resolve(provider.id))
+                    .scrollTargetFrame(label)
             } else {
                 status("AI 引擎", "未选择", ok: false, icon: "cpu")
             }

@@ -177,6 +177,7 @@ import AppKit
         try require(Capture.frame(window, "monitor-enabled") == nil, "工作区仍有监控表单")
         try await click("settings-visible-board")
         try require(!model.visiblePrimaryPages.contains(.board), "未能通过侧栏设置隐藏看板")
+        try require(Capture.frame(window, "监控看板") != nil && Capture.frame(window, "监控环境") == nil, "入口应显示监控看板")
         try await click("settings-open-board")
         try require(model.page == .board, "无法从设置进入已隐藏的看板")
         let workspaces = config.value.workspaces
@@ -251,7 +252,7 @@ import AppKit
         try require(model.visiblePrimaryPages.first == .accounts, "侧栏顺序没有更新")
         try snap("settings-workspace-wide")
         try await jump(5)
-        try await checkSkillSync(window, config: config, profile: profile, expected: initial.agents.count)
+        try await checkHealthAndSync(window, config: config, profile: profile, expected: initial.agents.count)
         try await jump(2)
         try snap("settings-agents-wide")
         try await jump(5)

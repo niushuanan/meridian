@@ -21,7 +21,7 @@ struct SettingsWorkspaceSection: View {
                 sidebar.padding(16).surfaceCard(radius: 12)
             }.frame(maxWidth: .infinity)
         }
-        ActionButton("监控环境", navIcon: NavIcon(page: .board, selected: true),
+        ActionButton(Page.board.title, navIcon: NavIcon(page: .board, selected: true),
                      trailingIcon: "arrow.up.right", kind: .outline) { model.navigate(.board) }
             .controlID("settings-open-board")
     }
