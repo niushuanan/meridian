@@ -243,13 +243,18 @@ extension Core {
             f.write('1')
         print(json.dumps(dict(thread_id="\#(thread)", **RESULT)))
         """#
-        for (candidate, reply) in [
+        let unconfirmed = [
             (follow, "dict(ok=True, delivered='unverified_gui_submit')"),
             (follow, "dict(ok=True, delivered='queued_fallback', queued_in_ui=False, code='QUEUED_MATCH_NOT_FOUND')"),
+            (follow, "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=False)"),
             (follow, "dict(ok=True, delivered='steered', verified_in_rollout=False)"),
+            (follow, "dict(ok=False, delivered='failed', stderr='Command timed out after 60 seconds')"),
+            (follow, "dict(ok=False, code='STEER_FAILED', queue_cli_error='Command timed out after 60 seconds')"),
+            (follow, "dict(ok=False, code='STEER_FAILED', error='Command timed out after 15 seconds')"),
             (new, "dict(ok=False, code='MODEL_OR_EFFORT_MISMATCH', turn_id='original')"),
             (new, "dict(ok=True)")
-        ] {
+        ]
+        for (candidate, reply) in unconfirmed {
             try script.replacingOccurrences(of: "RESULT", with: reply).write(to: relay, atomically: true, encoding: .utf8)
             do { try await send(candidate) }
             catch let pending as DeliveryPending {
@@ -259,10 +264,17 @@ extension Core {
                 do { try await send(candidate, pending) } catch DeliveryPending.unknown { }
             }
         }
-        equal(try Data(contentsOf: relay.deletingLastPathComponent().appending(path: "attempts")).count, 5)
-        try script.replacingOccurrences(of: "RESULT", with: "dict(ok=False, code='NON_DESKTOP_THREAD')")
+        equal(try Data(contentsOf: relay.deletingLastPathComponent().appending(path: "attempts")).count, unconfirmed.count)
+        for (key, reason) in [("code", "NON_DESKTOP_THREAD"), ("error", "未找到对应的 Codex 对话: sample"), ("code", "STEER_FAILED")] {
+            try script.replacingOccurrences(of: "RESULT", with: "dict(ok=False, \(key)='\(reason)')")
+                .write(to: relay, atomically: true, encoding: .utf8)
+            do { try await send(follow) }
+            catch let error as Problem { equal(error.localizedDescription.contains(reason), true) }
+        }
+        let queued = "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=True, verified_in_rollout=False)"
+        try script.replacingOccurrences(of: "RESULT", with: queued)
             .write(to: relay, atomically: true, encoding: .utf8)
-        do { try await send(follow) }
-        catch let error as Problem { equal(error.localizedDescription.contains("NON_DESKTOP_THREAD"), true) }
+        let delivery = try await dispatcher.send(follow, prompt: "仍在排队", attachments: [], title: "", mode: "execute")
+        equal(delivery.queued, true)
     }
 }

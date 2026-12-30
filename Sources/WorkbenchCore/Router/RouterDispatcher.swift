@@ -122,7 +122,7 @@ package struct RouterDispatcher: Sendable {
         let method = row.text("via").isEmpty ? row.text("method") : row.text("via")
         guard let thread = [row.text("thread_id"), row.text("threadId")].first(where: { !$0.isEmpty }),
               target.isNew || thread == target.conversationId, row.text("code") != "QUEUED_MATCH_NOT_FOUND",
-              !["unverified_gui_submit", "steered_unconfirmed", "queued_consumed"].contains(delivered)
+              !["unverified_gui_submit", "queued_consumed"].contains(delivered)
         else { throw relay.uncertain(row) }
         let verified = row["verified_in_rollout"] as? Bool
         let started = !row.text("turn_id").isEmpty && ["inProgress", "completed"].contains(row.text("turn_status"))

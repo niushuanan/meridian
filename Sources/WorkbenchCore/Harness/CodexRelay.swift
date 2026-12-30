@@ -62,6 +62,20 @@ package struct CodexRelay {
                         turn: result.text("turn_id"))
     }
 
+    private func refused(_ result: [String: Any]) -> Bool {
+        let code = result.text("code")
+        if ["NON_DESKTOP_THREAD", "THREAD_BUSY", "LEGACY_WORKSPACE_BLOCKED", "TEMP_WORKSPACE_BLOCKED",
+            "MODEL_PREFLIGHT_FAILED", "MODEL_MISMATCH"].contains(code) { return true }
+        // A queue or GUI timeout can occur after Return. The relay still labels it "failed".
+        if ["stderr", "queue_cli_error", "error"].contains(where: { result.text($0).contains("timed out after") }) {
+            return false
+        }
+        if action != "new", code == "STEER_FAILED" || result.text("delivered") == "failed" { return true }
+        // The relay reports input validation errors without a code.
+        let preflight = ["未找到本机 codex 可执行文件", "未找到对应的 Codex 对话", "未找到匹配的 Codex 项目文件夹", "找不到图片文件或路径指向目录"]
+        return code.isEmpty && preflight.contains(where: result.text("error").hasPrefix)
+    }
+
     private func invoke(_ script: URL, _ arguments: [String], input: String? = nil) throws -> [String: Any] {
         let task = Process(), source = Pipe(), output = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -71,17 +85,19 @@ package struct CodexRelay {
         task.standardError = FileHandle.standardError
         try task.run()
         // A preflight rejection may close stdin early. Still read the reply and reap the process.
-        if let input { try? source.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
-        source.fileHandleForWriting.closeFile()
+        let writer = source.fileHandleForWriting
+        var complete = true
+        if let input {
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            do { try writer.write(contentsOf: Data(input.utf8)) }
+            catch { complete = false }
+        }
+        writer.closeFile()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         let result = object(data) ?? [:]
-        guard !result.isEmpty, task.terminationStatus == 0, input == nil || result["ok"] as? Bool == true else {
-            let refused = ["NON_DESKTOP_THREAD", "THREAD_BUSY", "LEGACY_WORKSPACE_BLOCKED", "TEMP_WORKSPACE_BLOCKED",
-                           "MODEL_PREFLIGHT_FAILED", "MODEL_MISMATCH", "STEER_FAILED"]
-            if input != nil, !refused.contains(result.text("code")), result.text("delivered") != "failed" {
-                throw uncertain(result)
-            }
+        guard complete, !result.isEmpty, task.terminationStatus == 0, input == nil || result["ok"] as? Bool == true else {
+            if input != nil, !refused(result) { throw uncertain(result) }
             let detail = ["code", "message", "error"].map { result.text($0) }.filter { !$0.isEmpty }.joined(separator: " ")
             throw Problem(detail.isEmpty ? "Codex 没有确认接收。请先在原对话核对，避免重复发送。" : Evidence.redact(detail))
         }
