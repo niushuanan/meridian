@@ -14,7 +14,9 @@ extension InterfaceChecks {
         Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         guard let view = window.contentView else { throw Problem("No dashboard") }
-        func check(_ selected: String, _ other: String, _ name: String) throws {
+        func check(_ selected: String, _ other: String, _ name: String) async throws {
+            // Selection precedes the end of the thumb spring. Sample the settled surface.
+            try await Capture.settle(window)
             let active = try headerFrame(window, selected)
             let idle = try headerFrame(window, other)
             let image = try Capture.raster(view)
@@ -33,12 +35,12 @@ extension InterfaceChecks {
 
         try await Capture.click(window, "今日时段")
         try require(model.token.forecastView == 1, "Forecast segment missed")
-        try check("今日时段", "累计走势", "token")
+        try await check("今日时段", "累计走势", "token")
         model.token.position.scrollTo(id: "ranking", anchor: .top)
         try await Capture.settle(window)
         try await Capture.click(window, "按客户端")
         try require(model.token.detailTab == 1, "Breakdown segment missed")
-        try check("按客户端", "按模型", "breakdown")
+        try await check("按客户端", "按模型", "breakdown")
         model.token.position.scrollTo(id: "lenses", anchor: .top)
         try await Capture.settle(window)
         try await Capture.click(window, "用量结构与帕累托")
@@ -46,15 +48,15 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try await Capture.click(window, "帕累托集中度")
         try require(model.token.structureTab == 1, "Insight segment missed")
-        try check("帕累托集中度", "用量构成", "lenses")
+        try await check("帕累托集中度", "用量构成", "lenses")
         try await Capture.click(window, ["page-\(Page.accounts.rawValue)", "卡片", "列表"])
         try require(model.accounts.layout == 0, "Account list segment missed")
-        try check("列表", "卡片", "accounts")
+        try await check("列表", "卡片", "accounts")
         try await Capture.click(window, ["page-\(Page.pipeline.rawValue)", "时间线", "交付总览"])
-        try check("交付总览", "时间线", "pipeline")
+        try await check("交付总览", "时间线", "pipeline")
         try await Capture.click(window, ["page-\(Page.memory.rawValue)", "全部应用", "子进程"])
         try require(model.memory.table == 0 && model.memory.rows.count == 9, "Process count or segment lost")
-        try check("子进程", "全部应用", "memory")
+        try await check("子进程", "全部应用", "memory")
         print("PASS Segments · real tab clicks and 2× track, thumb and inactive surface samples")
     }
 
