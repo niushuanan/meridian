@@ -18,40 +18,45 @@ struct BoardRouteCapsule: View {
     @State private var hovered = false
 
     var body: some View {
-        let plan = state.route(for: pin)
+        let pending = state.pendingDispatches[pin.id]
+        let locked = state.sending || pending != nil
+        let plan = pending?.target.plan ?? state.route(for: pin)
         let target = plan.projectName + " / " + plan.destination
-        Button {
-            state.refreshTargets()
-            open.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                ClientMark(client: .antigravity)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        Text(plan.collab.label).ui(12, .semibold, HudPalette.primary)
-                        Text(target).ui(12, .medium, HudPalette.secondary)
-                    }.fixedSize()
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(plan.collab.label).ui(11.5, .semibold, HudPalette.primary)
-                        Text(target).ui(11.5, .regular, HudPalette.secondary).lineLimit(1)
+        let label = HStack(spacing: 8) {
+            ClientMark(client: .antigravity)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Text(plan.collab.label).ui(12, .semibold, HudPalette.primary)
+                    Text(target).ui(12, .medium, HudPalette.secondary)
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(plan.collab.label).ui(11.5, .semibold, HudPalette.primary)
+                    Text(target).ui(11.5, .regular, HudPalette.secondary).lineLimit(1)
+                }
+            }
+            if !locked { Image(systemName: "chevron.up").ui(10, .semibold, HudPalette.muted) }
+        }
+        .padding(.horizontal, 14).frame(height: 38)
+        .background(!locked && hovered ? HudPalette.hover : HudPalette.surface, in: Capsule())
+        .contentShape(Capsule())
+        if locked {
+            label
+        } else {
+            Button {
+                state.refreshTargets()
+                open.toggle()
+            } label: { label }
+            .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
+            .controlID("board-route").help(plan.collab.label + " · " + target)
+            .background {
+                if open && state.visible {
+                    SelectAnchor(width: 392, aboveTrailing: true, close: { open = false }) {
+                        BoardRouteList(state: state, pin: pin) { open = false }
                     }
                 }
-                Image(systemName: "chevron.up").ui(10, .semibold, HudPalette.muted)
             }
-            .padding(.horizontal, 14).frame(height: 38)
-            .background(hovered ? HudPalette.hover : HudPalette.surface, in: Capsule())
-            .contentShape(Capsule())
+            .onChange(of: state.visible) { if !state.visible { open = false } }
         }
-        .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .controlID("board-route").help(plan.collab.label + " · " + target)
-        .background {
-            if open && state.visible {
-                SelectAnchor(width: 392, aboveTrailing: true, close: { open = false }) {
-                    BoardRouteList(state: state, pin: pin) { open = false }
-                }
-            }
-        }
-        .onChange(of: state.visible) { if !state.visible { open = false } }
     }
 }
 

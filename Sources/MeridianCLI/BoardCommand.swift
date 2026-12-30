@@ -90,10 +90,16 @@ extension Meridian {
                 throw Problem("找不到指定的监控画板节点。")
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
-            let production = args.has("code-only") ? "" : pin.prodAction
-            let receipt = try await dispatcher.dispatchExecuteVerified(
-                pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
-            )
+            let production = args.has("confirm-prod") ? pin.prodAction : ""
+            let receipt: BoardDispatchReceipt
+            do {
+                receipt = try await dispatcher.dispatchExecuteVerified(
+                    pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
+                )
+            } catch let pending as BoardPendingDispatch {
+                let id = pending.requestID.uuidString.lowercased()
+                throw Problem("\(pending.localizedDescription) 请核对回执 \(id) 和任务 \(pending.taskID)，不要重复派发。")
+            }
             let scope = production.isEmpty ? "禁止生产写操作" : "仅授权生产动作「\(production)」"
             return ["id": pin.id, "mode": receipt.mode, "taskId": receipt.taskID, "title": receipt.title,
                     "conversationId": receipt.conversationID, "route": receipt.route.record,

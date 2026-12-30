@@ -76,6 +76,14 @@ extension InterfaceChecks {
                     state.notes["covers"] == draft && state.current?.id == "covers" && state.current?.status == .unread,
                     "Rejected receipt changed the review or lost the note")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
+        _ = try await boardReply(bridge, conversation: "unexpected")
+        try await Capture.settle(window)
+        try require(state.pendingDispatches["covers"] != nil && state.notes["covers"] == draft &&
+                    Capture.frame(window, "board-carousel-start") == nil, "Uncertain receipt allowed another dispatch")
+        try await Capture.click(window, "board-abandon")
+        try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editor == .note &&
+                    state.notes["covers"] == draft, "Abandonment resent the request or discarded the draft")
+        try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
         let request = object(try await boardReply(bridge, conversation: sample.ag))!
         try await Capture.settle(window)
         let prompt = request.text("prompt")
@@ -86,12 +94,23 @@ extension InterfaceChecks {
                     delivered.userNote == draft && delivered.conversationID == sample.ag && state.notes["covers"] == nil &&
                     state.current?.id == "storage", "Bad code-only handoff")
         try await Capture.click(window, ["board-carousel-start", "board-prod-confirm"])
+        try await waitForBoard(window, "board-check-receipt", timeout: .seconds(13))
+        guard let pending = state.pendingDispatches["storage"] else { throw Problem("Timeout lost the request") }
+        try require(try ledger.pin(id: "storage")?.status == .unread && !state.sending &&
+                    Capture.frame(window, "board-route") == nil, "Timeout changed the card or allowed changing the sent route")
+        try await Capture.settle(window)
+        try snap("board-07a-pending")
+        try await Capture.click(window, "board-check-receipt")
+        try require(state.pendingDispatches["storage"]?.requestID == pending.requestID && state.production == nil,
+                    "Checking a missing receipt prompted or resent")
         let productionID = UUID().uuidString.lowercased()
         let full = object(try await boardReply(bridge, conversation: productionID))!
-        try await Capture.settle(window)
+        try require(try queueEmpty() && full.text("id") == pending.requestID.uuidString.lowercased(), "Duplicate request")
+        try await Capture.click(window, "board-check-receipt")
         let approved = try ledger.pin(id: "storage")!
-        try require(full.text("prompt").contains(approved.prodAction) && approved.conversationID == productionID &&
-                    state.current?.id == "polling", "Explicitly approved action absent from request")
+        try require(try queueEmpty() && full.text("prompt").contains(approved.prodAction) && approved.conversationID == productionID &&
+                    approved.linkedTaskID == pending.taskID && state.pendingDispatches.isEmpty && state.current?.id == "polling",
+                    "Late production receipt did not bind the original task")
         try await Capture.click(window, "board-carousel-start")
         try require(state.production == nil && state.sending, "Extra confirmation for code-only work")
         _ = try await boardReply(bridge, conversation: UUID().uuidString.lowercased())

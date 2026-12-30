@@ -1,5 +1,4 @@
 import Foundation
-import SQLite3
 import Darwin
 
 package struct BoardLedger: Sendable {
@@ -87,8 +86,12 @@ package struct BoardLedger: Sendable {
         guard exists else { return [] }
         let db = try BoardDB(file, writing: false)
         let filter = memories ? "OR status = 'declined'" : ""
-        return try db.decodeRows("SELECT body FROM pins WHERE (day >= ? OR day = ?) \(filter)",
-                                 [start, day], as: BoardPin.self)
+        // An older discovery may have passed verification in the selected period.
+        return try db.decodeRows("""
+            SELECT body FROM pins WHERE day >= ? OR day = ? \(filter)
+            OR (status = 'done' AND (json_extract(CAST(body AS TEXT), '$.verifiedDay') >= ?
+                                 OR json_extract(CAST(body AS TEXT), '$.verifiedDay') = ?))
+            """, [start, day, start, day], as: BoardPin.self)
     }
 
     package func unreadCount(since start: String) throws -> Int {
@@ -136,16 +139,30 @@ package struct BoardLedger: Sendable {
         let title = input.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw Problem("请填写画板节点的标题。") }
         let key = input.issueKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let environment = input.environment.flatMap { $0.isEmpty ? nil : $0 } ?? "线上主站"
         var archive = MediaArchive(directory: directory)
         do {
             return try write { db in
-                let previous = try key.isEmpty ? nil : reviewed(db.decodeRows("""
+                var previous = try key.isEmpty ? nil : reviewed(db.decodeRows("""
                     SELECT body FROM pins WHERE status NOT IN ('declined','done')
+                    AND json_extract(CAST(body AS TEXT), '$.environment') = ?
                     AND json_extract(CAST(body AS TEXT), '$.issueKey') = ? ORDER BY updated DESC LIMIT 1
-                    """, [key], as: BoardPin.self)).first
+                    """, [environment, key], as: BoardPin.self)).first
+                if previous == nil, let id = input.id, !id.isEmpty, let saved = try db.pin(id) {
+                    guard saved.environment == environment else {
+                        throw Problem("该编号已用于其他环境，请换用新编号或省略 --id。")
+                    }
+                    if saved.status == .active || saved.status == .verifying { previous = try reviewed([saved]).first }
+                }
+                if var waiting = previous, waiting.status == .verifying {
+                    if !input.metrics.isEmpty { waiting.metrics = input.metrics }
+                    if !input.evidence.isEmpty { waiting.evidence = input.evidence }
+                    waiting.seenCount += 1
+                    waiting.updatedAt = now
+                    return try db.save(waiting)
+                }
                 let id = previous?.id ?? input.id.flatMap { $0.isEmpty ? nil : $0 } ?? Self.shortID()
                 let day = input.day.flatMap { $0.isEmpty ? nil : $0 } ?? BoardClock.dayKey(now)
-                let environment = input.environment.flatMap { $0.isEmpty ? nil : $0 } ?? previous?.environment ?? "线上主站"
                 var media = previous?.media ?? []
                 if !input.media.isEmpty {
                     var update = WorkUpdate()
@@ -164,7 +181,6 @@ package struct BoardLedger: Sendable {
                     steps: input.steps, dossierPath: previous?.dossierPath ?? "", prodAction: input.prodAction,
                     route: input.route, verificationNote: previous?.verificationNote ?? input.verificationNote
                 )
-                if pin.status == .verifying { pin.reopen(day: day, note: "巡检发现同一问题复发，已重新打开。") }
                 if !input.dossierSourcePath.isEmpty {
                     pin.dossierPath = try archiveDossier(input.dossierSourcePath, id: id)
                 }
@@ -206,7 +222,11 @@ package struct BoardLedger: Sendable {
     package func verify(id: String, cleared: Bool, note: String = "", now: Date = Date()) throws -> BoardPin {
         try update(id, now: now) { pin in
             if cleared {
+                guard pin.status == .active || pin.status == .verifying else {
+                    throw Problem("当前节点为「\(pin.status.label)」，只有处理中或待复检的节点才能标记为已验真解决。")
+                }
                 pin.status = .done
+                pin.verifiedDay = BoardClock.dayKey(now)
                 pin.verificationNote = note
             } else {
                 pin.reopen(day: BoardClock.dayKey(now), note: note)
@@ -215,10 +235,10 @@ package struct BoardLedger: Sendable {
     }
 
     @discardableResult
-    package func update(_ id: String, now: Date = Date(), mutate: (inout BoardPin) -> Void) throws -> BoardPin {
+    package func update(_ id: String, now: Date = Date(), mutate: (inout BoardPin) throws -> Void) throws -> BoardPin {
         try write { db in
             guard var current = try db.pin(id) else { throw Problem("找不到编号为 \(id) 的画板节点。") }
-            mutate(&current)
+            try mutate(&current)
             current.updatedAt = now
             return try db.save(current)
         }
@@ -253,90 +273,4 @@ package struct BoardLedger: Sendable {
     }
 
     package static func shortID() -> String { String(UUID().uuidString.prefix(8)).lowercased() }
-}
-
-private final class BoardDB {
-    private let handle: OpaquePointer
-    private var issue: Problem { Problem("监控画板账本读写失败 · " + String(cString: sqlite3_errmsg(handle))) }
-
-    init(_ file: URL, writing: Bool) throws {
-        if writing {
-            let fd = open(file.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw Problem("无法创建监控画板账本。") }
-            close(fd)
-        }
-        var ptr: OpaquePointer?
-        guard sqlite3_open_v2(file.path, &ptr, writing ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
-              let ptr else {
-            sqlite3_close(ptr)
-            throw Problem("无法打开监控画板账本。")
-        }
-        handle = ptr
-        sqlite3_busy_timeout(handle, 3000)
-        if writing {
-            try exec("""
-                PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS pins (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, updated REAL NOT NULL, body BLOB NOT NULL);
-                CREATE INDEX IF NOT EXISTS idx_pins_day ON pins(day, updated DESC);
-                CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, day TEXT NOT NULL, status TEXT NOT NULL, started REAL NOT NULL, body BLOB NOT NULL);
-                CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started DESC);
-                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                """)
-        }
-    }
-
-    deinit { sqlite3_close(handle) }
-
-    func exec(_ sql: String) throws {
-        guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw issue }
-    }
-
-    func query(_ sql: String, _ values: [String], stamp: Double? = nil, body: Data? = nil,
-               row: (Database.Row) throws -> Void = { _ in }) throws {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw issue }
-        defer { sqlite3_finalize(stmt) }
-        let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (i, value) in values.enumerated() {
-            guard sqlite3_bind_text(stmt, Int32(i + 1), value, -1, copy) == SQLITE_OK else { throw issue }
-        }
-        if let stamp, let body {
-            let index = Int32(values.count + 1)
-            guard sqlite3_bind_double(stmt, index, stamp) == SQLITE_OK,
-                  body.withUnsafeBytes({ sqlite3_bind_blob(stmt, index + 1, $0.baseAddress, Int32($0.count), copy) }) == SQLITE_OK
-            else { throw issue }
-        }
-        while true {
-            switch sqlite3_step(stmt) {
-            case SQLITE_ROW: try row(.init(statement: stmt))
-            case SQLITE_DONE: return
-            default: throw issue
-            }
-        }
-    }
-
-    func decodeRows<T: Decodable>(_ sql: String, _ values: [String], as type: T.Type) throws -> [T] {
-        let decoder = JSONDecoder()
-        var result = [T]()
-        try query(sql, values) { result.append(try decoder.decode(type, from: Data($0.bytes(0)))) }
-        return result
-    }
-
-    func pin(_ id: String) throws -> BoardPin? {
-        try decodeRows("SELECT body FROM pins WHERE id = ?", [id], as: BoardPin.self).first
-    }
-
-    func save(_ pin: BoardPin) throws -> BoardPin {
-        try query("INSERT OR REPLACE INTO pins (id, day, status, updated, body) VALUES (?, ?, ?, ?, ?)",
-                  [pin.id, pin.day, pin.status.rawValue], stamp: pin.updatedAt.timeIntervalSince1970,
-                  body: JSONEncoder().encode(pin))
-        return pin
-    }
-
-    func save(_ run: BoardRun) throws -> BoardRun {
-        try query("INSERT OR REPLACE INTO runs (id, day, status, started, body) VALUES (?, ?, ?, ?, ?)",
-                  [run.id, run.day, run.status], stamp: run.startedAt.timeIntervalSince1970,
-                  body: JSONEncoder().encode(run))
-        return run
-    }
 }

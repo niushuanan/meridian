@@ -129,7 +129,7 @@ meridian digest --hours 1 --project 门店体验 --json
 | --- | --- |
 | `Sources/Instrument/Factory` | `WorkProject` 识别主仓和项目别名，`WorkUpdate` 生成事件。`WorkTitle` 在写入和读取时整理任务名。`WorkStage` 随事件写入 JSON，旧事件缺该字段时只按已上报的步骤和状态在内存中归类，无需改表或回写。`FactoryLedger` 用 macOS 内置 SQLite 先建表和索引，再在一次 `BEGIN IMMEDIATE` 事务里查找任务、写入事件、提交，再发分布式通知。只读查询不会新建文件。 |
 | `Sources/WorkbenchCore/Pipeline` | `WorkItem` 把同一任务的事件串成接力过程，`FactorySnapshot` 提供队列、播报和总结，`FactoryStats` 计算效能。`ConversationActions` 负责打开客户端，`AntigravityNavigator` 只在点击时通过 macOS 辅助功能操作对话窗口。 |
-| `Sources/Instrument/Monitor`、`Sources/WorkbenchCore/Monitor` 和 `Sources/Dashboard/Monitor` | `BoardLedger` 读写监控账本，`BoardSchedule` 只更新 `daily-monitor-board/sidecar.json` 的巡检时间。`BoardRouting` 提供项目和对话，`BoardDispatcher` 等待 Sidecar v2 回执中的对话 ID，再关联任务。画板只在展开报告时读归档正文。 |
+| `Sources/Instrument/Monitor`、`Sources/WorkbenchCore/Monitor` 和 `Sources/Dashboard/Monitor` | `BoardLedger` 按环境和根因聚合发现，单独记录验真日期。`BoardSchedule` 保存排班时同步清理旧版巡检模板中写死的时刻。`BoardRouting` 提供项目和对话，`BoardDispatcher` 收到 Sidecar v2 的对话 ID 后关联任务。超时后画板按原请求查询回执。画板只在展开报告时读归档正文。 |
 | `Sources/Dashboard/Pipeline` | `DeliveryState` 收到通知后异步读取快照。时间线、交付总览、历史、总结和抽屉共用它。打开主窗读取一次，手动刷新只读本地。 |
 | `Sources/Resident` 与 `Sources/MenuPanel` | 常驻进程用 AppKit 管理状态栏和全局热键，语音信号只唤起助手。面板打开时订阅打卡通知并查询任务最新状态，关闭后取消订阅。 |
 | `Sources/Dashboard/Agent`、`Voice`、`Sprite` | 主窗和非激活浮窗共用一份草稿、候选和附件。音频采集与识别只在助手里启动，云朵和眼睛由原生矢量绘制。 |

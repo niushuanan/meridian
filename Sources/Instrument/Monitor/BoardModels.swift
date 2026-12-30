@@ -113,6 +113,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var linkedTaskID, conversationID: String
     package var severity: BoardSeverity
     package var issueKey, firstDay: String
+    package var verifiedDay = ""
     package var seenCount: Int
     package var steps: [String]
     package var dossierPath, prodAction: String
@@ -131,6 +132,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     mutating func reopen(day: String, note: String) {
         self.day = day
         status = .unread
+        verifiedDay = ""
         verificationNote = note.isEmpty ? "复检发现问题复发，已重新打开。" : note
         linkedTaskID = ""
         conversationID = ""
@@ -150,7 +152,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
                  createdAt: Date = Date(), updatedAt: Date = Date(),
                  severity: BoardSeverity = .p1, issueKey: String = "", firstDay: String = "", seenCount: Int = 1,
                  steps: [String] = [], dossierPath: String = "", prodAction: String = "",
-                 route: BoardRoutePlan = .init(), verificationNote: String = "") {
+                 route: BoardRoutePlan = .init(), verificationNote: String = "", verifiedDay: String = "") {
         self.id = id; self.day = day; self.environment = environment; self.kind = kind
         self.title = title; self.summary = summary; self.metrics = metrics
         self.evidence = evidence; self.origin = origin; self.proposal = proposal; self.modules = modules; self.rawSample = rawSample
@@ -158,6 +160,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
         self.userNote = userNote; self.linkedTaskID = linkedTaskID; self.conversationID = conversationID
         self.posX = posX; self.posY = posY; self.createdAt = createdAt; self.updatedAt = updatedAt
         self.severity = severity; self.issueKey = issueKey; self.firstDay = firstDay.isEmpty ? day : firstDay
+        self.verifiedDay = verifiedDay
         self.seenCount = seenCount; self.steps = steps; self.dossierPath = dossierPath
         self.prodAction = prodAction; self.route = route; self.verificationNote = verificationNote
     }
@@ -189,6 +192,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
         severity = try c.decodeIfPresent(BoardSeverity.self, forKey: .severity) ?? .p1
         issueKey = try c.decodeIfPresent(String.self, forKey: .issueKey) ?? ""
         firstDay = try c.decodeIfPresent(String.self, forKey: .firstDay) ?? day
+        verifiedDay = try c.decodeIfPresent(String.self, forKey: .verifiedDay) ?? ""
         seenCount = try c.decodeIfPresent(Int.self, forKey: .seenCount) ?? 1
         steps = try c.decodeIfPresent([String].self, forKey: .steps) ?? []
         dossierPath = try c.decodeIfPresent(String.self, forKey: .dossierPath) ?? ""
@@ -205,7 +209,7 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
          "status": status.rawValue, "statusLabel": status.label, "declinedReason": declinedReason,
          "userNote": userNote, "linkedTaskID": linkedTaskID, "conversationID": conversationID,
          "severity": severity.rawValue, "severityLabel": severity.label, "issueKey": issueKey,
-         "firstDay": firstDay, "seenCount": seenCount, "steps": steps, "resolvedSteps": resolvedSteps,
+         "firstDay": firstDay, "verifiedDay": verifiedDay, "seenCount": seenCount, "steps": steps, "resolvedSteps": resolvedSteps,
          "dossierPath": dossierPath, "prodAction": prodAction, "route": route.record, "verificationNote": verificationNote,
          "posX": posX, "posY": posY, "createdAt": createdAt.formatted(.iso8601),
          "updatedAt": updatedAt.formatted(.iso8601)]

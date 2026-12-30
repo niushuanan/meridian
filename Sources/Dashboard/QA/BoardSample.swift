@@ -50,12 +50,18 @@ enum BoardSample {
             BoardPin(id: "import", day: BoardClock.shifted(today, by: -2), environment: client, kind: .ux,
                      title: "批量导入门店资料失败后，页面只显示未通过校验，店长找不到需要修改的具体行和字段",
                      summary: "19 次重复导入", proposal: "定位到首条错误记录"),
+            BoardPin(id: "resolved", day: BoardClock.shifted(today, by: -2), environment: main, kind: .perf,
+                     title: "导出时重复请求同一批库存", status: .done, linkedTaskID: "export", conversationID: "export-thread",
+                     verificationNote: "今日抽查的导出请求均只执行一次。", verifiedDay: today),
             BoardPin(id: "avoided", day: BoardClock.shifted(today, by: -2), environment: main, kind: .ux,
                      title: "增加独立二级侧栏", status: .declined, declinedReason: "沿用现有目录，少占一列空间")
         ]
         for i in pins.indices { pins[i].createdAt = morning.addingTimeInterval(Double(i)) }
         let run = BoardRun(id: "morning", day: today, environments: environments, windows: ["昨天全天"],
                            status: "done", pinCount: 6, startedAt: morning, finishedAt: morning)
-        return BoardSnapshot(pins: pins, runs: [run], latest: latest, configuredEnvironments: environments, now: now)
+        let prior = morning.addingTimeInterval(-86400)
+        let quiet = BoardRun(id: "quiet", day: BoardClock.dayKey(prior), environments: [main], windows: ["昨天全天"],
+                             status: "done", startedAt: prior, finishedAt: prior)
+        return BoardSnapshot(pins: pins, runs: [run, quiet], latest: latest, configuredEnvironments: environments, now: now)
     }
 }

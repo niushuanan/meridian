@@ -81,7 +81,6 @@ package struct RouterDispatcher: Sendable {
         let request: UUID
         if case .waiting(let key) = pending { request = key } else { request = UUID() }
         let id = request.uuidString.lowercased()
-        let receipt = base.appending(path: "receipts/\(id).json")
         if pending == nil {
             guard let stamp = FileStamp(base.appending(path: "dispatch-bridge.alive")),
                   Date().timeIntervalSince1970 - Double(stamp.seconds) < 90 else {
@@ -97,24 +96,9 @@ package struct RouterDispatcher: Sendable {
             try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try PrivateFile.replace(queue.appending(path: id + ".json"), with: JSONSerialization.data(withJSONObject: payload))
         }
-        let end = ContinuousClock.now + receiptTimeout
-        repeat {
-            if let data = try? Data(contentsOf: receipt), let row = object(data) {
-                let conversation = row.text("conversationId")
-                let method = row.text("mode")
-                if row["ok"] as? Bool == true, !conversation.isEmpty, target.isNew || conversation == target.conversationId {
-                    return Delivery(conversation: conversation, project: row.text("projectId"), method: method)
-                }
-                // Sidecar sets the mode before the first write. Only preflight failures are safe to retry.
-                let reason = row.text("error")
-                if row["ok"] as? Bool == false, method.isEmpty, !reason.isEmpty,
-                   !reason.contains("结果未知"), !reason.contains("超时") { throw Problem(Evidence.redact(reason)) }
-                throw DeliveryPending.unknown(.antigravity, request: request,
-                                              conversation: conversation.isEmpty ? target.conversationId : conversation)
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        } while ContinuousClock.now < end
-        throw DeliveryPending.waiting(request)
+        let receipt = try await DesktopReceipt.wait(in: base, request: request, expected: target.conversationId,
+                                                    timeout: receiptTimeout)
+        return Delivery(conversation: receipt.conversation, project: receipt.project, method: receipt.method)
     }
 
     private func codex(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],

@@ -72,10 +72,11 @@ struct BoardView: View {
             if finished {
                 BoardResults(state: state, entries: state.scoped)
             } else if entries.isEmpty {
-                if !inspecting { BoardQuietState(state: state, width: width) }
+                if !inspecting { BoardQuietState(state: state, width: width, inspected: run?.status == "done") }
             } else if state.mode == .brief {
                 let rows = entries.filter { $0.status == .unread }
-                BoardBriefHero(state: state, rows: rows, verified: entries.count { $0.status == .done },
+                let verified = state.snapshot.verifiedCount(day: state.selectedDay, environment: state.environment)
+                BoardBriefHero(state: state, rows: rows, verified: verified,
                                summary: summary(run, count: rows.count))
             } else {
                 HStack(spacing: 0) {

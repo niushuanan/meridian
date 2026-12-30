@@ -47,6 +47,13 @@ extension InterfaceChecks {
         try await Capture.click(window, "前一天")
         try require(Capture.frame(window, "board-quiet") != nil && state.cards.isEmpty, "Today's brief obscured another day")
         try snap("board-02-quiet")
+        state.environment = "Linlee 客户机"
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-uninspected") != nil && Capture.frame(window, "board-quiet") == nil &&
+                    Capture.frame(window, "board-quiet-collect") != nil, "No inspection appeared healthy or hid collection")
+        try snap("board-02c-uninspected")
+        state.environment = ""
+        try await Capture.settle(window)
         try await Capture.click(window, ["轮盘审阅", "每日简报"])
         try require(state.mode == .brief && state.cards.isEmpty, "Quiet day ignored the selected review mode")
         try await Capture.click(window, "board-quiet-sprite")
@@ -71,7 +78,7 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-date-menu")
         guard let days = SelectSurface.current(in: window)?.optionsRect else { throw Problem("No board date choices") }
         try await Capture.click(window, x: days.midX, y: days.minY + 6 + 3.5 * SelectMetrics.row)
-        try require(state.selectedDay == nil && state.cards.count == 7, "Week must include the older pin")
+        try require(state.selectedDay == nil && state.cards.count == 8, "Week must include the older pin")
         try await Capture.click(window, "board-date-menu")
         guard let list = SelectSurface.current(in: window)?.optionsRect else { throw Problem("Missing date menu") }
         try await Capture.click(window, x: list.midX, y: list.minY + 6 + 0.5 * SelectMetrics.row)
@@ -210,20 +217,20 @@ extension InterfaceChecks {
         try await boardKey(window, 36)
         try require(state.environment.isEmpty && state.cards.count == 6, "Environment reset failed")
         try await Capture.click(window, "前一天")
-        state.snapshot.runs.append(BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"],
-                                            windows: [], status: "failed"))
+        state.snapshot.runs.insert(BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"],
+                                            windows: [], status: "failed"), at: 0)
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
                     "A failed inspection appeared healthy")
         state.environment = "Linlee 客户机"
         try await Capture.settle(window)
-        try require(Capture.frame(window, "board-quiet") != nil, "Inspection status leaked across environments")
+        try require(Capture.frame(window, "board-uninspected") != nil, "Inspection status leaked across environments")
         state.environment = ""
         state.selectDay(BoardClock.dayKey(date))
     }
 
-    func waitForBoard(_ window: NSWindow, _ name: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
+    func waitForBoard(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2)) async throws {
+        let deadline = ContinuousClock.now + timeout
         while Capture.frame(window, name) == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }

@@ -42,7 +42,6 @@ struct BoardCarousel: View {
                     if items[index].status == .unread {
                         BoardRouteCapsule(state: state, pin: items[index].pin)
                             .id(items[index].id)
-                            .disabled(state.sending)
                     }
                 }
                 .frame(width: span, height: 38).padding(.top, 18)

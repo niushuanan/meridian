@@ -104,6 +104,14 @@ package struct BoardSnapshot: Equatable, Sendable {
         return date >= weekStart && date <= today
     }
 
+    package func verifiedCount(day: String?, environment: String) -> Int {
+        entries.count { entry in
+            let pin = entry.pin
+            return pin.status == .done && (environment.isEmpty || pin.environment == environment)
+                && includes(pin.verifiedDay.isEmpty ? pin.day : pin.verifiedDay, day: day)
+        }
+    }
+
     package func canvasEntries(day: String?, environment: String, includeDeclined: Bool = false) -> [BoardPinEntry] {
         entries.filter { entry in
             let pin = entry.pin

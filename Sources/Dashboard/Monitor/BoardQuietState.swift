@@ -5,6 +5,7 @@ import WorkbenchCore
 struct BoardQuietState: View {
     let state: BoardState
     let width: CGFloat
+    let inspected: Bool
     @Environment(Workspace.self) private var workspace
     @State private var pointer: CGPoint?
     @State private var spriteCenter: CGPoint?
@@ -15,7 +16,8 @@ struct BoardQuietState: View {
         let day = state.selectedDay.map { BoardClock.shortLabel($0, today: "") } ?? "近 7 天"
         let collecting = state.tool == .collector
         let period = state.selectedDay == nil ? "近 7 天" : "当日"
-        let message = "\(workspace.agentName) \(period)未发现明显异常或长时间等待。"
+        let message = inspected ? "\(workspace.agentName) \(period)未发现明显异常或长时间等待。"
+            : (state.selectedDay == nil ? "近 7 天尚未执行巡检。" : "尚未对当日执行巡检。")
         let visible = workspace.page == .board && workspace.delivery.windowVisible
         ZStack {
             VStack(alignment: .leading, spacing: 15) {
@@ -35,7 +37,7 @@ struct BoardQuietState: View {
                     .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
                     .controlID("board-quiet-sprite")
                     .padding(.bottom, 26)
-                Text(day + " 风平浪静").ui(20, .semibold)
+                Text(inspected ? day + " 风平浪静" : "暂无巡检结果").ui(20, .semibold)
                 Text(message).ui(13.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
                     .scrollTargetFrame(message)
                 Text(state.schedule.map { "每天 \($0.time) 自动巡检" } ?? "尚未设置自动巡检").ui(12, .medium, Theme.ink2)
@@ -46,7 +48,7 @@ struct BoardQuietState: View {
             }
             .frame(width: min(370, width - 410), alignment: .leading)
             .padding(.trailing, collecting ? min(368, width - 396) : 0)
-            .padding(.bottom, 16).controlID("board-quiet")
+            .padding(.bottom, 16).controlID(inspected ? "board-quiet" : "board-uninspected")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())

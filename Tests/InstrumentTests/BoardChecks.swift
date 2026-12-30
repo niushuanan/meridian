@@ -57,9 +57,10 @@ extension Core {
         equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true).count, 4)
 
         try checkAggregation(in: dir, now: now)
+        try checkVerifiedDays(BoardLedger(root: dir.appending(path: "verified")), now: now)
         try fixture.prepare()
         try fixture.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET last_modified_time=datetime('now')")
-        try checkBoardCLI(fixture)
+        try await checkBoardCLI(fixture)
         try await checkBoardDelivery(fixture, root: dir.appending(path: "delivery"))
 
         try require(Message.destination("board")?.page == .board, "Destination resolves board")
@@ -97,8 +98,44 @@ extension Core {
         equal(second.metrics, item.metrics)
         equal(second.evidence, item.evidence)
         equal(try board.readDossier(for: first), "次日证据")
+        var other = item
+        other.environment = "客户集群"
+        other.prodAction = "调整客户机并发"
+        let separate = try board.add(other, now: now)
+        try require(separate.id != second.id && separate.seenCount == 1, "Same key merged different environments")
+        equal(try board.pin(id: second.id), second)
+        equal(try board.add(other, now: now.addingTimeInterval(86400)).id, separate.id)
+        other.id = second.id
+        other.environment = "第三站"
+        expectFailure { try board.add(other) }
         try board.update(second.id) { $0.status = .declined }
         try require(try board.add(item).id != second.id, "Declined memory must survive aggregation")
+    }
+
+    private func checkVerifiedDays(_ board: BoardLedger, now: Date) throws {
+        var item = BoardPinInput()
+        item.title = "跨日复检"
+        item.day = "2026-11-20"
+        item.environment = "主站"
+        let pin = try board.add(item)
+        do {
+            try board.verify(id: pin.id, cleared: true)
+            preconditionFailure("Unreviewed discovery marked resolved")
+        } catch let error as Problem { equal(error.localizedDescription.contains("待审阅"), true) }
+        equal(try board.pin(id: pin.id), pin)
+        try board.update(pin.id) { $0.status = .verifying }
+        let resolved = try board.verify(id: pin.id, cleared: true, now: now)
+        equal([resolved.firstDay, resolved.day, resolved.verifiedDay], [pin.day, pin.day, "2026-12-29"])
+        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28", memories: false)
+        let snap = BoardSnapshot(pins: pins, runs: [], now: now)
+        equal(snap.verifiedCount(day: snap.today, environment: "主站"), 1)
+        equal(snap.verifiedCount(day: snap.today, environment: "客户机"), 0)
+        equal(snap.verifiedCount(day: pin.day, environment: ""), 0)
+        equal(snap.verifiedCount(day: nil, environment: ""), 1)
+        equal(try board.canvasPins(since: "2027-01-01", day: snap.today, memories: false), [resolved])
+        var legacy = resolved
+        legacy.verifiedDay = ""
+        equal(BoardSnapshot(pins: [legacy], runs: []).verifiedCount(day: pin.day, environment: ""), 1)
     }
 
     private func checkInspectionScope(_ ledger: BoardLedger, now: Date) throws {
@@ -135,14 +172,14 @@ extension Core {
             try fixture.database("Monitor/board.sqlite", sql)
             let pin = try ledger.pin(id: wire)
             try require(pin?.kind == kind && pin?.origin == "" && pin?.posX == 0.4, "Legacy \(wire) did not decode")
-            try require(pin?.severity == .p1 && pin?.firstDay == pin?.day && pin?.seenCount == 1 &&
+            try require(pin?.severity == .p1 && pin?.firstDay == pin?.day && pin?.verifiedDay == "" && pin?.seenCount == 1 &&
                         pin?.route == BoardRoutePlan() && pin?.steps == [] && pin?.dossierPath == "", "Missing legacy defaults")
             try ledger.update(wire) { $0.posY = 0.8 }
             try require(try ledger.pin(id: wire)?.kind == kind, "Legacy \(wire) did not survive a move")
         }
     }
 
-    private func checkBoardCLI(_ sample: ContextFixture) throws {
+    private func checkBoardCLI(_ sample: ContextFixture) async throws {
         let profile = sample.profile
         func run(_ args: String...) throws -> [String: Any] {
             let process = Process(), pipe = Pipe()
@@ -180,6 +217,19 @@ extension Core {
         let changed = object(try Data(contentsOf: file))
         equal(changed?["args"] as? [String], ["CRON_TZ=Asia/Shanghai 30 2 * * *", "unchanged"])
         equal(changed?.number("keep"), 42)
+        var template = changed!
+        template["display_name"] = "每日 02:00 监控画板深度巡检"
+        template["description"] = "每天 02:00（Asia/Shanghai）启动 2–3 小时的只读巡检。复检昨日修复。"
+        let legacy = "执行 02:00 监控画板深度巡检。允许用 2–3 小时查透高价值问题，05:00 前收尾，避开 05:30 磁盘清理。只读取证。"
+        template["args"] = ["30 2 * * *", "agentapi", "--", legacy]
+        try JSONSerialization.data(withJSONObject: template).write(to: file)
+        try schedule.updateTime(hour: 9, minute: 10)
+        let migrated = object(try Data(contentsOf: file))!
+        let args = migrated["args"] as! [String]
+        equal(Array(args.prefix(3)), ["10 9 * * *", "agentapi", "--"])
+        try require(!migrated.text("display_name").contains("02:00") && !migrated.text("description").contains("02:00") &&
+                    args[3].contains("meridian board schedule --json") && args[3].hasSuffix("只读取证。") &&
+                    !args[3].contains("05:00") && !args[3].contains("02:00"), "Schedule copy kept a fixed window")
         equal(try run("routes").number("count"), 2)
         let pin = try run("add", "--title", "导出", "--issue-key", "export", "--severity", "p0", "--step", "看日志",
                           "--step", "改代码", "--collab", "agSolo", "--route-workspace", sample.folder.path,
@@ -190,105 +240,29 @@ extension Core {
         let standard = try run("add", "--title", "排查", "--collab", "ag-codex")
         equal((standard["route"] as? [String: Any])?.text("collab"), "ag-codex")
         let id = pin.text("id")
-        equal(try run("act", "--id", id, "--code-only", "--dry-run").text("mode"), "dry-run")
-        equal(try run("verify", "--id", id, "--result", "cleared").text("statusLabel"), "已验真解决")
-        let reopened = try run("verify", "--id", id, "--result", "recurred", "--note", "再次出现")
-        equal(reopened.text("status"), "unread")
-        equal(reopened.text("verificationNote"), "再次出现")
-    }
-
-    private func checkBoardDelivery(_ sample: ContextFixture, root: URL) async throws {
-        let profile = sample.profile, path = sample.folder.path
-        let routing = BoardRouting(profile: profile)
-        let plan = BoardRoutePlan(workspace: path, conversationID: sample.ag)
-        equal(routing.resolve(plan, defaultWorkspace: "").action, "send")
+        equal(try run("act", "--id", id, "--code-only", "--dry-run").text("prodAction"), "")
+        expectFailure { _ = try run("act", "--id", id, "--code-only", "--confirm-prod", "--dry-run") }
+        expectFailure { _ = try run("verify", "--id", id, "--result", "cleared") }
         let bridge = profile.appending(path: ".gemini/config/meridian-monitor")
-        let dispatch = BoardDispatcher(profile: profile, root: root, workspace: path)
-        let board = BoardLedger(root: root), factory = FactoryLedger(root: root)
-        var input = BoardPinInput()
-        input.title = "验真投递"
-        input.issueKey = "receipt"
-        input.prodAction = "重启线上服务"
-        input.route = plan
-        input.media = [WorkMedia(path: try MediaFixture(root).png.path)]
-        input.dossierSourcePath = root.appending(path: "note.md").path
-        try Data("深研原文".utf8).write(to: URL(fileURLWithPath: input.dossierSourcePath))
-        let pin = try board.add(input)
-        do {
-            _ = try await dispatch.dispatchExecuteVerified(pin: pin)
-            preconditionFailure("Missing desktop bridge")
-        } catch let error as Problem { equal(error.localizedDescription.contains("派发桥"), true) }
-        do {
-            _ = try await dispatch.dispatchCollectVerified(environments: [], windows: [])
-            preconditionFailure("Missing collection bridge")
-        } catch let error as Problem { equal(error.localizedDescription.contains("派发桥"), true) }
-        equal(try board.runs(), [])
         for name in ["receipts", "queue"] {
             try FileManager.default.createDirectory(at: bridge.appending(path: name), withIntermediateDirectories: true)
         }
-        try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
-        for (ok, id) in [(false, ""), (true, ""), (true, "wrong")] {
-            async let request = boardReply(bridge, conversation: id, ok: ok)
-            do { _ = try await dispatch.dispatchExecuteVerified(pin: pin); preconditionFailure("Unverified delivery") }
-            catch let error as Problem { if !ok { equal(error.localizedDescription, "拒绝投递") } }
-            _ = try await request
+        let heartbeat = bridge.appending(path: "dispatch-bridge.alive")
+        try Data().write(to: heartbeat)
+        defer { try? FileManager.default.removeItem(at: heartbeat) }
+        for confirm in [false, true] {
+            async let reply = boardReply(bridge, conversation: sample.ag)
+            let result = try confirm ? run("act", "--id", id, "--confirm-prod") : run("act", "--id", id)
+            let prompt = object(try await reply)!.text("prompt")
+            equal(result.text("prodAction"), confirm ? "更新配置" : "")
+            equal(prompt.contains("更新配置"), confirm)
+            equal(prompt.contains("禁止任何生产写操作"), !confirm)
+            let cleared = try run("verify", "--id", id, "--result", "cleared")
+            equal(cleared.text("statusLabel"), "已验真解决")
+            equal(cleared.text("verifiedDay"), BoardClock.dayKey())
+            let reopened = try run("verify", "--id", id, "--result", "recurred", "--note", "再次出现")
+            equal([reopened.text("status"), reopened.text("verificationNote"), reopened.text("verifiedDay")],
+                  ["unread", "再次出现", ""])
         }
-        do { _ = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [], receiptTimeout: .milliseconds(50))
-            preconditionFailure("Missing receipt") }
-        catch let error as Problem { equal(error.localizedDescription.contains("超时"), true) }
-        equal(try board.runs().first?.status, "failed")
-        equal(try board.pin(id: pin.id), pin)
-        equal(try factory.histories().isEmpty, true)
-
-        async let request = boardReply(bridge, conversation: sample.ag)
-        let sent = try await dispatch.dispatchExecuteVerified(pin: pin, userNote: " 保留原稿 ", codeOnly: true)
-        let row = object(try await request)!
-        equal(row.number("version"), 2)
-        equal([row.text("kind"), row.text("action"), row.text("projectId"), row.text("conversationId")], ["board", "send", "alpha", sample.ag])
-        equal([row.text("taskId"), row.text("pinId")], [sent.taskID, pin.id])
-        let prompt = row.text("prompt")
-        try require([sent.taskID, "保留原稿", pin.dossierPath, "read_file", "独立只读复审", "禁止任何生产写操作"].allSatisfy(prompt.contains)
-                    && !prompt.contains(input.prodAction) && !prompt.contains("深研原文"), "Unsafe prompt or inline dossier")
-        equal(row["attachments"] as? [[String: String]], [["path": pin.media[0].path, "kind": "image", "mimeType": "image/png"]])
-        let linked = try board.pin(id: pin.id)!
-        equal(linked.status, .active)
-        equal([linked.route.conversationID, linked.conversationID, linked.linkedTaskID, linked.userNote], [sample.ag, sample.ag, sent.taskID, "保留原稿"])
-        equal(try factory.histories().map { $0.map(\.source.conversation) }, [[sample.ag]])
-        var update = WorkUpdate()
-        update.id = sent.taskID
-        update.progress = 65
-        for (state, label) in [(WorkState.needsYou, "等你拍板"), (.blocked, "卡住了"), (.paused, "已暂停"),
-                               (.working, "处理中 65%"), (.done, "已合入 · 待复检")] {
-            update.state = state
-            try factory.append(update)
-            let events = try factory.latest(for: [sent.taskID])
-            equal(BoardSnapshot(pins: [linked], runs: [], latest: events).entries.first?.deliveryLabel, label)
-        }
-        var newer = BoardPinInput()
-        newer.title = "另一项正在开发"
-        try board.update(board.add(newer).id) { $0.status = .active }
-        equal(try board.pins(status: .verifying, limit: 1).first?.id, pin.id)
-        let reopened = try board.add(input)
-        try require(reopened.id == pin.id && reopened.status == .unread && reopened.linkedTaskID.isEmpty
-                    && reopened.verificationNote.contains("复发"), "Completed task blocked recurrence")
-
-        try sample.database(".gemini/antigravity/conversation_summaries.db", "UPDATE conversation_summaries SET killed=1")
-        let fallback = routing.resolve(plan, defaultWorkspace: "")
-        try require(fallback.fellBackToNew && fallback.action == "new" && fallback.plan.workspace == path, "Wrong fallback")
-        let preview = try await dispatch.dispatchExecuteVerified(pin: reopened, dryRun: true)
-        try require(preview.fellBackToNew && preview.conversationID.isEmpty, "Preview and actual route differ")
-        async let retry = boardReply(bridge, conversation: "new-conversation")
-        let solo = BoardRoutePlan(workspace: path, conversationID: sample.ag, collab: .agSolo)
-        let next = try await dispatch.dispatchExecuteVerified(pin: reopened, routeOverride: solo, codeOnly: false)
-        let approved = object(try await retry)!.text("prompt")
-        try require(next.fellBackToNew && approved.contains(input.prodAction) && approved.contains("Antigravity 独立执行"), "Approval scope")
-        equal(try board.pin(id: pin.id)?.route.conversationID, "new-conversation")
-        async let collection = boardReply(bridge, conversation: "inspection")
-        let run = try await dispatch.dispatchCollectVerified(environments: ["示例"], windows: [])
-        equal(object(try await collection)?.text("runId"), run.runID)
-        equal(try board.runs().first?.conversationID, "inspection")
-        try RouterScope(folders: []).save(profile: profile)
-        equal(try routing.options(), [])
-        try require(routing.resolve(plan, defaultWorkspace: "").error != nil, "Disabled directory accepted")
     }
 }

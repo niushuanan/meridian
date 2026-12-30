@@ -31,6 +31,15 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
     }
 }
 
+package struct BoardPendingDispatch: LocalizedError {
+    package let requestID = UUID()
+    package let taskID, note: String
+    package let target: BoardResolvedRoute
+    fileprivate let pinID, title, taskTitle: String
+    fileprivate let media: [WorkMedia]
+    package fileprivate(set) var errorDescription: String?
+}
+
 package struct BoardDispatcher: Sendable {
     package let profile, root: URL
     private let workspacePath: String
@@ -73,7 +82,7 @@ package struct BoardDispatcher: Sendable {
     }
 
     package func dispatchExecuteVerified(pin: BoardPin, userNote: String = "", routeOverride: BoardRoutePlan? = nil,
-                                         codeOnly: Bool = true, receiptTimeout: Duration = .seconds(10),
+                                         codeOnly: Bool = true, receiptTimeout: Duration? = nil,
                                          dryRun: Bool = false) async throws -> BoardDispatchReceipt {
         let target = try destination(routeOverride ?? pin.route, dryRun: dryRun)
         let project = WorkProject(target.plan.workspace).displayName
@@ -90,14 +99,34 @@ package struct BoardDispatcher: Sendable {
         let note = userNote.trimmingCharacters(in: .whitespacesAndNewlines)
         let taskID = pin.linkedTaskID.isEmpty ? BoardLedger.shortID() : pin.linkedTaskID
         let prompt = executePrompt(pin: pin, userNote: note, plan: target.plan, taskID: taskID, codeOnly: codeOnly)
-        let receipt = try await deliver(target, title: title, prompt: prompt, taskID: taskID,
-                                        pinID: pin.id, media: pin.media, timeout: receiptTimeout)
+        let pending = BoardPendingDispatch(taskID: taskID, note: note, target: target, pinID: pin.id, title: title,
+                                           taskTitle: String(pin.title.prefix(22)), media: pin.media)
+        try enqueue(pending.requestID, target, title: title, prompt: prompt, taskID: taskID, pinID: pin.id, media: pin.media)
+        let timeout = receiptTimeout ?? .seconds(pin.media.isEmpty ? 10 : 20)
+        return try await checkReceipt(for: pending, timeout: timeout)
+    }
 
-        // Reserve only an ID before delivery. The factory transaction rolls back if the board write fails.
+    // A late reply is authoritative even if the bridge has gone offline or the route has since changed.
+    package func checkReceipt(for pending: BoardPendingDispatch, timeout: Duration = .zero) async throws -> BoardDispatchReceipt {
+        let receipt: BoardDispatchReceipt
+        do {
+            receipt = try await verified(pending.requestID, pending.target, title: pending.title,
+                                         taskID: pending.taskID, timeout: timeout)
+        } catch let rejection as Problem {
+            throw rejection
+        } catch {
+            var waiting = pending
+            waiting.errorDescription = (error as? DeliveryPending)?.errorDescription ?? "派发结果未确认，请核对原回执。"
+            throw waiting
+        }
+
+        let board = BoardLedger(root: root)
+        let factory = FactoryLedger(root: root)
+        let note = pending.note
         var update = WorkUpdate()
-        update.id = taskID
-        update.project = project
-        update.title = String(pin.title.prefix(22))
+        update.id = pending.taskID
+        update.project = WorkProject(receipt.route.workspace).displayName
+        update.title = pending.taskTitle
         update.client = .antigravity
         update.conversation = receipt.conversationID
         update.conversationTitle = receipt.route.conversationTitle
@@ -106,15 +135,29 @@ package struct BoardDispatcher: Sendable {
         update.state = .working
         update.step = "监控画板立项"
         update.note = note.isEmpty ? receipt.summary : "画板补充意见：\(note)"
-        update.media = pin.media
+        update.media = pending.media
+        func link() throws {
+            try board.update(pending.pinID) { receipt.link(&$0, note: note) }
+        }
         do {
-            try FactoryLedger(root: root).append(update) { _ in
-                try board.update(pin.id) { receipt.link(&$0, note: note) }
+            // The recipient may have checked in before the late reply. Never reset that task's progress.
+            if let event = try factory.latest(for: [pending.taskID]).first, event.source.conversation == receipt.conversationID {
+                let saved = try board.pin(id: pending.pinID)
+                if saved?.linkedTaskID != pending.taskID || saved?.conversationID != receipt.conversationID { try link() }
+            } else {
+                try factory.append(update) { _ in try link() }
             }
         } catch {
-            throw Problem("已送达对话 \(receipt.conversationID)，任务关联失败，请勿重复派发。\(error.localizedDescription)")
+            var waiting = pending
+            waiting.errorDescription = "已送达对话，任务关联失败，请再查回执。\(error.localizedDescription)"
+            throw waiting
         }
         return receipt
+    }
+
+    package func abandon(_ pending: BoardPendingDispatch) throws {
+        let request = queueFile(pending.requestID)
+        if request.exists { try FileManager.default.removeItem(at: request) }
     }
 
     package func dispatchCollectVerified(environments: [String], windows: [String],
@@ -138,24 +181,29 @@ package struct BoardDispatcher: Sendable {
         详细证据写入本地研究包并用 --dossier 归档。无新发现可报 0 条。
         结束后执行 meridian board run-finish --id \(run.id) --status done --count <条数> --json，失败请填 failed 并说明原因。
         """
+        let request = UUID()
         let receipt: BoardDispatchReceipt
         do {
-            receipt = try await deliver(target, title: title, prompt: prompt, runID: run.id, timeout: receiptTimeout)
+            try enqueue(request, target, title: title, prompt: prompt, runID: run.id)
+            receipt = try await verified(request, target, title: title, runID: run.id, timeout: receiptTimeout)
         } catch {
-            try board.finishRun(id: run.id, status: "failed", note: error.localizedDescription)
-            throw error
+            try? FileManager.default.removeItem(at: queueFile(request))
+            let reason = (error as? DeliveryPending)?.canCheck == true ? "等待桌面派发回执超时，请先核对巡检对话。" : error.localizedDescription
+            try board.finishRun(id: run.id, status: "failed", note: reason)
+            throw Problem(reason)
         }
         try board.finishRun(id: run.id, status: nil, conversationID: receipt.conversationID, note: receipt.summary)
         return receipt
     }
 
-    private func deliver(_ target: BoardResolvedRoute, title: String, prompt: String, taskID: String = "",
-                         pinID: String = "", runID: String = "", media: [WorkMedia] = [],
-                         timeout: Duration) async throws -> BoardDispatchReceipt {
-        let id = UUID().uuidString.lowercased()
-        let queue = bridge.appending(path: "queue")
-        let request = queue.appending(path: id + ".json")
-        let receipt = bridge.appending(path: "receipts/\(id).json")
+    private func queueFile(_ request: UUID) -> URL {
+        bridge.appending(path: "queue/\(request.uuidString.lowercased()).json")
+    }
+
+    private func enqueue(_ requestID: UUID, _ target: BoardResolvedRoute, title: String, prompt: String,
+                         taskID: String = "", pinID: String = "", runID: String = "", media: [WorkMedia] = []) throws {
+        let id = requestID.uuidString.lowercased()
+        let request = queueFile(requestID)
         let plan = target.plan
         let payload: [String: Any] = [
             "version": 2, "id": id, "kind": "board", "action": target.action, "workspace": plan.workspace,
@@ -164,33 +212,22 @@ package struct BoardDispatcher: Sendable {
             "pinId": pinID, "runId": runID, "createdAt": Date().formatted(.iso8601)
         ]
         do {
-            try FileManager.default.createDirectory(at: queue, withIntermediateDirectories: true,
+            try FileManager.default.createDirectory(at: request.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try PrivateFile.replace(request, with: JSONSerialization.data(withJSONObject: payload))
         } catch { throw Problem("无法写入派发队列，请检查目录权限和磁盘空间。") }
+    }
 
-        let end = ContinuousClock.now + timeout
-        defer { if request.exists { try? FileManager.default.removeItem(at: request) } }
-        while true {
-            if receipt.exists {
-                guard let row = object(try Data(contentsOf: receipt)) else { throw Problem("派发回执无法解析，请核对桌面对话。") }
-                let conversation = row.text("conversationId").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard row["ok"] as? Bool == true, !conversation.isEmpty,
-                      plan.isNewConversation || plan.conversationID == conversation else {
-                    let reason = Evidence.redact(row.text("error"))
-                    throw Problem(reason.isEmpty ? "回执未确认目标对话，请先在 Antigravity 核对。" : reason)
-                }
-                var actual = plan
-                actual.conversationID = conversation
-                if plan.isNewConversation { actual.conversationTitle = title }
-                if !row.text("projectId").isEmpty { actual.projectID = row.text("projectId") }
-                return BoardDispatchReceipt(mode: "desktop-bridge", title: title, taskID: taskID, runID: runID,
-                                            route: actual, action: target.action, fellBackToNew: target.fellBackToNew)
-            }
-            let remaining = ContinuousClock.now.duration(to: end)
-            guard remaining > .zero else { throw Problem("等待桌面派发回执超时，请先核对 Antigravity 对话，避免重复派发。") }
-            try await Task.sleep(for: min(remaining, .milliseconds(100)))
-        }
+    private func verified(_ requestID: UUID, _ target: BoardResolvedRoute, title: String, taskID: String = "",
+                          runID: String = "", timeout: Duration) async throws -> BoardDispatchReceipt {
+        var actual = target.plan
+        let receipt = try await DesktopReceipt.wait(in: bridge, request: requestID, expected: actual.conversationID,
+                                                    timeout: timeout)
+        if actual.isNewConversation { actual.conversationTitle = title }
+        actual.conversationID = receipt.conversation
+        if !receipt.project.isEmpty { actual.projectID = receipt.project }
+        return BoardDispatchReceipt(mode: "desktop-bridge", title: title, taskID: taskID, runID: runID,
+                                    route: actual, action: target.action, fellBackToNew: target.fellBackToNew)
     }
 
     private static func attachment(_ media: WorkMedia) -> [String: String] {

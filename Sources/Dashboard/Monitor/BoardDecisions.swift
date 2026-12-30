@@ -68,6 +68,10 @@ extension BoardState {
 
     func submit(_ pin: BoardPin) {
         guard !sending, production == nil, pin.status == .unread, current?.id == pin.id else { return }
+        if let pending = pendingDispatches[pin.id] {
+            deliver(pin, note: pending.note) { try await $0.checkReceipt(for: pending) }
+            return
+        }
         if editor == .reason {
             decline(pin)
             return
@@ -86,7 +90,14 @@ extension BoardState {
     }
 
     private func execute(_ request: Request, codeOnly: Bool) {
-        let pin = request.pin
+        deliver(request.pin, note: request.note) { dispatcher in
+            try await dispatcher.dispatchExecuteVerified(pin: request.pin, userNote: request.note,
+                                                         routeOverride: request.route, codeOnly: codeOnly)
+        }
+    }
+
+    private func deliver(_ pin: BoardPin, note: String,
+                         using send: @escaping (BoardDispatcher) async throws -> BoardDispatchReceipt) {
         guard !sending, current?.id == pin.id else { return }
         guard let dispatcher else { flash("样本不会发出任务"); return }
         let next = successor(of: pin)
@@ -94,18 +105,35 @@ extension BoardState {
         Task {
             defer { sending = false }
             do {
-                let receipt = try await dispatcher.dispatchExecuteVerified(
-                    pin: pin, userNote: request.note, routeOverride: request.route, codeOnly: codeOnly
-                )
+                let receipt = try await send(dispatcher)
+                pendingDispatches[pin.id] = nil
                 if let i = snapshot.entries.firstIndex(where: { $0.id == pin.id }) {
-                    receipt.link(&snapshot.entries[i].pin, note: request.note)
+                    receipt.link(&snapshot.entries[i].pin, note: note)
                 }
                 clearDrafts(pin.id)
                 advance(to: next)
                 flash(receipt.summary)
                 reload()
-            } catch { flash(error.localizedDescription, isError: true) }
+            } catch let pending as BoardPendingDispatch {
+                pendingDispatches[pin.id] = pending
+                editor = nil
+                flash(pending.localizedDescription, isError: true)
+            } catch {
+                pendingDispatches[pin.id] = nil
+                if !note.isEmpty { editor = .note }
+                flash(error.localizedDescription, isError: true)
+            }
         }
+    }
+
+    func abandon(_ pin: BoardPin) {
+        guard !sending, let pending = pendingDispatches[pin.id], let dispatcher else { return }
+        do {
+            try dispatcher.abandon(pending)
+            pendingDispatches[pin.id] = nil
+            if !pending.note.isEmpty { editor = .note }
+            flash("已放弃等待。原消息可能已送达，请先核对对话。")
+        } catch { flash(error.localizedDescription, isError: true) }
     }
 
     private func clearDrafts(_ id: String) {

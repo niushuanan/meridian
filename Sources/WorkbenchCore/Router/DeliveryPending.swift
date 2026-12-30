@@ -26,3 +26,34 @@ package enum DeliveryPending: LocalizedError {
         }
     }
 }
+
+// Board and router use the same Sidecar v2 receipts. A check only reads the original request's reply.
+struct DesktopReceipt {
+    let conversation, project, method: String
+
+    static func wait(in bridge: URL, request: UUID, expected: String, timeout: Duration) async throws -> Self {
+        let file = bridge.appending(path: "receipts/\(request.uuidString.lowercased()).json")
+        let end = ContinuousClock.now + timeout
+        while true {
+            if file.exists {
+                guard let data = try? Data(contentsOf: file), let row = object(data) else {
+                    throw DeliveryPending.unknown(.antigravity, request: request, conversation: expected)
+                }
+                let conversation = row.text("conversationId").trimmingCharacters(in: .whitespacesAndNewlines)
+                let method = row.text("mode")
+                if row["ok"] as? Bool == true, !conversation.isEmpty, expected.isEmpty || conversation == expected {
+                    return Self(conversation: conversation, project: row.text("projectId"), method: method)
+                }
+                // The bridge sets mode before writing. Only an explicit preflight rejection permits a new send.
+                let reason = row.text("error")
+                if row["ok"] as? Bool == false, method.isEmpty, !reason.isEmpty,
+                   !reason.contains("结果未知"), !reason.contains("超时") { throw Problem(Evidence.redact(reason)) }
+                throw DeliveryPending.unknown(.antigravity, request: request,
+                                              conversation: conversation.isEmpty ? expected : conversation)
+            }
+            let remaining = ContinuousClock.now.duration(to: end)
+            guard remaining > .zero else { throw DeliveryPending.waiting(request) }
+            try await Task.sleep(for: min(remaining, .milliseconds(100)))
+        }
+    }
+}

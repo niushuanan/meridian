@@ -121,6 +121,17 @@ private struct BoardDecisionBar: View {
         if active && state.sending {
             Text("正在等待 Antigravity 回执…").ui(13, .medium, Theme.control)
                 .frame(maxWidth: .infinity, minHeight: 32).controlID("board-sending")
+        } else if state.pendingDispatches[pin.id] != nil {
+            HStack(spacing: 8) {
+                Text("派发待确认").ui(12.5, .medium, Theme.control)
+                Spacer(minLength: 0)
+                ActionButton("查询回执", kind: .primary, tint: Theme.ink, height: 32, radius: 8) {
+                    state.submit(pin)
+                }.controlID(active ? "board-check-receipt" : "")
+                ActionButton("放弃等待", height: 32) { state.abandon(pin) }
+                    .help("已发出的消息无法撤回，请先在 Antigravity 核对。")
+                    .controlID(active ? "board-abandon" : "")
+            }
         } else if active, let editor = state.editor {
             let note = editor == .note
             let draft = Binding<String>(

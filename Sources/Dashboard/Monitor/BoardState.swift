@@ -50,6 +50,7 @@ import WorkbenchCore
     var dossierOpen = false
     var preview: WorkMedia?
     var production: Request?
+    var pendingDispatches = [String: BoardPendingDispatch]()
     var sending = false
     var collecting = false
     private(set) var schedule: BoardScheduleState?

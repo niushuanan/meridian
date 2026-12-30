@@ -11,6 +11,7 @@ func boardReply(_ bridge: URL, conversation: String, ok: Bool = true) async thro
             let row: [String: Any] = ["ok": ok, "conversationId": conversation, "projectId": "alpha", "error": ok ? "" : "拒绝投递"]
             try PrivateFile.replace(bridge.appending(path: "receipts/" + file.lastPathComponent),
                                     with: JSONSerialization.data(withJSONObject: row))
+            try FileManager.default.removeItem(at: file)
             return payload
         }
         try await Task.sleep(for: .milliseconds(10))

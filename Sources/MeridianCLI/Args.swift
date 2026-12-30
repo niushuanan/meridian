@@ -47,8 +47,8 @@ struct Args {
     meridian board add --title 标题 [--severity p0|p1|p2] [--issue-key 根因] [--step 步骤，可重复]
         [--dossier 研究包路径] [--prod-action 生产动作] [--route-workspace 目录]
         [--route-conv 对话ID] [--route-conv-title 对话标题] [--collab ag-codex|ag-solo]
-    meridian board act --id ID [--note 补充意见] [--code-only] [--dry-run]
-    act 会一并授权卡片列明的生产动作。仅改代码请加 --code-only，预览请加 --dry-run。
+    meridian board act --id ID [--note 补充意见] [--code-only|--confirm-prod] [--dry-run]
+    act 默认仅改代码。只有 --confirm-prod 授权卡片列明的生产动作，预览请加 --dry-run。
     meridian board schedule [--time HH:MM]
     meridian board verify --id ID --result cleared|recurred [--note 复检结果]
     meridian open [token|accounts|board|pipeline|digest|memory|commands]
@@ -102,7 +102,7 @@ struct Args {
             keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "origin", "proposal",
                     "modules", "raw-sample", "media", "gif", "x", "y", "severity", "issue-key", "step", "dossier",
                     "prod-action", "route-workspace", "route-conv", "route-conv-title", "collab"]
-        case "board.act": keys = ["id", "note"]; flags = ["dry-run", "code-only"]
+        case "board.act": keys = ["id", "note"]; flags = ["dry-run", "code-only", "confirm-prod"]
         case "board.schedule": keys = ["time"]
         case "board.verify": keys = ["id", "result", "note"]
         case "board.decline": keys = ["id", "reason"]
@@ -135,6 +135,7 @@ struct Args {
             } else { throw Failure.usage }
         }
         target = positional
+        if has("confirm-prod") && has("code-only") { throw Failure.usage }
         if (command == "work.done" || ["board.act", "board.decline", "board.restore", "board.run-finish"].contains(command)) && !has("id") { throw Failure.usage }
         if (name == "ask" || name == "run") && [positional != nil, has("models"), has("sessions")].count(where: { $0 }) != 1 {
             throw Failure.usage
