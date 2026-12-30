@@ -1,16 +1,17 @@
 import SwiftUI
 import MenuPanel
+import Instrument
 
 private let connectorStroke = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
 
 struct AutoSetupFlowDiagram: View {
     var body: some View {
         HStack(spacing: 12) {
-            Label("复制配置手册", systemImage: "doc.on.doc")
+            Label("复制配置 Skill", systemImage: "doc.on.doc")
             FlowArrow().layoutPriority(-1)
             Label("发给任意 Agent", systemImage: "paperplane")
             FlowArrow().layoutPriority(-1)
-            Label("CLI 同步工作台", systemImage: "terminal")
+            Label("自动写入工作台", systemImage: "terminal")
         }
         .labelStyle(.titleAndIcon).ui(13, .medium)
         .accessibilityElement(children: .combine)
@@ -35,11 +36,12 @@ private struct FlowArrow: View {
 }
 
 struct RuntimeBranchDiagram: View {
-    let logo: BrandLogos
+    let logo: BrandLogos?
 
     var body: some View {
         VStack(spacing: 6) {
-            BrandSymbol(brand: logo).frame(width: 32, height: 32)
+            if let logo { BrandSymbol(brand: logo).frame(width: 32, height: 32) }
+            else { Image(systemName: "cpu").font(.system(size: 26)).frame(height: 32) }
             Canvas { context, size in
                 let middle = size.width / 2, end = size.height - 1
                 var path = Path()
@@ -70,12 +72,14 @@ struct RuntimeBranchDiagram: View {
 struct AgentLoopDiagram: View {
     struct Node: Identifiable {
         let id, name: String
-        let logo: BrandLogos
+        let logo: BrandLogos?
         let role: String
     }
 
     let nodes: [Node]
     let isLoop: Bool
+    var returnTo: Int?
+    var returnFrom: Int?
     var selectedID: String?
     let onSelect: (String) -> Void
     @State private var hoveredID: String?
@@ -92,10 +96,11 @@ struct AgentLoopDiagram: View {
                     }
                 }
             }
-            .padding(.bottom, connected ? 24 : 0)
+            .padding(.bottom, connected && returnTo != nil ? 24 : 0)
             .background(alignment: .bottom) {
-                if connected {
-                    returnPath
+                if connected, let returnTo, let returnFrom, returnFrom > returnTo {
+                    returnPath.padding(.leading, CGFloat(returnTo) * (nodeWidth + 26))
+                        .padding(.trailing, CGFloat(nodes.count - 1 - returnFrom) * (nodeWidth + 26))
                 }
             }
         }
@@ -107,7 +112,8 @@ struct AgentLoopDiagram: View {
         let fill = selected ? Theme.selection : hoveredID == node.id ? Theme.pillHover : .clear
         return Button { onSelect(node.id) } label: {
             VStack(spacing: 5) {
-                BrandSymbol(brand: node.logo).frame(width: 32, height: 32).accessibilityHidden(true)
+                if let logo = node.logo { BrandSymbol(brand: logo).frame(width: 32, height: 32).accessibilityHidden(true) }
+                else { Image(systemName: "terminal").font(.system(size: 24)).frame(height: 32) }
                 Text(node.name).ui(13, .semibold)
                 if !node.role.isEmpty { Text(node.role).ui(12.5, .regular, Theme.ink2) }
             }
@@ -140,7 +146,7 @@ struct AgentLoopDiagram: View {
             context.stroke(tip, with: .color(Theme.faint), style: connectorStroke)
         }
         .frame(height: 20)
-        .accessibilityLabel("返工时回到第一个节点")
+        .accessibilityLabel("打回返工")
     }
 }
 
@@ -152,14 +158,17 @@ struct StageMiniPreview: View {
     }
 
     let stages: [Stage]
+    var onExpand: (() -> Void)?
 
     var body: some View {
-        ScrollView(.horizontal) {
+        if let onExpand {
             HStack(spacing: 8) {
-                ForEach(stages) { stage in
-                    column(stage)
-                }
-                Text("+ 无限扩展").ui(13, .medium, Theme.ink2).padding(.horizontal, 6)
+                ForEach(stages) { column($0) }
+                ActionButton("无限扩展", icon: "plus", action: onExpand).controlID("settings-expand")
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {
+                ForEach(stages) { column($0) }
             }
         }
     }
@@ -170,15 +179,25 @@ struct StageMiniPreview: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(stage.number)
-                Spacer(minLength: 8)
+                Spacer(minLength: 2)
                 Text("\(stage.progress)%")
-            }.ui(12.5, .medium, tone)
-            Text(stage.name).ui(13, .semibold)
+                    .scrollTargetFrame("preview-\(stage.id)-\(stage.progress)")
+            }.ui(12.5, .medium, tone).lineLimit(1)
+            Text(stage.name).ui(13, .semibold).lineLimit(2)
+                .scrollTargetFrame("preview-\(stage.name)")
             ShareBar(fraction: Double(stage.progress) / 100, color: tone)
         }
-        .frame(minWidth: 66, alignment: .leading)
-        .padding(10).insetWell(radius: Theme.rowRadius, color: fill)
+        .padding(9).insetWell(radius: Theme.rowRadius, color: fill)
         .accessibilityElement(children: .combine)
         .controlID("settings-stage-\(stage.id)")
+    }
+}
+
+extension StageMiniPreview {
+    init(_ workflow: WorkflowConfig, onExpand: (() -> Void)? = nil) {
+        self.init(stages: workflow.stages.enumerated().map { index, stage in
+            Stage(id: stage.id, number: String(format: "%02d", index + 1), name: stage.name, progress: stage.progress,
+                  isApproval: stage.role == .approval, isTerminal: stage.role == .terminal)
+        }, onExpand: onExpand)
     }
 }
