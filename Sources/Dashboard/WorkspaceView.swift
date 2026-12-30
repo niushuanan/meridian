@@ -14,7 +14,7 @@ struct WorkspaceView: View {
         let preview = model.delivery.preview
         let request = model.board.production
         let image = model.board.preview
-        let covered = finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
+        let covered = model.tourActive || finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
             || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil
         ZStack {
             // Resize mounted hosts once. Only the sidebar slides over the new canvas.
@@ -59,6 +59,15 @@ struct WorkspaceView: View {
         }
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: preview != nil)
         .frame(minWidth: DashboardWindow.compact.width, minHeight: DashboardWindow.compact.height)
+        .allowsHitTesting(!model.tourActive)
+        .accessibilityHidden(model.tourActive)
+        .overlayPreferenceValue(TourAnchorKey.self) { anchors in
+            if model.tourActive { TourOverlay(model: model, preferences: anchors) }
+        }
+        .onChange(of: model.config.value.workflow) {
+            model.delivery.stageFocus = nil
+            model.delivery.invalidate()
+        }
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()
@@ -166,7 +175,7 @@ struct MountedPages: NSViewRepresentable {
 private struct WorkbenchPages: View {
     let model: Workspace
     var body: some View {
-        MountedPages(model: model, selected: model.page)
+        MountedPages(model: model, selected: model.displayedPage)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.canvas)
     }

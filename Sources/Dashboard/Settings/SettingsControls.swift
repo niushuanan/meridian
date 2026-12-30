@@ -1,0 +1,87 @@
+import SwiftUI
+import Instrument
+
+struct SettingsCopyButton: View {
+    let config: ConfigState
+    var title = "复制配置 Skill"
+    var kind: ActionButton.Kind = .primary
+    let action: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        ActionButton(copied ? "已复制" : title, icon: copied ? "checkmark" : nil, kind: kind,
+                     height: kind == .primary ? 34 : 28) {
+            action()
+            copied = config.error.isEmpty
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled { copied = false }
+        }
+    }
+}
+
+struct SettingField: View {
+    let title: String
+    let value: String
+    var live = false
+    let save: (String) -> Void
+    @State private var draft: String?
+
+    var body: some View {
+        WorkbenchTextField(title, text: Binding(get: { draft ?? value }, set: { text in
+            draft = text
+            if live && !text.isEmpty { save(text) }
+        }), icon: nil, size: 13, submitOnBlur: true, submit: {
+            if let draft, draft != value { save(draft) }
+            draft = nil
+        }, cancel: { draft = nil })
+    }
+}
+
+struct SettingsOrder: View {
+    let index: Int
+    let count: Int
+    let move: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ActionButton("", icon: "chevron.up") { move(-1) }
+                .disabled(index == 0).accessibilityLabel("上移").help("上移")
+            ActionButton("", icon: "chevron.down") { move(1) }
+                .disabled(index + 1 >= count).accessibilityLabel("下移").help("下移")
+        }
+    }
+}
+
+// Display argv as editable text. Quoting is local, without invoking a shell.
+enum SettingsCommand {
+    static func format(_ args: [String]) -> String {
+        args.map { part in
+            if !part.isEmpty && !part.contains(where: { $0.isWhitespace || "'\"\\".contains($0) }) { return part }
+            return "\"" + part.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }.joined(separator: " ")
+    }
+
+    static func parse(_ text: String) throws -> [String] {
+        var arguments = [String](), part = ""
+        var quote: Character?
+        var escaping = false, active = false
+        for character in text {
+            if escaping { part.append(character); escaping = false }
+            else if character == "\\", quote != "'" { escaping = true }
+            else if let end = quote {
+                if character == end { quote = nil } else { part.append(character) }
+            } else if character == "\"" || character == "'" { quote = character }
+            else if character.isWhitespace {
+                if active { arguments.append(part); part = ""; active = false }
+                continue
+            } else { part.append(character) }
+            active = true
+        }
+        guard quote == nil && !escaping else { throw Problem("请补全命令中的引号或转义字符。") }
+        if active { arguments.append(part) }
+        return arguments
+    }
+}

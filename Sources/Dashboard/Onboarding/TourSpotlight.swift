@@ -2,11 +2,7 @@ import SwiftUI
 import Instrument
 
 struct TourAnchorKey: PreferenceKey {
-    enum Target: Equatable {
-        case commands, page(Page), toolbar
-    }
-
-    typealias Value = [(target: Target, bounds: Anchor<CGRect>)]
+    typealias Value = [(target: TourTarget, bounds: Anchor<CGRect>)]
     static var defaultValue: Value { [] }
 
     static func reduce(value: inout Value, nextValue: () -> Value) {
@@ -15,8 +11,10 @@ struct TourAnchorKey: PreferenceKey {
 }
 
 extension View {
-    func tourAnchor(_ target: TourAnchorKey.Target) -> some View {
-        anchorPreference(key: TourAnchorKey.self, value: .bounds) { [(target, $0)] }
+    func tourAnchor(_ target: TourTarget?) -> some View {
+        anchorPreference(key: TourAnchorKey.self, value: .bounds) { bounds in
+            target.map { [($0, bounds)] } ?? []
+        }
     }
 }
 
@@ -27,7 +25,7 @@ struct SpotlightBackdrop: View {
     var body: some View {
         Cutout(hole: hole)
             .fill(Theme.ink.opacity(0.20), style: FillStyle(eoFill: true))
-            .animation(reducedMotion ? nil : .easeInOut(duration: 0.24), value: hole)
+            .animation(reducedMotion ? nil : .easeOut(duration: 0.14), value: hole)
             .accessibilityHidden(true)
     }
 

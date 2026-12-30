@@ -3,6 +3,22 @@ import Instrument
 import WorkbenchCore
 
 extension Workspace {
+    func startOnboarding(replay: Bool) {
+        guard replay || !config.value.onboardingDismissed else { return }
+        tour.replay()
+    }
+
+    private func settingsStep(_ name: String) -> Int? {
+        switch name.lowercased() {
+        case "runtime": 1
+        case "agents", "collaboration": 2
+        case "stages", "workflow": 3
+        case "workspaces", "workspace", "projects", "monitor", "sidebar": 4
+        case "protocol", "cli", "skills", "health": 5
+        default: Int(name).flatMap { (1...5).contains($0) ? $0 : nil }
+        }
+    }
+
     func navigate(_ target: Page, id: String = "") {
         delivery.cancelFinish()
         if commands.visible { commands.close() }
@@ -30,7 +46,11 @@ extension Workspace {
             else if id.hasPrefix("conversation:"), let event = Int64(id.dropFirst("conversation:".count)) {
                 delivery.openEvent(event)
             }
-        case .memory, .settings: break
+        case .settings:
+            if id.hasPrefix("section:") {
+                settingsSection = settingsStep(String(id.dropFirst(8)))
+            }
+        case .memory: break
         }
     }
 
@@ -52,13 +72,21 @@ extension Workspace {
     }
 
     func showCommands() {
-        if hasModal { return }
+        if hasModal || tourActive { return }
         agent.panel?.pause()
         if commands.visible { return }
         commands.open()
     }
 
     func handle(_ message: Message) {
+        if message.action == .open, message.id == "tour" {
+            startOnboarding(replay: true)
+            return
+        }
+        if tourActive, message.action == .account || message.action == .assistant ||
+            (message.action == .open && message.page != nil && message.id != "home") {
+            tour.dismiss(permanent: false)
+        }
         switch message.action {
         case .routerSync: agent.routing.update()
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
@@ -66,7 +94,10 @@ extension Workspace {
         case .keyEnabled, .keyDisabled:
             agent.recorder.available = message.action == .keyEnabled
         case .assistant: showCommands()
-        case .open: if let target = message.page { navigate(target, id: message.id) }
+        case .open:
+            if message.id == "home" {
+                if !tourActive { navigate(homePage) }
+            } else if let target = message.page { navigate(target, id: message.id) }
         case .account: navigate(.accounts, id: message.id)
         case .batch: token.batch()
         case .refresh:
@@ -92,6 +123,7 @@ extension Workspace {
     }
 
     func shortcut(_ event: NSEvent) -> Bool {
+        if tourActive { return tour.shortcut(event) }
         if page == .board, board.production != nil || board.preview != nil {
             if event.keyCode == 53 { return board.escape() }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
@@ -128,8 +160,9 @@ extension Workspace {
             let key = event.charactersIgnoringModifiers ?? ""
             if key == "\\" { sidebarCollapsed.toggle(); return true }
             if key == "k" { showCommands(); return true }
-            if let number = Int(key), Page.allCases.indices.contains(number - 1) {
-                navigate(Page.allCases[number - 1])
+            if key == "," { navigate(.settings); return true }
+            if let number = Int(key), visiblePrimaryPages.indices.contains(number - 1) {
+                navigate(visiblePrimaryPages[number - 1])
                 return true
             }
         }
