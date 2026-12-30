@@ -59,11 +59,11 @@ struct SettingsView: View {
                             reader.scrollTo(section, anchor: .top)
                             model.settingsSection = nil
                         }
-                        .onChange(of: demo?.expanded, initial: true) { _, expanded in
-                            if expanded == true && area.size.height < 610 {
-                                withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
-                                    reader.scrollTo("runtime-overview", anchor: .top)
-                                }
+                        .onChange(of: demo?.beat.event, initial: true) { _, event in
+                            let fitsDiagram = area.size.height >= 640
+                            guard event == .advanced || (event == .harness && !fitsDiagram) else { return }
+                            withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
+                                reader.scrollTo(fitsDiagram ? "runtime-overview" : "runtime-choices", anchor: .top)
                             }
                         }
                         if wide || demo != nil { anchors(reader) }
@@ -93,7 +93,11 @@ struct SettingsView: View {
             Spacer(minLength: 6)
             SettingsCopyButton(config: config, action: config.copySetupPrompt).controlID("settings-copy")
         }
-        .frame(height: 54).ruled().controlID("settings-setup")
+        .padding(18)
+        .background(LinearGradient(colors: [Theme.inset, Theme.merged.opacity(0.06)],
+                                   startPoint: .leading, endPoint: .trailing),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .hairline(radius: 14).controlID("settings-setup")
     }
 
     private func section(_ number: Int, columns: Bool) -> some View {

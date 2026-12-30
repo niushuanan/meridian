@@ -51,7 +51,7 @@ struct SettingsPresetCard: View {
                 Text("把经常重复的要求存为预设，派发任务时可以直接选用。")
                     .ui(12.5, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
             }
-        }
+        }.padding(16).surfaceCard(radius: 12)
     }
 
     private func update(_ id: String, _ key: WritableKeyPath<RoutingConfig.Preset, String>, _ text: String) {
