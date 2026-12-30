@@ -1,7 +1,6 @@
 import SwiftUI
 import Instrument
 import WorkbenchCore
-import MenuPanel
 
 @Observable @MainActor final class Workspace {
     let sample: Bool
@@ -163,52 +162,20 @@ import MenuPanel
         await accounts.finish()
     }
 
-    func navigate(_ target: Page, id: String = "") {
-        delivery.cancelFinish()
-        if commands.visible { commands.close() }
-        if target != .agent && agent.routing.presented { agent.routing.close() }
-        if target != .token && token.filtersOpen { token.filtersOpen = false }
-        if target != .accounts { accounts.dismissPrompt() }
-        if target != .memory { memory.cancelConfirmation() }
-        if target != .pipeline {
-            if delivery.launch != nil { delivery.launch = nil }
-            if delivery.preview != nil { delivery.dismissPreview() }
+    func activatePage(_ target: Page) {
+        guard page != target else { return }
+        if page == .board {
+            board.closePanels()
+            delivery.launch = nil
         }
-        if page != target {
-            if page == .board {
-                board.closePanels()
-                delivery.launch = nil
-            }
-            if page == .agent, !agent.floating {
-                agent.recorder.cancel()
-                agent.expanded = false
-                agent.presetMenuOpen = false
-                if agent.stage == .listening { agent.interrupt() }
-            }
-            page = target
-            updateActivity()
+        if page == .agent, !agent.floating {
+            agent.recorder.cancel()
+            agent.expanded = false
+            agent.presetMenuOpen = false
+            if agent.stage == .listening { agent.interrupt() }
         }
-        switch target {
-        case .agent, .token: break
-        case .accounts:
-            if !id.isEmpty, let card = accounts.cards.first(where: { $0.id == id }), accounts.pending.isEmpty {
-                accounts.choose(card)
-            }
-        case .board:
-            if id.hasPrefix("pin:") { board.openPin(String(id.dropFirst(4))) }
-        case .pipeline:
-            if id == "digest" { delivery.tab = .digest }
-            else if id.hasPrefix("digest:") { delivery.openSummary(id) }
-            else if id.hasPrefix("work:") { delivery.showTask(String(id.dropFirst(5))) }
-            else if id.hasPrefix("conversation:"), let event = Int64(id.dropFirst("conversation:".count)) {
-                delivery.openEvent(event)
-            }
-        case .memory: break
-        }
-    }
-
-    func title(for page: Page) -> String {
-        page == .agent ? agentName : page.title
+        page = target
+        updateActivity()
     }
 
     func saveAgentName() {
@@ -220,127 +187,5 @@ import MenuPanel
         agentName = title
         if title == Page.agent.title { preferences?.removeObject(forKey: Self.agentNameKey) }
         else { preferences?.set(title, forKey: Self.agentNameKey) }
-    }
-
-    func badge(for page: Page) -> String {
-        if page == .board { return board.badgeText }
-        if page == .pipeline { return String(agent.flight.previousCount ?? delivery.activeCount) }
-        if page == .memory, let used = memory.used {
-            return String(format: "%.1fG", Double(used) / 1_073_741_824)
-        }
-        return ""
-    }
-
-    private var hasModal: Bool {
-        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil || board.production != nil || board.preview != nil
-    }
-
-    func showCommands() {
-        if hasModal { return }
-        agent.panel?.pause()
-        if commands.visible { return }
-        commands.open()
-    }
-
-    func handle(_ message: Message) {
-        switch message.action {
-        case .routerSync: agent.routing.update()
-        case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
-            agent.handle(message.action, onPage: agentPageVisible)
-        case .keyEnabled, .keyDisabled:
-            agent.recorder.available = message.action == .keyEnabled
-        case .assistant: showCommands()
-        case .open: if let target = message.page { navigate(target, id: message.id) }
-        case .account: navigate(.accounts, id: message.id)
-        case .batch: token.batch()
-        case .refresh:
-            if message.page == .accounts && message.id == "auto" {
-                guard !accounts.refreshing else { return }
-                Task {
-                    await accounts.load()
-                    accounts.refreshIfStale(at: Date(), grace: AccountState.autoRefreshGrace)
-                }
-                return
-            }
-            token.refreshMenu(automatic: message.page == .token)
-            if message.page == .token { return }
-            delivery.invalidate()
-            Task {
-                await accounts.load()
-                if message.page == .accounts { accounts.refresh() }
-            }
-        case .cancel: accounts.cancel()
-        case .check: Task { await accounts.resume() }
-        default: break
-        }
-    }
-
-    func shortcut(_ event: NSEvent) -> Bool {
-        if page == .board, board.production != nil || board.preview != nil {
-            if event.keyCode == 53 { return board.escape() }
-            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
-        }
-        if delivery.finishPrompt != nil {
-            if event.keyCode == 53 { delivery.cancelFinish(); return true }
-            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
-        }
-        if accounts.prompting {
-            if event.keyCode == 53 {
-                if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
-                if !accounts.working { accounts.dismissPrompt() }
-                return true
-            }
-            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
-        }
-        if memory.quitting != nil {
-            if event.keyCode == 53 { memory.cancelConfirmation(); return true }
-            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
-        }
-        if page == .agent, agentNameDraft == nil, agent.routing.presented, !commands.visible {
-            if event.keyCode == 53 {
-                if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
-                if agent.routing.editing != nil { agent.routing.finishAlias(save: false) }
-                else { agent.routing.close() }
-                return true
-            }
-            if !event.modifierFlags.contains(.command) { return false }
-        }
-        if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented,
-           !commands.visible, agent.shortcut(event) { return true }
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if flags == .command {
-            let key = event.charactersIgnoringModifiers ?? ""
-            if key == "\\" { sidebarCollapsed.toggle(); return true }
-            if key == "k" { showCommands(); return true }
-            if let number = Int(key), Page.allCases.indices.contains(number - 1) {
-                navigate(Page.allCases[number - 1])
-                return true
-            }
-        }
-        guard flags.subtracting([.shift, .capsLock, .numericPad, .function]).isEmpty else { return false }
-        if let editor = event.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
-        if commands.visible {
-            switch event.keyCode {
-            case 53: commands.escape()
-            case 125: commands.move(1, count: choices.count)
-            case 126: commands.move(-1, count: choices.count)
-            case 36, 76: submit()
-            default: return false
-            }
-            return true
-        }
-        if event.keyCode == 53, page == .token, token.filtersOpen { token.filtersOpen = false; return true }
-        if page == .board {
-            if event.keyCode == 53 { return board.escape() }
-            guard flags.isEmpty, board.mode == .carousel, !board.inputBlocked, board.visible,
-                  !(event.window?.firstResponder is NSText), event.keyCode == 123 || event.keyCode == 124 else { return false }
-            board.step(event.keyCode == 123 ? -1 : 1)
-            return true
-        }
-        if page == .pipeline {
-            let typing = event.window?.firstResponder is NSTextView
-            if delivery.preview != nil || !typing || event.keyCode == 53 { return delivery.shortcut(event) }
-        }
-        return false
     }
 }
