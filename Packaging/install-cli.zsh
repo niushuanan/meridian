@@ -98,6 +98,7 @@ restoreLink=1
 reported="$("$link" --version)"
 [[ "$reported" == "meridian $version" ]] || fail '命令版本与安装包不一致。'
 print "$reported"
+"$link" config init --json > /dev/null
 "$link" skill install --target all --json
 "$link" skill check --target all --json
 

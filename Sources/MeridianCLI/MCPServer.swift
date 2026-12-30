@@ -4,13 +4,12 @@ import WorkbenchCore
 
 @MainActor final class MCPServer {
     let app: Meridian
-    let tools: [Record]
+    private var tools: [Record] { MCPTools.catalog(router: router) }
     let router: Bool
 
     init(_ app: Meridian, router: Bool) {
         self.app = app
         self.router = router
-        self.tools = MCPTools.catalog(router: router)
     }
 
     func run() async throws {
@@ -35,6 +34,10 @@ import WorkbenchCore
         guard input["id"] != nil else { return nil }
         let params = input["params"] as? Record ?? [:]
         let result: Record
+        if method == "tools/list" || method == "tools/call" {
+            do { WorkbenchConfig.present(try app.configStore.load()) }
+            catch _ { return error(-32603, "请先检查工作台配置。") }
+        }
         switch method {
         case "initialize":
             let version = params.text("protocolVersion")

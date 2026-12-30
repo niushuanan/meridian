@@ -19,13 +19,14 @@ import WorkbenchCore
             list.append(["name": "meridian_" + name, "description": description,
                          "inputSchema": fields(properties, required), "annotations": ["readOnlyHint": read]])
         }
-        let stages = WorkStage.allCases
-        let numbers = stages.filter { $0 != .other }.map(\.number)
-        add("work_list", "默认列出活跃任务。支持按项目、状态、交付环节或编号筛选。查已交付可用 state=done、stage=delivered 或 stage=08。",
+        let workflow = WorkbenchConfig.current.workflow
+        let stages = workflow.all.map(\.stage)
+        let numbers = workflow.stages.map { workflow.number($0.stage) }
+        add("work_list", "默认列出活跃任务。支持按项目、状态、交付环节或编号筛选。查已交付可用 state=done。",
             ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(stages.map(\.rawValue) + numbers)])
         add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
         if router {
-            let client = one([WorkClient.antigravity.rawValue, WorkClient.codex.rawValue])
+            let client = one(RouterScope.clients.map(\.rawValue))
             add("search_rooms", "按关键词、项目备注或代码标识符搜索路由范围内的对话，返回完整对话摘要。",
                 ["query": text, "client": client, "limit": number], ["query"])
             add("search_context", "按对话主题、关键词或文件夹查找桌面对话和项目。只返回本机真实目标。",
@@ -47,7 +48,7 @@ import WorkbenchCore
             ["action": one(["read", "steer", "resume", "new"]), "thread": text, "project": text, "message": text,
              "allMessages": flag, "mode": one(["plan", "execute"])], ["action"], read: false)
         add("open_surface", "打开 Meridian 页面。pipeline 可指定任务 id，digest 可指定 period、offset 或 hours。",
-            ["surface": one(["token", "accounts", "pipeline", "memory", "digest", "commands"]),
+            ["surface": one(Args.commands["open"] ?? []),
              "id": text, "period": one(["day", "week", "month"]), "offset": number,
              "hours": oneHours, "project": text],
             ["surface"], read: false)
