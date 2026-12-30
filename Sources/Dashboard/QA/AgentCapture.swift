@@ -3,14 +3,35 @@ import Instrument
 import WorkbenchCore
 
 extension Scenes {
+    static func sampleScope() -> RouterOverview {
+        var folders = [RouterScope.Folder]()
+        var counts = [String: Int]()
+        var latest = [String: Date]()
+        let projects = [("Meridian", "桌面工作台", 12, 0), ("Storefront", "商品与库存管理", 16, 3),
+                        ("考试平台", "教务考试端与题库系统", 8, 14), ("研发工具", "研发效能与工具链", 5, 28),
+                        ("历史项目", "已归档", 0, 0), ("设计试验", "", 0, 0)]
+        for client in RouterScope.clients {
+            for (name, alias, count, minutes) in projects {
+                let folder = RouterScope.Folder(client, path: "~/Projects/" + name,
+                    alias: client == .codex && name == "Meridian" ? "桌面端验证" : alias, enabled: count > 0)
+                folders.append(folder)
+                if count > 0 {
+                    counts[folder.id] = count
+                    latest[folder.id] = Date().addingTimeInterval(-Double(minutes * 60))
+                }
+            }
+        }
+        return RouterOverview(scope: RouterScope(folders: folders), counts: counts, latest: latest)
+    }
+
     static var destinations: [RouterCandidate] {
         [
             RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample",
-                            conversationId: "board", lastUserQuestion: "把监控画板的每日简报卡片间距调紧凑",
-                            updatedAt: Date().addingTimeInterval(-720)),
+                            conversationId: "board", lastUserQuestion: "继续",
+                            updatedAt: Date().addingTimeInterval(-720), title: "监控画板 · 调整每日简报卡片间距"),
             RouterCandidate(client: .codex, folderPath: "/Preview/Workspace", conversationId: "editor",
-                            lastUserQuestion: "修复对话流式输出时长代码块的滚动回弹",
-                            updatedAt: Date().addingTimeInterval(-1680)),
+                            lastUserQuestion: "好", updatedAt: Date().addingTimeInterval(-1680),
+                            title: "对话编辑器 · 修复长代码块的滚动回弹"),
             RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample")
         ]
     }
@@ -36,6 +57,7 @@ extension Capture {
         let agent = model.agent
         model.navigate(.agent)
         agent.poster = 3.8
+        agent.routing.overview = Scenes.sampleScope()
         let controller = DashboardWindow(model)
         let window = controller.window
         controller.show(activate: false)
@@ -47,6 +69,41 @@ extension Capture {
             try save(root, directory, "agent-" + name)
         }
         try await shot("home")
+        try await click(window, "agent-scope")
+        try require(agent.routing.presented, "未打开路由范围")
+        try await shot("scope")
+        try await click(window, "scope-edit-0")
+        try require(agent.routing.editing != nil, "项目备注不能编辑")
+        try await shot("scope-edit")
+        guard let editor = window.firstResponder as? NSTextView else { throw Problem("项目备注没有获得输入焦点") }
+        editor.selectAll(nil)
+        editor.insertText("工作台验收", replacementRange: editor.selectedRange())
+        try await settle(window)
+        try require(agent.routing.draft == "工作台验收", "项目备注没有接收输入")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        try await settle(window)
+        try require(agent.routing.overview.scope.folders.first?.alias == "工作台验收", "回车后项目备注没有保存")
+        try await settle(window)
+        try await click(window, "scope-toggle-0")
+        try require(agent.routing.overview.scope.folders.first?.enabled == false, "路由目录没有停用")
+        try await click(window, "scope-disabled")
+        try require(agent.routing.expanded, "未能展开停用目录")
+        try await click(window, "scope-toggle-0")
+        try require(agent.routing.overview.scope.folders.first?.enabled == true, "路由目录不能重新启用")
+        try await click(window, "Codex")
+        try require(agent.routing.client == .codex, "两端路由范围切换失败")
+        try require(agent.routing.overview.scope.folders.first(where: { $0.client == .codex })?.alias == "桌面端验证",
+                    "另一端的同名目录被改写")
+        window.setContentSize(DashboardWindow.compact)
+        try await shot("scope-compact")
+        guard let bounds = frame(window, "scope-panel") else { throw Problem("找不到路由范围弹窗") }
+        try require(bounds.minY >= Theme.headerHeight && bounds.minY < Theme.headerHeight + 20 &&
+                    bounds.maxY < window.frame.height && window.frame.width - bounds.maxX < 32,
+                    "路由范围没有停在顶栏按钮下方")
+        try await click(window, x: Theme.sidebarWidth + 28, y: 120)
+        try require(!agent.routing.presented, "点击弹窗外部未关闭路由范围")
+        window.setContentSize(DashboardWindow.standard)
+        try await settle(window)
         try await click(window, "agent-hero")
         try require(agent.stage == .listening && !agent.floating, "点击精灵未在主窗开始聆听")
         agent.poster = 0.86
@@ -122,6 +179,13 @@ extension Capture {
         agent.routeBusy = true
         agent.promptBusy = true
         try await hud("locating")
+        agent.candidates = [RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian",
+            conversationId: "routing", lastUserQuestion: "继续", title: "语音路由 · 项目范围与增量摘要")]
+        agent.routeBusy = true
+        agent.streaming = true
+        agent.prompt = "在桌面端加入「路由范围」，让两个客户端分别选择项目目录，并且每 5 分钟更新对话摘要"
+        try await hud("streaming")
+        agent.streaming = false
         Scenes.composed(agent)
         let prompt = agent.prompt
         agent.prompt = "把监控画板每日简报卡片的内部间距从 14pt 收紧到 10pt。"

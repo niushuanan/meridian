@@ -105,6 +105,7 @@ extension InterfaceChecks {
         try await testAgentDelivery(work)
         try await testCommandIsolation(work)
         try await testDraftRouting(work)
+        try await testScopeEditing()
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 

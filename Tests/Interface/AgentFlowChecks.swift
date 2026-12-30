@@ -98,6 +98,47 @@ extension InterfaceChecks {
         print("PASS Agent · application focus, drop, edit debounce, pinned destination, shared M4A and typing takeover")
     }
 
+    func testScopeEditing() async throws {
+        let sample = ContextFixture()
+        defer { try? FileManager.default.removeItem(at: sample.profile) }
+        try sample.prepare()
+        let bridge = HarnessBridge(home: sample.profile, cli: try AgentFixture.install(at: sample.profile))
+        let agent = AgentState(profile: sample.profile, root: nil, client: bridge, preferences: nil)
+        defer { agent.stop() }
+        let state = agent.routing
+        await state.refresh()
+        guard let ag = state.overview.scope.folders.first(where: { $0.client == .antigravity }),
+              let codex = state.overview.scope.folders.first(where: { $0.client == .codex }) else {
+            throw Problem("没有发现两端的项目目录。")
+        }
+        agent.stage = .composing
+        agent.candidates = await agent.beginSnapshot().value.candidates
+        guard let index = agent.candidates.firstIndex(where: { $0.client == .antigravity }) else {
+            throw Problem("无法选择项目对话。")
+        }
+        agent.select(index)
+        state.editAlias(ag)
+        state.draft = "扫码端"
+        state.select(.codex)
+        state.editAlias(codex)
+        state.draft = "客户端"
+        state.close()
+        state.enable(ag, false)
+        await agent.locating?.value
+        try require(agent.target?.client == .codex && !agent.pinned &&
+                    !agent.candidates.contains { $0.client == .antigravity }, "停用目录仍在确认候选里")
+        let saved = try await RouterOverview.load(profile: sample.profile)
+        try require(!saved.scope.allows(.antigravity, ag.path) && saved.scope.allows(.codex, codex.path) &&
+                    saved.scope.folders.map(\.alias).sorted() == ["扫码端", "客户端"].sorted(), "未分端保存备注和开关")
+        state.update(backfill: true)
+        let until = ContinuousClock.now + .seconds(6)
+        while state.updating && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
+        await bridge.shutdown()
+        try require(state.overview.counts == [codex.id: 1] && state.status == "已更新 1 条对话摘要" &&
+                    state.error.isEmpty, "手动补齐摘要没有遵循已保存的路由范围")
+        print("PASS Agent · project aliases, scope persistence, pinned removal, scoped backfill and counters")
+    }
+
     func testCommandIsolation(_ work: URL) async throws {
         let profile = work.appending(path: UUID().uuidString)
         _ = try AgentFixture.install(at: profile)

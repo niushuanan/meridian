@@ -12,6 +12,9 @@ import WorkbenchCore
     var client = WorkClient.antigravity
     var presented = false
     var expanded = false
+    var editing: String?
+    var draft = ""
+    @ObservationIgnored var onChange: () -> Void = {}
     var updating = false
     var status = ""
     var error = ""
@@ -35,7 +38,40 @@ import WorkbenchCore
         } catch { self.error = error.localizedDescription }
     }
 
-    func save(_ folder: RouterScope.Folder) {
+    func select(_ client: WorkClient) {
+        finishAlias()
+        self.client = client
+        expanded = false
+    }
+
+    func close() {
+        finishAlias()
+        presented = false
+        expanded = false
+    }
+
+    func editAlias(_ folder: RouterScope.Folder) {
+        finishAlias()
+        editing = folder.id
+        draft = folder.alias
+    }
+
+    func finishAlias(save commit: Bool = true) {
+        defer { editing = nil; draft = "" }
+        guard commit, let editing, var folder = overview.scope.folders.first(where: { $0.id == editing }) else { return }
+        folder.alias = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        save(folder)
+    }
+
+    func enable(_ item: RouterScope.Folder, _ enabled: Bool) {
+        finishAlias()
+        guard var folder = overview.scope.folders.first(where: { $0.id == item.id }) else { return }
+        folder.enabled = enabled
+        save(folder)
+        if enabled { Task { await refresh() } }
+    }
+
+    private func save(_ folder: RouterScope.Folder) {
         var scope = overview.scope
         guard let index = scope.folders.firstIndex(where: { $0.id == folder.id }),
               scope.folders[index] != folder else { return }
@@ -44,6 +80,7 @@ import WorkbenchCore
             if let profile { try scope.save(profile: profile) }
             revision += 1
             overview.scope = scope
+            onChange()
             status = ""
             error = ""
         } catch { self.error = error.localizedDescription }

@@ -13,12 +13,24 @@ struct AgentPageView: View {
         VStack(spacing: 0) {
             PageHeader(page: .agent) { _ in
                 Spacer(minLength: 0)
+                let routing = state.routing
+                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", icon: "folder", height: 26) {
+                    state.recorder.cancel()
+                    if routing.presented { routing.close() }
+                    else { routing.presented = true }
+                }
+                .insetWell(radius: Theme.segRadius, color: routing.presented ? Theme.pill : .clear)
+                .controlID("agent-scope")
                 HotkeyKeycap(recorder: state.recorder)
             }
             GeometryReader { area in
                 let stage: AgentState.Stage = state.floating ? .idle : state.stage
                 let active = stage != .idle
-                let center = CGPoint(x: area.size.width * 0.5, y: area.size.height * 0.46 - (active ? 54 : 0))
+                let showingScope = state.routing.presented && !active
+                let freeWidth = area.size.width - RouterScopePanel.width - RouterScopePanel.inset
+                let mid = area.size.width * 0.5
+                let x = showingScope ? min(mid, max(freeWidth * 0.5, freeWidth - 190)) : mid
+                let center = CGPoint(x: x, y: area.size.height * 0.46 - (active ? 54 : 0))
                 let top = center.y + (stage == .listening ? 84 : 80)
                 ZStack(alignment: .top) {
                     Color.clear.contentShape(Rectangle()).onTapGesture {
@@ -28,6 +40,8 @@ struct AgentPageView: View {
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.agentPageVisible)
                         .position(center)
+                        .opacity(showingScope ? 0.38 : 1)
+                        .animation(reduced ? nil : .easeOut(duration: 0.16), value: showingScope)
                     Group {
                         if stage == .listening {
                             VoicePulse(state: state).transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
@@ -57,7 +71,7 @@ struct AgentPageView: View {
                 }
                 .frame(width: area.size.width, height: area.size.height)
                 .onContinuousHover { phase in
-                    if case .active(let p) = phase, !active {
+                    if case .active(let p) = phase, !active, !showingScope {
                         pointer = CGPoint(x: p.x - center.x, y: p.y - center.y)
                     } else { pointer = nil }
                 }
@@ -72,9 +86,21 @@ struct AgentPageView: View {
                     }
                 }
                 .animation(reduced ? nil : .easeOut(duration: 0.2), value: flight.arrived)
+                .overlay {
+                    if state.routing.presented {
+                        ZStack(alignment: .topTrailing) {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { state.routing.close() }
+                            RouterScopePanel(state: state.routing, height: area.size.height)
+                                .padding(.top, 10).padding(.trailing, RouterScopePanel.inset)
+                        }
+                    }
+                }
             }
         }
         .background(Theme.canvas)
+        .task(id: model.agentPageVisible) {
+            if model.agentPageVisible { await state.routing.refresh() }
+        }
     }
 }
 

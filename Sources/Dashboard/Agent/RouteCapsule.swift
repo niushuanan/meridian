@@ -38,8 +38,8 @@ private struct RouteCapsule: View {
         let height: CGFloat = state.floating ? 40 : 42
         Button(action: state.showCandidates) {
             HStack(spacing: 8) {
-                if state.routeBusy {
-                    BusyLine(text: "正在定位目标对话")
+                if state.routeBusy && state.target == nil {
+                    CapsuleProgress(state: state)
                 } else {
                     if let row = state.target {
                         ClientMark(client: row.client)
@@ -47,25 +47,32 @@ private struct RouteCapsule: View {
                         if row.isNew { Spacer(minLength: 0) }
                         else {
                             Text("-").ui(12.5, .regular, HudPalette.faint)
-                            Text(row.lastUserQuestion).ui(12.5, .regular, HudPalette.detail)
+                            Text(row.summaryText).ui(12.5, .regular, HudPalette.detail)
                                 .lineLimit(1).modifier(EdgeFade()).frame(height: 19)
                         }
                     } else {
                         Text("找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
                         Spacer()
                     }
-                    Image(systemName: state.target == nil ? "arrow.clockwise" : "chevron.down")
-                        .ui(10, .semibold, HudPalette.muted).rotationEffect(.degrees(state.expanded ? 180 : 0))
-                        .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
+                    if state.routeBusy {
+                        MatchingArc(state: state, compact: true).accessibilityLabel("正在复核对话")
+                    } else {
+                        Image(systemName: state.target == nil ? "arrow.clockwise" : "chevron.down")
+                            .ui(10, .semibold, HudPalette.muted).frame(width: 12)
+                            .rotationEffect(.degrees(state.expanded ? 180 : 0))
+                            .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
+                    }
                 }
             }
             .padding(.horizontal, 14).frame(height: height)
             .modifier(HudSurface(floating: state.floating, radius: height / 2,
-                                 fill: hovered ? HudPalette.hover : HudPalette.surface, busy: state.routeBusy))
+                                 fill: hovered ? HudPalette.hover : HudPalette.surface,
+                                 busy: state.routeBusy && state.target == nil, poster: state.poster))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
-        .accessibilityLabel(state.target?.displayLabel ?? "选择对话")
+        .help(state.target?.fullSummary ?? "选择对话")
+        .accessibilityLabel(state.target?.displayLabel ?? (state.routeBusy ? "正在匹配对话" : "选择对话"))
         .onHover { hovered = $0 }
     }
 }
@@ -134,7 +141,7 @@ private struct CandidateRow: View {
                             Text(ago).ui(10.5, .regular, HudPalette.muted)
                         }
                     }
-                    Text(item.isNew ? "在此项目新开一段独立对话" : item.lastUserQuestion)
+                    Text(item.isNew ? "在此项目新开一段独立对话" : item.summaryText)
                         .ui(11.5, .regular, HudPalette.muted).lineLimit(1).modifier(EdgeFade()).frame(height: 16)
                 }
                 if current { Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft) }
@@ -146,6 +153,7 @@ private struct CandidateRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-candidate-\(index)")
+        .help(item.fullSummary)
         .onHover { enter in
             if enter { state.highlighted = index }
             else if hot { state.highlighted = nil }

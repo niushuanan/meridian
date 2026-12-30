@@ -75,6 +75,7 @@ import WorkbenchCore
         if let root, let profile { dispatcher = RouterDispatcher(profile: profile, root: root) }
         else { dispatcher = nil }
         recorder = WakeRecorder(preferences)
+        routing.onChange = { [weak self] in self?.scopeChanged() }
     }
 
     func handle(_ command: Message.Action, onPage: Bool) {
@@ -85,6 +86,7 @@ import WorkbenchCore
                 _ = beginSnapshot()
             }
         case .voiceToggle, .voiceStart:
+            routing.close()
             guard !locked, !fading, !promptBusy, !routeBusy else { return }
             if stage == .listening {
                 if command == .voiceToggle { stopListening() }

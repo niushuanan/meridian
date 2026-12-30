@@ -2,6 +2,22 @@ import SwiftUI
 
 final class PromptText: NSTextView {
     weak var state: AgentState?
+    var streaming = false {
+        didSet { if streaming != oldValue { needsDisplay = true } }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard streaming, let window, window.firstResponder !== self, !string.isEmpty else { return }
+        let end = NSRange(location: (string as NSString).length, length: 0)
+        let caret = convert(window.convertFromScreen(firstRect(forCharacterRange: end, actualRange: nil)), from: nil)
+        let mark = NSRect(x: min(caret.minX + 1, bounds.maxX - 2), y: caret.midY - 7, width: 1.6, height: 14)
+        let color = NSColor(HudPalette.soft)
+        NSGradient(starting: color.withAlphaComponent(0.45), ending: .clear)?
+            .draw(in: mark.insetBy(dx: -7, dy: -4), relativeCenterPosition: .zero)
+        color.setFill()
+        NSBezierPath(roundedRect: mark, xRadius: 0.8, yRadius: 0.8).fill()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -102,9 +118,12 @@ struct PromptEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? PromptText else { return }
         editor.isEditable = !state.locked
+        editor.streaming = state.streaming
         if editor.string != state.prompt, !editor.hasMarkedText() {
             editor.string = state.prompt
-            editor.setSelectedRange(NSRange(location: (state.prompt as NSString).length, length: 0))
+            let end = NSRange(location: (state.prompt as NSString).length, length: 0)
+            editor.setSelectedRange(end)
+            if state.streaming { editor.scrollRangeToVisible(end) }
         }
         if state.focusRequested { editor.requestInput() }
     }

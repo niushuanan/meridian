@@ -11,7 +11,7 @@ struct PromptCapsule: View {
         VStack(alignment: .leading, spacing: 8) {
             if !state.attachments.isEmpty { AttachmentStrip(state: state) }
             if state.awaitingText {
-                BusyLine(text: "正在转写整理")
+                CapsuleProgress(state: state, recording: true)
             } else {
                 PromptEditor(state: state)
                     .overlay(alignment: .topLeading) {
@@ -24,9 +24,9 @@ struct PromptCapsule: View {
             }
         }
         .padding(.horizontal, 15).padding(.vertical, 11)
-        .frame(minHeight: state.awaitingText ? 56 : state.floating ? 62 : 68)
+        .frame(minHeight: 73)
         .modifier(HudSurface(floating: state.floating, radius: 18, busy: state.awaitingText,
-                             active: state.dragging || state.editing))
+                             active: state.dragging || state.editing, poster: state.poster))
         .overlay {
             if state.dragging {
                 Text("松开以添加图片或文件").ui(12, .medium, HudPalette.primary)
@@ -100,7 +100,9 @@ private struct SendAction: View {
         if state.sending { return "正在派发" }
         if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
-        if state.routeBusy || state.locating != nil || state.promptBusy || state.savingFiles { return "等待就绪" }
+        if state.streaming { return "正在整理" }
+        if state.routeBusy || state.locating != nil { return state.target == nil ? "正在匹配" : "正在复核" }
+        if state.savingFiles { return "正在添加" }
         return "发送 ↩"
     }
 
@@ -120,9 +122,13 @@ private struct SendAction: View {
     private var pill: some View {
         let ready = state.canSend
         let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
-        return Text(label).ui(11.5, .semibold, color)
+        return HStack(spacing: 5) {
+            if state.streaming { MatchingArc(state: state, compact: true) }
+            Text(label).ui(11.5, .semibold, color)
+        }
             .padding(.horizontal, 10).frame(height: 24)
             .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
+            .animation(.easeOut(duration: 0.16), value: ready)
             .fixedSize()
     }
 }

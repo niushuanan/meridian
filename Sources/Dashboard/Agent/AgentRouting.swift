@@ -3,13 +3,29 @@ import Instrument
 import WorkbenchCore
 
 extension AgentState {
+    func scopeChanged() {
+        snapshot?.cancel()
+        snapshot = nil
+        guard stage == .composing, !locked else { return }
+        stopLocating()
+        plan = nil
+        expanded = false
+        let current = target
+        candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
+        selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
+        if current != target { pinned = false }
+        if !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
+    }
+
     func beginSnapshot() -> Task<ContextSnapshot, Never> {
         if let snapshot { return snapshot }
         let clean = attachments.isEmpty && !savingFiles
-        let job = Task { [profile, store] in
+        let job = Task { [profile, store, routing] in
             guard let profile else { return ContextSnapshot(candidates: []) }
             if clean, let store { Task.detached(priority: .utility) { store.prune() } }
-            return await ContextSnapshot.capture(profile: profile)
+            let result = await ContextSnapshot.capture(profile: profile)
+            if !Task.isCancelled, !routing.presented { routing.overview.scope = result.scope }
+            return result
         }
         snapshot = job
         return job
