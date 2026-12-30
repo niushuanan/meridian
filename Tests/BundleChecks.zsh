@@ -6,6 +6,7 @@ cmp -s Packaging/App.plist "$bundle/Contents/Info.plist" ||
     { print -u2 '缺少应用包或包内 Info.plist 与源码不符。日常验证请运行 zsh -f Tests/run.zsh --fast。'; exit 1; }
 release="$bundle/Contents/MacOS/Meridian"
 library="$bundle/Contents/Frameworks/libInstrument.dylib"
+core="$bundle/Contents/Frameworks/libWorkbenchCore.dylib"
 dashboard="$bundle/Contents/Helpers/MeridianDashboard"
 cli="$bundle/Contents/MacOS/meridian"
 if [[ -x "$bundle/Contents/Helpers/meridian" ]]; then cli="$bundle/Contents/Helpers/meridian"; fi
@@ -24,15 +25,18 @@ templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 /usr/bin/cmp -s Packaging/Skills/meridian/references/account-switching.md "$bundle/Contents/Resources/Skills/meridian/references/account-switching.md"
 /usr/bin/cmp -s Packaging/Skills/meridian/references/monitor-board.md "$bundle/Contents/Resources/Skills/meridian/references/monitor-board.md"
 [[ ! -e "$bundle/Contents/Resources/Skills/antigravity/meridian_quota_recover.py" ]]
-for binary in "$release" "$cli" "$dashboard"; do
+for binary in "$release" "$cli" "$dashboard" "$core"; do
     otool -L "$binary" | grep -F '@loader_path/../Frameworks/libInstrument.dylib' >/dev/null
 done
+for binary in "$cli" "$dashboard"; do
+    otool -L "$binary" | grep -F '@loader_path/../Frameworks/libWorkbenchCore.dylib' >/dev/null
+done
 codesign --verify --strict "$dashboard"
-for binary in "$release" "$cli" "$library"; do
+for binary in "$release" "$cli" "$library" "$core"; do
     codesign --verify --strict "$binary"
     links=$(/usr/bin/otool -L "$binary")
     if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation|AudioToolbox|Speech)\.framework/' <<< "$links"; then exit 1; fi
-    if [[ "$binary" == "$library" ]]; then continue; fi
+    if [[ "$binary" == "$library" || "$binary" == "$core" ]]; then continue; fi
     limit=900000
     if [[ "$binary" == "$cli" ]]; then limit=1750000; fi
     (( $(/usr/bin/stat -f %z "$binary") < limit ))
