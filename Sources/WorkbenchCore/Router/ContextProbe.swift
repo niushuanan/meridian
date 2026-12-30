@@ -97,11 +97,11 @@ package struct ContextProbe: Sendable {
         return rooms.map { $0.record(profile: profile) }
     }
 
-    package func scoped(_ histories: [[WorkEvent]]) throws -> [[WorkEvent]] {
+    package func scopedWork() throws -> (WorkItem) -> WorkItem? {
         let catalog = try RouterCatalog(profile: profile)
-        return histories.compactMap { history in
-            let visible = history.filter { catalog.contains($0.source) }
-            return visible.isEmpty ? nil : visible
+        return { task in
+            let events = task.events.filter { catalog.contains($0.source) }
+            return events.count == task.events.count ? task : WorkItem(events)
         }
     }
 

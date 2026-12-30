@@ -86,10 +86,35 @@ extension Core {
             let tasks = try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row]
             equal((tasks?.first?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
             try call("work_inspect", ["id": "earlier"], fails: true)
+            let ledger = FactoryLedger(root: root.appending(path: "Library/Application Support/BigBrother"))
+            var update = WorkUpdate()
+            update.id = "ongoing"
+            update.client = .codex
+            update.conversation = router.codex
+            update.note = "范围外的接力进展"
+            update.state = .blocked
+            update.progress = 70
+            try ledger.append(update)
+            equal((try call("work_list", ["state": "working"])["tasks"] as? [Row])?.count, 0)
+            let blocked = try call("work_list", ["state": "blocked"])["tasks"] as? [Row]
+            equal(blocked?.first?.text("state"), "blocked")
+            equal(blocked?.first?.number("progress"), 70)
+            update.state = .done
+            try ledger.append(update, closing: true)
+            equal((try call("work_list")["tasks"] as? [Row])?.count, 0)
+            let done = try call("work_list", ["state": "done"])["tasks"] as? [Row]
+            equal(done?.map { $0.text("id") }, ["ongoing"])
+            equal(done?.first?.text("state"), "done")
+            let closed = (try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row])?.first
+            equal(closed?.text("state"), "done")
+            equal(closed?.number("progress"), 100)
+            equal(closed?.text("note"), tasks?.first?.text("note"))
+            equal((closed?["sources"] as? [Row])?.map { $0.text("conversationId") }, [router.ag])
+            equal((closed?["steps"] as? [Row])?.map { $0.text("client") }, ["antigravity"])
             let rejected = try frame("tools/call", ["name": "meridian_codex_relay", "arguments": ["action": "new"]])
             equal((rejected["error"] as? Row)?.number("code"), -32602)
             try finish()
-            print("PASS Router MCP · five scoped read-only probes, no relay or account operations")
+            print("PASS Router MCP · five scoped read-only probes, cross-client status, no relay or account operations")
             return
         }
         equal(tools?.count, 10)

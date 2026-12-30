@@ -104,9 +104,8 @@ import WorkbenchCore
     private func workRecords(_ name: String, _ args: Record) throws -> Record {
         let activeOnly = router && name == "meridian_work_list" && args.text("state") != WorkState.done.rawValue
         var histories = try activeOnly ? app.ledger.activeHistories() : app.ledger.histories()
-        if router {
-            if name == "meridian_work_inspect" { histories = histories.filter { $0.first?.taskID == args.text("id") } }
-            histories = try ContextProbe(profile: app.profile).scoped(histories)
+        if router && name == "meridian_work_inspect" {
+            histories = histories.filter { $0.first?.taskID == args.text("id") }
         }
         let book = FactorySnapshot(histories)
         let project = args.text("project")
@@ -124,15 +123,17 @@ import WorkbenchCore
             }
             items = book.summary(window, project: project)
         } else if name == "meridian_work_inspect" {
-            guard let task = book.tasks.first(where: { $0.id == args.text("id") }) else { throw Failure.missing }
-            items = [task]
+            items = book.tasks.filter { $0.id == args.text("id") }
         } else {
             items = try app.workList(book, project: project, state: args["state"] as? String,
                                      stage: args["stage"] as? String)
         }
-        let rows = items.map { item -> Record in
+        // Filter by the full task state before hiding events from out-of-scope conversations.
+        let visible: (WorkItem) -> WorkItem? = router ? try ContextProbe(profile: app.profile).scopedWork() : { $0 }
+        let rows = items.compactMap { task -> Record? in
+            guard let item = visible(task) else { return nil }
             var row: Record = ["id": item.id, "project": Output.safe(item.project), "title": Output.safe(item.title),
-                               "state": item.state.rawValue, "progress": item.latest.progress,
+                               "state": task.state.rawValue, "progress": task.latest.progress,
                                "stage": item.latest.stage.rawValue, "stageLabel": item.latest.stage.label,
                                "note": Output.safe(item.latest.note), "ask": Output.safe(item.latest.ask),
                                "deliverable": Output.safe(item.deliverable)]
@@ -155,6 +156,7 @@ import WorkbenchCore
             }
             return row
         }
+        if name == "meridian_work_inspect" && rows.isEmpty { throw Failure.missing }
         return ["tasks": rows]
     }
 }
