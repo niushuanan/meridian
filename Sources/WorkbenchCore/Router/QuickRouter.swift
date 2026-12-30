@@ -57,10 +57,10 @@ package actor QuickRouter {
         wording = reserve(.polish(snapshot.contextualStrings), wording).0
     }
 
-    package func route(_ text: String, snapshot: ContextSnapshot, wav: Data? = nil) async -> RoutePlan {
+    package func route(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil) async -> RoutePlan {
         let hints = snapshot.hints(for: text)
         let prompt = "本地检索线索\n" + RoutingIndex.json(hints.map(\.conversationId)) + "\n本轮输入\n" + text
-        let reply = try? await response(.route(snapshot.index), prompt, wav: wav)
+        let reply = try? await response(.route(snapshot.index), prompt, audio: audio)
         let fallback = snapshot.fallback(for: text, hints: hints)
         var choices = [RouteChoice]()
         var row = [String: Any]()
@@ -93,15 +93,15 @@ package actor QuickRouter {
         return plan
     }
 
-    package func polish(_ text: String, snapshot: ContextSnapshot, wav: Data? = nil,
+    package func polish(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
                         onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async -> String {
         let prompt = "整理本轮口述\n" + text
-        let draft = try? await response(.polish(snapshot.contextualStrings), prompt, wav: wav, onPartial: onPartial)
-        guard let draft, !draft.isEmpty else { return text }
+        let draft = try? await response(.polish(snapshot.contextualStrings), prompt, audio: audio, onPartial: onPartial)
+        guard let draft, !draft.isEmpty else { return audio == nil ? text : "" }
         return draft
     }
 
-    private func response(_ prefix: Prefix, _ prompt: String, wav: Data?,
+    private func response(_ prefix: Prefix, _ prompt: String, audio: VoiceAudio?,
                           onPartial: @escaping @MainActor @Sendable (String) -> Void = { _ in }) async throws -> String {
         let route: Bool
         if case .route = prefix { route = true } else { route = false }
@@ -117,7 +117,7 @@ package actor QuickRouter {
         do {
             var streamed = ""
             let delta = changes.isEmpty ? "" : "索引更新\n\(changes)\n"
-            let reply = try await bridge.prompt(id, delta + prompt, wav: wav, timeout: timeout) { event in
+            let reply = try await bridge.prompt(id, delta + prompt, audio: audio, timeout: timeout) { event in
                 if !route, case .text(let chunk) = event {
                     streamed += chunk
                     let visible = Self.cleaned(streamed)

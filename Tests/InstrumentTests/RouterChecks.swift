@@ -39,11 +39,11 @@ extension Core {
         let fresh = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p")
         let snapshot = ContextSnapshot(candidates: [recent, target, fresh], profile: root)
         let router = QuickRouter(bridge: bridge, timeout: .seconds(3))
-        let wav = Data("RIFF".utf8)
+        let clip = VoiceAudio(data: Data("TESTftypM4A ".utf8), format: .m4a, duration: 4.2)
         var chunks = [String]()
         await router.prepare(snapshot: snapshot)
-        async let route = router.route("继续做", snapshot: snapshot, wav: wav)
-        async let polish = router.polish("保留对比", snapshot: snapshot, wav: wav) { chunks.append($0) }
+        async let route = router.route("继续做", snapshot: snapshot, audio: clip)
+        async let polish = router.polish("保留对比", snapshot: snapshot, audio: clip) { chunks.append($0) }
         let (plan, draft) = await (route, polish)
         equal(plan.candidates, [target, recent, fresh])
         equal(plan.mode, "plan")
@@ -66,7 +66,7 @@ extension Core {
         }
         try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
-        print("PASS Router · one process, concurrent sessions, isolated permissions, WAV, fallback, shutdown, delivery receipts")
+        print("PASS Router · one process, concurrent sessions, isolated permissions, M4A, fallback, shutdown, delivery receipts")
     }
 
     @MainActor private func testCancellation(_ bridge: HarnessBridge) async throws {

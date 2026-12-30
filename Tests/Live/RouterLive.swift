@@ -42,7 +42,8 @@ extension HarnessChecks {
             log("PASS 改写 · 在同一条 Codex 对话中按最终指令更新执行模式")
             if let wav {
                 let clip = try Data(contentsOf: URL(fileURLWithPath: wav))
-                let phrase = await router.polish("", snapshot: snapshot, wav: clip)
+                let audio = VoiceAudio(data: clip, format: .wav, duration: Double(max(0, clip.count - 44)) / 32_000)
+                let phrase = await router.polish("", snapshot: snapshot, audio: audio)
                 try require(["退款", "订单", "蓝", "绿"].allSatisfy(phrase.contains), "音频识别没有保留两个页面及指定颜色。")
                 log("PASS WAV · 纯音频输入保留两个页面与各自颜色")
             }

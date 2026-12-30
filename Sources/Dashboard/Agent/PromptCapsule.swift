@@ -11,11 +11,7 @@ struct PromptCapsule: View {
         VStack(alignment: .leading, spacing: 8) {
             if !state.attachments.isEmpty { AttachmentStrip(state: state) }
             if state.awaitingText {
-                BusyLine(text: "正在整理提示词")
-                if !state.preview.isEmpty {
-                    Text(state.preview).ui(11.5, .regular, HudPalette.muted)
-                        .lineLimit(1).modifier(EdgeFade()).frame(height: 16)
-                }
+                BusyLine(text: "正在转写整理")
             } else {
                 PromptEditor(state: state)
                     .overlay(alignment: .topLeading) {

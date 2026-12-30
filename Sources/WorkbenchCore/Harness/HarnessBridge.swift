@@ -225,7 +225,7 @@ package actor HarnessBridge {
         }
     }
 
-    @discardableResult package func prompt(_ id: String, _ text: String, access: AgentAccess = .confirm, wav: Data? = nil,
+    @discardableResult package func prompt(_ id: String, _ text: String, access: AgentAccess = .confirm, audio: VoiceAudio? = nil,
                                           timeout: Duration? = nil, receive: @escaping Listener = { _ in }) async throws -> String {
         try Task.checkCancellation()
         guard let session = sessions[id], session.mode == "default" else { throw Problem("会话已休眠，请恢复会话后重试。") }
@@ -246,7 +246,7 @@ package actor HarnessBridge {
             scheduleIdle()
         }
         var content = [["type": "text", "text": text]]
-        if let wav { content.append(["type": "audio", "mimeType": "audio/wav", "data": wav.base64EncodedString()]) }
+        if let audio { content.append(["type": "audio", "mimeType": audio.format.rawValue, "data": audio.data.base64EncodedString()]) }
         let result = try await rpc("session/prompt", ["sessionId": id, "prompt": content], budget: timeout)
         try Task.checkCancellation()
         let reason = result.text("stopReason")

@@ -12,7 +12,7 @@ enum AgentFixture {
 
     private static let source = #"""
     #!/usr/bin/python3 -B
-    import json, sys, os
+    import base64, json, sys, os
     assert sys.argv[1:] == ["acp", "--stdio", "--disable-telemetry", "--include-default-customizations=false"]
     sessions, prompts = {}, {}
     stopped = retry = peer = None
@@ -133,8 +133,13 @@ enum AgentFixture {
                 continue
             assert cfg["thought_level"] == "low"
             assert cfg["model"] == ("gemini-4-hydrogen" if role=="route" else "gemini-helium")
-            assert p["prompt"][1] == dict(type="audio",data="UklGRg==",mimeType="audio/wav")
+            audio = p["prompt"][1]
+            assert audio["type"] == "audio" and audio["mimeType"] == "audio/mp4"
+            assert base64.b64decode(audio["data"])[4:8] == b"ftyp"
+            sessions[sid]["audio"] = audio
             if len(prompts) == 2:
+                first, second = [sessions[key] for key in prompts]
+                assert first["audio"] == second["audio"] and first["role"] != second["role"]
                 for key in list(prompts): challenge(key,"write_file",dict(TargetFile="test"))
         elif method is None:
             sid = i[4:]

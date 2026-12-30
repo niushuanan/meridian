@@ -16,7 +16,7 @@ extension AgentState {
     }
 
     enum RouteInput {
-        case snapshot, edit, request(Data?)
+        case snapshot, edit, request(VoiceAudio?)
     }
 
     func clearSuggestion() {
@@ -54,9 +54,9 @@ extension AgentState {
             }
             let snapshot = await source.value
             guard !Task.isCancelled, !pinned else { return }
-            let wav: Data?
+            let audio: VoiceAudio?
             switch input {
-            case .request(let audio): wav = audio
+            case .request(let clip): audio = clip
             case .snapshot, .edit:
                 if target == nil {
                     candidates = snapshot.fallback(for: text)
@@ -67,14 +67,14 @@ extension AgentState {
                 routeBusy = !expanded
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
                 guard !pinned, prompt == text else { return }
-                wav = nil
+                audio = nil
             }
             guard let router else {
                 candidates = snapshot.fallback(for: text)
                 selected = 0
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, wav: wav)
+            let plan = await router.route(text, snapshot: snapshot, audio: audio)
             guard !Task.isCancelled, !pinned else { return }
             if case .edit = input, target != nil && (!plan.matched || expanded) { return }
             self.plan = plan

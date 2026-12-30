@@ -51,25 +51,51 @@ extension InterfaceChecks {
         await state.locating?.value
         try require(ContinuousClock.now - began >= .milliseconds(550) && state.target == rows.last && state.canSend &&
                     state.prompt == final && state.title == "直接修改", "Debounced routing did not replace the local suggestion")
+        let previous = state.target
         state.edited("改动测试手动指定")
-        await Task.yield()
+        try await Task.sleep(for: .milliseconds(140))
+        try require(previous == rows.last && state.target == previous && state.routeBusy && !state.canSend,
+                    "Editing cleared the selected conversation during the second lookup")
         state.select(0)
         let pinned = state.target
         state.mode = "plan"
         state.edited(final)
         try require(state.target == pinned && state.mode == "execute" && state.locating == nil, "Manual target or updated intent lost")
         state.handle(.voiceStart, onPage: true)
-        state.preview = "这句取消"
+        state.recordingSeconds = 2.5
         state.handle(.voiceCancel, onPage: true)
-        try require(state.preview.isEmpty && state.prompt == final && state.target == pinned, "Cancelled preview entered the draft")
+        try require(state.recordingSeconds == 0 && state.prompt == final && state.target == pinned, "Cancelled speech entered the draft")
         state.mode = "plan"
-        state.process(VoiceDraft(text: "直接修改", wav: nil))
+        state.process(VoiceAudio(data: Data(), format: .m4a, duration: 1.0))
         try require(state.mode == "execute" && state.target == pinned, "Appended speech kept an earlier plan")
         state.stopPolishing()
+        state.reset()
+        state.stage = .composing
+        state.snapshot = Task { ContextSnapshot(candidates: rows, profile: profile) }
+        let samples = try recording(rate: 48_000, level: 0.15)
+        guard let audio = try samples.draft() else { throw Problem("没有收到编码后的录音。") }
+        state.routeBusy = true
+        state.promptBusy = true
+        state.process(audio)
+        await state.polishing?.value
+        await state.locating?.value
+        try require(state.prompt == "保留对比。" && state.target == rows.last && state.canSend,
+                    "Same M4A did not reach both concurrent sessions")
+        state.reset()
+        state.stage = .composing
+        state.promptBusy = true
+        state.routeBusy = true
+        state.snapshot = Task { ContextSnapshot(candidates: rows, profile: profile) }
+        state.process(audio)
+        state.manual()
+        state.edited("自己输入")
+        await state.locating?.value
+        try require(state.prompt == "自己输入" && !state.promptBusy && !state.routeBusy && state.canSend,
+                    "First manual input was overwritten by speech")
         await bridge.shutdown()
         let seen = try String(contentsOf: bridge.workspace.appending(path: "routes"), encoding: .utf8)
         try require(seen == final + "\n", "Routing used stale text or ran after a manual selection")
-        print("PASS Agent · application focus, drop, edit debounce, pinned destination, cancellation and final intent")
+        print("PASS Agent · application focus, drop, edit debounce, pinned destination, shared M4A and typing takeover")
     }
 
     func testCommandIsolation(_ work: URL) async throws {

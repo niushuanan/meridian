@@ -118,7 +118,7 @@ extension Capture {
                     "悬浮窗未区分胶囊和透明区")
         agent.stage = .composing
         agent.pose = .thinking
-        agent.preview = "把每日简报卡片的间距调紧凑"
+        agent.recordingSeconds = 4.2
         agent.routeBusy = true
         agent.promptBusy = true
         try await hud("locating")

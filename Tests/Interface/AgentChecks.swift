@@ -95,10 +95,10 @@ extension InterfaceChecks {
         try require(state.panel == nil && state.stage == .idle, "Panel did not release its content")
         model.handle(Message(.voiceStart))
         let live = state.panel
-        state.preview = "口述中"
+        state.recordingSeconds = 1.2
         window.performClose(nil)
         try require(live?.isVisible == true && live === state.panel && state.stage == .listening &&
-                    state.preview == "口述中" && state.held, "Closing the main window cancelled a live HUD")
+                    state.recordingSeconds == 1.2 && state.held, "Closing the main window cancelled a live HUD")
         model.handle(Message(.voiceCancel))
         await state.closing?.value
         try require(state.panel == nil && state.stage == .idle, "Detached HUD did not retire")

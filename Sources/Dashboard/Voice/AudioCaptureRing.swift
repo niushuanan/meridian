@@ -52,14 +52,6 @@ final class AudioCaptureRing {
         readIndex.store(start + count, ordering: .releasing)
         return count
     }
-
-    // On the resampling worker both ends belong to the same owner. Keep only the last 500 ms.
-    func remember(_ samples: UnsafePointer<Float>, count: Int) {
-        let kept = min(count, capacity)
-        let start = writeIndex.load(ordering: .relaxed)
-        readIndex.store(max(0, start + kept - capacity), ordering: .relaxed)
-        _ = write(samples.advanced(by: count - kept), count: kept)
-    }
 }
 
 private final class InputBuffer {
