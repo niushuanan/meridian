@@ -16,7 +16,9 @@ struct DecisionDrawer: View {
                 Spacer(minLength: 2)
                 StageCaption(stage: item.latest.stage, workflow: state.workflow)
                 WorkStamp(state: state, item: item)
-                ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情").tourCue(.closeDrawer)
+                ActionButton("", icon: "xmark") { state.selected = nil }
+                    .controlLabel("关闭任务详情").tourCue(.closeDrawer)
+                    .opacity(demo?.showingProof == true ? 0 : 1)
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
                 .background { WindowHandle() }.ruled()
             ScrollView {

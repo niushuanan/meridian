@@ -49,7 +49,6 @@ private struct TourStage: View {
             GeometryReader { geometry in
                 ZStack(alignment: .bottom) {
                     WorkbenchPages(model: demo.model)
-                        .padding(.bottom, 96)
                         .overlay {
                             if demo.showingProof {
                                 EvidenceViewer(caption: "监控看板 · 画布总览", close: {}) {
@@ -57,6 +56,7 @@ private struct TourStage: View {
                                 }.controlID("tour-proof")
                             }
                         }
+                        .padding(.bottom, 96)
                         .overlay { TourStageEffects(demo: demo) }
                         .allowsHitTesting(false).accessibilityHidden(true)
                     // Keep the app's own controls live visually. Only the director accepts input.

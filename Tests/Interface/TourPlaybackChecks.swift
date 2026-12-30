@@ -101,7 +101,9 @@ extension OnboardingChecks {
         try require(model.delivery.inspected?.state == .needsYou && model.delivery.inspected?.sources.count == 2,
                     "没有打开多人接力的确认任务")
         try await advance(3.6, "pipeline-proof")
-        _ = try frame("tour-proof")
+        let proof = try frame("tour-proof")
+        try require(try proof.maxY <= frame("tour-callout").minY && proof.contains(frame("board-image-close")),
+                    "验收图说明被导览字幕遮挡或关闭按钮越界")
         try await advance(6.8, "pipeline-projects")
         try require(model.delivery.layout == 1 && model.delivery.inspected == nil && !demo.showingProof,
                     "大图或任务详情未收起")
