@@ -12,7 +12,7 @@ struct BoardCarousel: View {
     static let gap: CGFloat = 20
     private var motion: Animation? { reduced ? nil : .spring(duration: 0.29, bounce: 0.06) }
     private var paused: Bool {
-        !state.visible || state.inputBlocked || items.count < 2 || workspace.commands.visible
+        workspace.tourActive || !state.visible || state.inputBlocked || items.count < 2 || workspace.commands.visible
     }
 
     var body: some View {
@@ -54,7 +54,7 @@ struct BoardCarousel: View {
             .frame(width: width, height: area.size.height)
             .clipped()
             .background {
-                if state.visible, items.count > 1 {
+                if state.visible, !workspace.tourActive, items.count > 1 {
                     BoardWheelInput(blocked: paused, pan: pan, step: state.step)
                 }
             }

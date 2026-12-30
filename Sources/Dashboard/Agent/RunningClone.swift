@@ -35,7 +35,9 @@ struct RunningClone: View {
 
     var body: some View {
         if let start = flight.start, let receipt = flight.receipt, !reduced {
-            let glaze: SpriteGlaze = receipt.client == .antigravity ? .mint : .orange
+            let palette: [SpriteGlaze] = [.mint, .orange, .cobalt, .sage, .coral, .amber]
+            let order = flight.routing?.agents.firstIndex { $0.client == receipt.client }
+            let glaze = order.map { palette[$0 % palette.count] } ?? .mist
             Group {
                 if let poster {
                     frame(at: poster, glaze: glaze)

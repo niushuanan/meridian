@@ -12,7 +12,6 @@ extension AgentState {
         flight.clear()
         expanded = false
         presetMenuOpen = false
-        reloadPresets()
         issue = ""
         retry = false
         needsMicrophone = false

@@ -3,20 +3,24 @@ import Instrument
 import WorkbenchCore
 
 extension DeliveryState {
-    var filteredStage: Int? {
+    var filteredStageID: String? {
         guard tab == .factory, layout == 0 else { return nil }
-        let matches = queue
-        if filter == .done || (filter == nil && matches.isEmpty && !completedToday.isEmpty) {
-            return WorkStage.allCases.firstIndex(of: .delivered)
+        let matches = overviewItems
+        let active = matches.filter { $0.state != .done }
+        let terminal = workflow.terminal
+        if active.isEmpty, matches.contains(where: { $0.latest.stage == terminal }) {
+            return terminal.rawValue
         }
-        return WorkStage.allCases.firstIndex { stage in matches.contains { $0.latest.stage == stage } }
+        var occupied = [String: Bool]()
+        for item in active.isEmpty ? matches : active { occupied[item.latest.stage.rawValue] = true }
+        return workflow.columns(for: matches).first { occupied[$0.id] == true }?.id
     }
 
     func resetQueue() {
         dismissPreview()
         filter = nil
         selected = nil
-        stageFocus = filteredStage
+        stageFocusID = filteredStageID
     }
 
     func focus(_ state: WorkState) {
@@ -24,11 +28,11 @@ extension DeliveryState {
         if tab == .timeline { compactPage = 0 }
         selected = nil
         filter = filter == state ? nil : state
-        if tab == .factory { stageFocus = filteredStage }
+        if tab == .factory { stageFocusID = filteredStageID }
     }
 
     func projectName(_ name: String) -> String {
-        let value = WorkProject(name)
+        let value = WorkProject(name, rules: projects)
         return data.projects.first(where: value.matches) ?? value.displayName
     }
 
@@ -62,8 +66,11 @@ extension DeliveryState {
         }
         if tab == .factory, layout == 0, selected == nil, !event.modifierFlags.contains(.shift),
            event.keyCode == 123 || event.keyCode == 124 {
-            let next = (stageFocus ?? firstVisibleStage) + (event.keyCode == 123 ? -1 : 1)
-            stageFocus = min(WorkStage.allCases.count - 1, max(0, next))
+            let columns = workflow.columns(for: overviewItems)
+            guard !columns.isEmpty else { return false }
+            let current = columns.firstIndex { $0.id == (stageFocusID ?? firstVisibleStageID) } ?? 0
+            let next = current + (event.keyCode == 123 ? -1 : 1)
+            stageFocusID = columns[min(columns.count - 1, max(0, next))].id
             return true
         }
         let key = event.charactersIgnoringModifiers ?? ""

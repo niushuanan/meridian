@@ -7,8 +7,6 @@ extension BoardRoutePlan {
         if isNewConversation { return "新对话" }
         return "续聊「" + (conversationTitle.isEmpty ? conversationID : conversationTitle) + "」"
     }
-
-    var projectName: String { WorkProject(workspace).displayName }
 }
 
 struct BoardRouteCapsule: View {
@@ -21,16 +19,20 @@ struct BoardRouteCapsule: View {
         let pending = state.pendingDispatches[pin.id]
         let locked = state.sending || pending != nil
         let plan = pending?.target.plan ?? state.route(for: pin)
-        let target = plan.projectName + " / " + plan.destination
+        let project = WorkProject.assigned(plan.workspace, in: state.config, profile: state.profile ?? home)
+            ?? WorkProject(plan.workspace, rules: state.config.projects).displayName
+        let target = project.isEmpty ? "选择工作区" : project + " / " + plan.destination
+        let flow = state.loopName(plan.collab)
+        let agent = state.receiver(plan)
         let label = HStack(spacing: 8) {
-            ClientMark(client: .antigravity)
+            if let agent { AgentLogo(agent: agent).help(agent.name) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    Text(plan.collab.label).ui(12, .semibold, HudPalette.primary)
+                    Text(flow).ui(12, .semibold, HudPalette.primary)
                     Text(target).ui(12, .medium, HudPalette.secondary)
                 }.fixedSize()
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(plan.collab.label).ui(11.5, .semibold, HudPalette.primary)
+                    Text(flow).ui(11.5, .semibold, HudPalette.primary)
                     Text(target).ui(11.5, .regular, HudPalette.secondary).lineLimit(1)
                 }
             }
@@ -43,11 +45,10 @@ struct BoardRouteCapsule: View {
             label
         } else {
             Button {
-                state.refreshTargets()
                 open.toggle()
             } label: { label }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-            .controlID("board-route").help(plan.collab.label + " · " + target)
+            .controlID("board-route").help([agent?.name, flow, target].compactMap { $0 }.joined(separator: " · "))
             .background {
                 if open && state.visible {
                     SelectAnchor(width: 392, aboveTrailing: true, close: { open = false }) {
@@ -71,14 +72,20 @@ private struct BoardRouteList: View {
     var body: some View {
         let plan = state.route(for: pin)
         VStack(alignment: .leading, spacing: 12) {
-            InsetSeg(items: BoardCollabMode.allCases.map(\.label), selected: Binding(
-                get: { plan.collab == .agCodex ? 0 : 1 },
-                set: { i in
-                    var next = plan
-                    next.collab = BoardCollabMode.allCases[i]
-                    state.routes[pin.id] = next
+            let choices = state.collaborationChoices
+            if choices.count > 1 {
+                ScrollView(.horizontal) {
+                    InsetSeg(items: choices.map(state.loopName), selected: Binding(
+                        get: { choices.firstIndex(of: plan.collab) ?? 0 },
+                        set: { index in
+                            var next = plan
+                            next.collab = choices[index]
+                            state.routes[pin.id] = next
+                        }
+                    ), itemWidth: 180)
                 }
-            ), itemWidth: 180)
+                .scrollBounceBehavior(.basedOnSize)
+            }
             Text("项目与对话").ui(12, .medium, Theme.control).padding(.horizontal, 6)
             if let options, !options.isEmpty {
                 ScrollView {
@@ -98,10 +105,14 @@ private struct BoardRouteList: View {
         }
         .padding(14).frame(width: 392).floatingPanel(radius: 14)
         .controlID("board-route-list")
-        .task {
+        .task(id: state.config) {
+            issue = ""
+            options = nil
             guard let profile = state.profile else { options = []; return }
-            do { options = try await Self.read(profile) }
-            catch { issue = error.localizedDescription }
+            do {
+                let rows = try await Self.read(profile)
+                if !Task.isCancelled { options = rows }
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
 

@@ -5,6 +5,15 @@ import AppKit
 @testable import MenuPanel
 
 extension InterfaceChecks {
+    func waitForControl(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2),
+                        ready: () -> Bool = { true }) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while Capture.frame(window, name) == nil || !ready() {
+            guard ContinuousClock.now < deadline else { throw Problem("Control not ready: \(name)") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     func checkEdges(_ rect: CGRect, _ list: CGRect, width: CGFloat, id: String) throws {
         let right = rect.midX >= (Theme.sidebarWidth + width) / 2
         let delta = right ? list.maxX - rect.maxX : list.minX - rect.minX
@@ -35,13 +44,18 @@ extension InterfaceChecks {
         defer { main.close() }
         controller.show(activate: false)
         main.makeKey()
+        Capture.isolatePointer(in: main)
         try await Capture.settle(main)
         func select(_ id: String, _ term: String) async throws -> NSSize {
             if !model.token.filtersOpen { try await Capture.click(main, "token-filters") }
+            try await waitForControl(main, id)
             try await Capture.click(main, id)
+            // AppKit assigns the field editor on the next main-queue turn after the popup mounts.
+            try await waitForControl(main, id) { main.firstResponder is NSTextView }
             guard let popup = SelectSurface.current(in: main),
                   let editor = main.firstResponder as? NSTextView,
-                  let field = editor.delegate as? NSTextField else { throw Problem("Popup search was not focused") }
+                  let field = editor.delegate as? NSTextField, field.isDescendant(of: popup)
+            else { throw Problem("Popup search was not focused for \(id)") }
             let size = popup.optionsRect.size
             try checkOpenFilter(main, id)
             try require(size.width == 320 && size.height <= 280 && field.focusRingType == .none,
@@ -112,6 +126,7 @@ extension InterfaceChecks {
         defer { window.close() }
         controller.show(activate: false)
         window.makeKey()
+        Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         try require(state.tab == .factory && DeliveryTab.allCases == [.factory, .timeline, .history, .digest],
                     "Overview must be the first and default delivery tab")
@@ -127,7 +142,7 @@ extension InterfaceChecks {
         try require(state.layout == 0 && Capture.frame(window, "column-code") != nil, "Missing default stage board")
         for index in 1...4 {
             type("\u{f703}", 124)
-            try require(state.stageFocus == index, "Right arrow missed stage \(index)")
+            try require(state.stageFocusID == state.workflow.stages[index].id, "Right arrow missed stage \(index)")
         }
         try await Capture.settle(window)
         try await Capture.settle(window)
@@ -136,10 +151,10 @@ extension InterfaceChecks {
                     "Decision column did not center: \(focus)")
         try await Capture.click(window, "stage-work-0")
         type("\u{f702}", 123)
-        try require(state.inspected?.id == "work-0" && state.stageFocus == 4, "Arrow escaped the drawer")
+        try require(state.inspected?.id == "work-0" && state.stageFocusID == state.workflow.approval?.rawValue, "Arrow escaped the drawer")
         type("\u{1b}", 53)
         type("\u{f702}", 123)
-        try require(state.selected == nil && state.stageFocus == 3, "Left arrow did not return to verification")
+        try require(state.selected == nil && state.stageFocusID == WorkStage.verify.rawValue, "Left arrow did not return to verification")
         try await Capture.settle(window)
         for filter in [WorkState.needsYou, .working, .done] {
             try await Capture.click(window, "focus-" + filter.rawValue)
@@ -151,8 +166,11 @@ extension InterfaceChecks {
         try await Capture.click(window, "项目车间")
         try require(!model.shortcut(key("\u{f703}", code: 124, cmd: false, window)), "Workshop consumed an arrow")
         try await Capture.click(window, "focus-needs_you")
-        try require(state.layout == 1 && state.filter == .needsYou, "Workshop lost its filter")
-        try await Capture.click(window, "8 环节")
+        try require(model.page == .pipeline && state.tab == .factory && state.layout == 1 &&
+                    state.filter == .needsYou && !state.queue.isEmpty, "Workshop lost its filter")
+        let stages = "\(state.workflow.stages.count) 环节"
+        try await waitForControl(window, stages)
+        try await Capture.click(window, stages)
         try await Capture.settle(window)
         guard let restored = Capture.frame(window, "column-ok"), let card = Capture.frame(window, "stage-work-0") else {
             throw Problem("Filtered decision was offscreen after returning from the workshop")
@@ -162,7 +180,7 @@ extension InterfaceChecks {
         print("PASS Stage board · arrows, drawer isolation, filters and workshop return · 05 centered at \(restored.midX) pt")
         model.navigate(.pipeline, id: "work:work-0")
         try await Capture.settle(window)
-        try require(state.inspected?.id == "work-0" && state.tab == .factory && state.stageFocus == 4,
+        try require(state.inspected?.id == "work-0" && state.tab == .factory && state.stageFocusID == state.workflow.approval?.rawValue,
                     "Deep link lost task")
         type("\u{1b}", 53)
         try require(state.inspected == nil, "Escape did not close drawer")

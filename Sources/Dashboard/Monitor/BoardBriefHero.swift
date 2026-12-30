@@ -37,7 +37,7 @@ struct BoardBriefHero: View {
                         LazyVStack(spacing: 0) {
                             ForEach(rows) { row in
                                 if row.id != first.id { Hairline() }
-                                BoardBriefRow(pin: row.pin, route: state.route(for: row.pin)) { state.openPin(row.id) }
+                                BoardBriefRow(pin: row.pin, collaboration: state.loopName(state.route(for: row.pin).collab)) { state.openPin(row.id) }
                             }
                         }
                     }
@@ -53,6 +53,8 @@ struct BoardBriefHero: View {
         .padding(24).frame(maxWidth: 780, alignment: .leading)
         .surfaceCard(radius: 16)
         .controlID("board-brief-hero")
+        .onChange(of: state.visible && !workspace.tourActive && state.snapshot.shouldShowWelcome &&
+                  state.selectedDay == state.snapshot.today, initial: true) { state.markBriefSeen(duringTour: workspace.tourActive) }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -69,7 +71,7 @@ struct BoardBriefHero: View {
 
 private struct BoardBriefRow: View {
     let pin: BoardPin
-    let route: BoardRoutePlan
+    let collaboration: String
     let open: () -> Void
     @State private var hover = false
 
@@ -100,7 +102,7 @@ private struct BoardBriefRow: View {
 
     @ViewBuilder private var labels: some View {
         if !pin.environment.isEmpty { label(pin.environment) }
-        label(route.collab == .agCodex ? "AG + Codex" : "Antigravity")
+        label(collaboration)
         if !pin.prodAction.isEmpty { label("含线上动作", tone: Theme.waiting) }
     }
 

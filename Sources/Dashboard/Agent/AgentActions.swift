@@ -20,7 +20,6 @@ extension AgentState {
         guard !locked, stage == .composing else { return }
         expanded = false
         highlighted = nil
-        if !presetMenuOpen { reloadPresets() }
         presetMenuOpen.toggle()
         if presetMenuOpen { panel?.makeKey() }
     }
@@ -33,10 +32,13 @@ extension AgentState {
         pose = .bubblePop(.prompt)
     }
 
-    func openPresetsFile() {
-        guard let file = presetStore.file else { return }
+    func editPresets() {
         presetMenuOpen = false
-        if !NSWorkspace.shared.open(file) { presetIssue = "无法打开 presets.json" }
+        if let workspace, !floating {
+            workspace.navigate(.settings, id: "section:routing")
+        } else if !NSWorkspace.shared.open(URL(string: "meridian://settings?section=routing")!) {
+            presetIssue = "无法打开系统设置"
+        }
     }
 
     func select(_ index: Int) {
@@ -118,6 +120,17 @@ extension AgentState {
             return true
         }
         return false
+    }
+
+    func checkConversation(_ source: WorkSource) {
+        guard profile != nil else { return }
+        Task {
+            do {
+                let actions = workspace?.delivery.actions ?? ConversationActions()
+                let result = try await actions.open(source)
+                if result == .needsAccessibility || result == .copied { issue = "已复制会话信息，请在目标应用里核对。" }
+            } catch { issue = error.localizedDescription }
+        }
     }
 
     func send() {

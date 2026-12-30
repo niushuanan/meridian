@@ -3,6 +3,25 @@ import Instrument
 import WorkbenchCore
 import MenuPanel
 
+extension WorkSource {
+    var windowID: String { "\(client.rawValue.utf8.count):" + client.rawValue + conversation }
+}
+
+private struct ConversationTarget: Identifiable {
+    let origin: WorkSource
+    let client: AgentProfile
+    let repeated: Bool
+    var id: String { origin.windowID }
+    var label: String {
+        repeated ? client.name + " · " + String(origin.conversation.suffix(6)) : client.name
+    }
+    var opens: Bool { client.opens(origin) }
+    var detail: String {
+        let action = opens ? "打开 " : "复制会话 ID · "
+        return action + label + " · " + origin.searchText
+    }
+}
+
 struct ConversationButtons: View {
     enum Style { case standard, prominent, compact, inline }
     let state: DeliveryState
@@ -10,22 +29,48 @@ struct ConversationButtons: View {
     var style: Style = .standard
     var key = "open"
 
+    private var targets: [ConversationTarget] {
+        let counts = Dictionary(grouping: sources, by: \.client.rawValue)
+        return sources.compactMap { origin in
+            let client = state.agents.identity(origin.client)
+            guard !origin.conversation.isEmpty || client.opens(origin) else { return nil }
+            return ConversationTarget(origin: origin, client: client, repeated: counts[client.id]?.count != 1)
+        }
+    }
+
     var body: some View {
-        let targets = sources.filter(\.canOpen)
-        let minimal = style == .inline || style == .compact
-        HStack(spacing: minimal ? 2 : 6) {
-            ForEach(targets, id: \.client.rawValue) { source in
-                let prefix = minimal || (style == .prominent && targets.count > 1) ? "" : "打开 "
-                let title = style == .compact ? "↗" : prefix + source.client.name + " ↗"
-                ActionButton(title, brand: source.client.brand, kind: minimal ? .ghost : .outline,
+        let targets = targets
+        let compact = style == .compact || targets.count > 2 || targets.contains { $0.repeated || $0.client.name.count > 14 }
+        HStack(spacing: compact || style == .inline ? 2 : 6) {
+            ForEach(targets.prefix(4)) { source in
+                let prefix = style == .inline || targets.count > 1 ? "" : "打开 "
+                let action = source.opens ? prefix + source.client.name + " ↗" : "复制 " + source.client.name + " 会话 ID"
+                let title = compact ? (source.client.brand == nil ? String(source.client.name.prefix(1)) : "") : action
+                ActionButton(title, brand: source.client.brand, kind: .ghost,
                              height: style == .prominent ? 33 : style == .inline ? 23 : 27) {
-                    state.open(source)
+                    activate(source)
                 }
-                .controlID(key + "-" + source.client.rawValue)
-                .help(source.searchText)
-                .accessibilityLabel("打开 \(source.client.name) · \(source.searchText)")
+                .controlID(key + "-" + (source.repeated ? source.id : source.client.id))
+                .help(source.detail)
+                .accessibilityLabel(source.detail)
+            }
+            if targets.count > 4 {
+                let options = targets.dropFirst(4).map {
+                    SelectOption($0.id, $0.detail, brand: $0.client.brand)
+                }
+                SelectMenu(value: "", options: options, maxWidth: 64, prompt: "+\(options.count)") { id in
+                    if let target = targets.first(where: { $0.id == id }) { activate(target) }
+                }.controlID(key + "-more").accessibilityLabel("还有 \(options.count) 个对话")
             }
         }.fixedSize()
+    }
+
+    private func activate(_ target: ConversationTarget) {
+        if target.opens { state.open(target.origin) }
+        else {
+            state.actions.copy(target.origin.conversation)
+            state.launch = LaunchFeedback(target.origin, agent: target.client, result: .copied)
+        }
     }
 }
 
@@ -49,42 +94,42 @@ struct WorkActions: View {
     let state: DeliveryState
     let item: WorkItem
 
+    private enum Choice: Equatable {
+        case more, finish, workspace, branch, mr, id, terminal(WorkSource), copy(WorkSource)
+    }
+
     var body: some View {
-        let agent = terminalSource
         let event = item.latest
-        SelectMenu(value: "", options: options, prompt: "更多操作", actions: true) { choice in
+        SelectMenu(value: Choice.more, options: options, prompt: "更多操作", actions: true) { choice in
             switch choice {
-            case "finish": state.requestFinish(item)
-            case "terminal":
-                if let agent { state.open(agent, terminal: true) }
-            case "workspace": state.actions.revealRepository(URL(fileURLWithPath: event.workspace))
-            case "branch": state.actions.copy(event.branch)
-            case "mr": state.actions.copy(event.mr)
-            case "id": state.actions.copy(item.id)
-            default:
-                if let source = item.sources.first(where: { $0.client.rawValue == choice }) {
-                    state.actions.copy(source.conversation)
-                }
+            case .more: break
+            case .finish: state.requestFinish(item)
+            case .terminal(let source): state.open(source, terminal: true)
+            case .workspace: state.actions.revealRepository(URL(fileURLWithPath: event.workspace))
+            case .branch: state.actions.copy(event.branch)
+            case .mr: state.actions.copy(event.mr)
+            case .id: state.actions.copy(item.id)
+            case .copy(let source): state.actions.copy(source.conversation)
             }
         }
     }
 
-    private var terminalSource: WorkSource? {
-        item.sources.first { $0.client == .antigravity && AntigravityLink($0.conversation) != nil }
-    }
-
-    private var options: [SelectOption<String>] {
-        var list = [SelectOption("id", "复制任务 ID")]
-        if state.canFinish(item) { list.insert(.init("finish", "标记收工"), at: 0) }
-        if terminalSource != nil {
-            list.append(.init("terminal", "在终端打开 agy", brand: .antigravity))
-        }
+    private var options: [SelectOption<Choice>] {
+        var list = [SelectOption(Choice.id, "复制任务 ID")]
+        if state.canFinish(item) { list.insert(.init(.finish, "标记收工"), at: 0) }
+        let counts = Dictionary(grouping: item.sources, by: \.client.rawValue)
         for source in item.sources where !source.conversation.isEmpty {
-            list.append(.init(source.client.rawValue, "复制 \(source.client.name) 会话 ID", brand: source.client.brand))
+            let agent = state.agents.identity(source.client)
+            let label = ConversationTarget(origin: source, client: agent, repeated: counts[agent.id]?.count != 1).label
+            if agent.enabled, agent.adapter == .antigravity, agent.launchCommand.isEmpty,
+               AntigravityLink(source.conversation) != nil {
+                list.append(.init(.terminal(source), "在终端打开 " + label, brand: agent.brand))
+            }
+            list.append(.init(.copy(source), "复制 \(label) 会话 ID", brand: agent.brand))
         }
-        if !item.latest.workspace.isEmpty { list.append(.init("workspace", "在访达中定位目录")) }
-        if !item.latest.branch.isEmpty { list.append(.init("branch", "复制分支")) }
-        if !item.latest.mr.isEmpty { list.append(.init("mr", "复制 MR")) }
+        if !item.latest.workspace.isEmpty { list.append(.init(.workspace, "在访达中定位目录")) }
+        if !item.latest.branch.isEmpty { list.append(.init(.branch, "复制分支")) }
+        if !item.latest.mr.isEmpty { list.append(.init(.mr, "复制 MR")) }
         return list
     }
 }
@@ -119,11 +164,11 @@ extension DeliveryState {
                 result = .terminal
             } else { result = try await actions.open(source) }
             guard !Task.isCancelled else { return }
-            launch = LaunchFeedback(source, result: result)
+            launch = LaunchFeedback(source, agent: agents.identity(source.client), result: result)
             if silent && result != .opened { revealForFeedback?() }
         } catch {
             guard !Task.isCancelled else { return }
-            launch = LaunchFeedback(source, failure: error.localizedDescription)
+            launch = LaunchFeedback(source, agent: agents.identity(source.client), failure: error.localizedDescription)
             if silent { revealForFeedback?() }
         }
     }

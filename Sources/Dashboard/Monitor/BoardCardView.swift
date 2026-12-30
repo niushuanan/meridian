@@ -118,8 +118,10 @@ private struct BoardDecisionBar: View {
     let active: Bool
 
     var body: some View {
+        let route = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
+        let name = state.receiver(route)?.name ?? "接收端"
         if active && state.sending {
-            Text("正在等待 Antigravity 回执…").ui(13, .medium, Theme.control)
+            Text("正在等待 \(name) 回执…").ui(13, .medium, Theme.control)
                 .frame(maxWidth: .infinity, minHeight: 32).controlID("board-sending")
         } else if state.pendingDispatches[pin.id] != nil {
             HStack(spacing: 8) {
@@ -129,7 +131,7 @@ private struct BoardDecisionBar: View {
                     state.submit(pin)
                 }.controlID(active ? "board-check-receipt" : "")
                 ActionButton("放弃等待", height: 32) { state.abandon(pin) }
-                    .help("已发出的消息无法撤回，请先在 Antigravity 核对。")
+                    .help("已发出的消息无法撤回，请先在 \(name) 核对。")
                     .controlID(active ? "board-abandon" : "")
             }
         } else if active, let editor = state.editor {
@@ -194,9 +196,11 @@ struct BoardDeliveryLinks: View {
                     .padding(.horizontal, 9).frame(height: 30)
                     .background(BoardPalette.sageWash, in: Capsule())
             }
-            if !pin.conversationID.isEmpty {
-                ActionButton("打开对话", brand: .antigravity, kind: .outline, height: 30) {
-                    workspace.delivery.open(WorkSource(.antigravity, pin.conversationID, title: pin.route.conversationTitle))
+            if !pin.conversationID.isEmpty, let agent = workspace.board.receiver(pin.route) {
+                let source = WorkSource(agent.client, pin.conversationID, title: pin.route.conversationTitle)
+                let title = agent.opens(source) ? "打开对话" : "复制会话 ID"
+                ActionButton(title, brand: agent.brand, height: 30) {
+                    workspace.delivery.open(source)
                 }.controlID(interactive ? "board-open-" + pin.id : "")
             }
             if !pin.linkedTaskID.isEmpty {
