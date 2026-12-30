@@ -201,30 +201,39 @@ private struct SidebarItem: View {
     var body: some View {
         Button { model.navigate(page) } label: {
             HStack(spacing: 9) {
-                NavIcon(page: page, selected: selected, hovered: hovered, visible: model.delivery.windowVisible)
+                NavIcon(page: page, selected: selected, hovered: page == .agent && hovered,
+                        visible: page != .agent || model.delivery.windowVisible)
                     .frame(width: 16, height: 16)
                 Text(page.title).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
                 Spacer(minLength: 0)
-                let badge = model.badge(for: page)
-                if !badge.isEmpty {
-                    Text(badge).ui(11.5, .medium, Theme.control).fixedSize()
-                        .contentTransition(.numericText())
-                        .animation(.easeOut(duration: 0.28), value: badge)
-                }
+                SidebarBadge(model: model, page: page)
             }
             .padding(.horizontal, 9).frame(height: Theme.rowHeight)
             .insetWell(radius: Theme.rowRadius, color: selected ? Theme.canvas : hovered ? Theme.pillHover : .clear)
-            .overlay { if selected { Color.clear.hairline(color: Theme.lineSoft) } }
+            .hairline(color: selected ? Theme.lineSoft : .clear)
+            // Keep the row on one layer so selection never rebuilds the window's layer tree.
+            .drawingGroup()
             .contentShape(Rectangle())
         }
         .focusEffectDisabled()
         .controlID("page-\(page.rawValue)")
-        .overlay { if page == .pipeline { LandingRim(lit: model.agent.flight.landing) } }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area in
-            if page == .pipeline { model.agent.flight.pipeline = CGPoint(x: area.midX, y: area.midY) }
-        }
+        .overlay { if page == .pipeline { FlightDestination(agent: model.agent) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovered = $0 }
+    }
+}
+
+private struct SidebarBadge: View {
+    let model: Workspace
+    let page: Page
+
+    var body: some View {
+        let badge = model.badge(for: page)
+        if !badge.isEmpty {
+            Text(badge).ui(11.5, .medium, Theme.control).fixedSize()
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.28), value: badge)
+        }
     }
 }
 

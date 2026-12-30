@@ -99,17 +99,34 @@ struct FlightTrail: View {
     }
 }
 
-struct LandingRim: View {
-    let lit: Bool
+// The page enters dispatched 200 ms before takeoff. HUD receipts have no flight.
+struct FlightDestination: View {
+    let agent: AgentState
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
-            .fill(HudPalette.accent.opacity(0.1))
-            .hairline(color: HudPalette.accent.opacity(0.4))
-            .opacity(lit ? 1 : 0)
-            .animation(reduced ? nil : .easeOut(duration: lit ? 0.10 : 0.6), value: lit)
-            .allowsHitTesting(false)
+        let flight = agent.flight
+        if agent.stage == .dispatched && !agent.floating {
+            Color.clear
+                .onGeometryChange(for: CGPoint.self) { proxy in
+                    let bounds = proxy.frame(in: .global)
+                    return CGPoint(x: bounds.midX, y: bounds.midY)
+                } action: { center in
+                    if compact { flight.compact = center }
+                    else { flight.pipeline = center }
+                }
+                .allowsHitTesting(false)
+        }
+        if flight.landing {
+            RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
+                .fill(HudPalette.accent.opacity(0.1))
+                .hairline(color: HudPalette.accent.opacity(0.4))
+                .transition(reduced ? .identity : .asymmetric(
+                    insertion: .opacity.animation(.easeOut(duration: 0.10)),
+                    removal: .opacity.animation(.easeOut(duration: 0.6))))
+                .allowsHitTesting(false)
+        }
     }
 }
 

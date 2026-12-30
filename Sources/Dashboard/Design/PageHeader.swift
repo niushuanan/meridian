@@ -58,9 +58,8 @@ struct PageHeader<Controls: View>: View {
                     let pages = Page.allCases.map { SelectOption($0, $0.title, detail: model.badge(for: $0)) }
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
                         .controlID("page-switcher")
-                        .overlay { if page == .agent { LandingRim(lit: model.agent.flight.landing) } }
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area in
-                            if page == .agent { model.agent.flight.compact = CGPoint(x: area.midX, y: area.midY) }
+                        .overlay {
+                            if page == .agent { FlightDestination(agent: model.agent, compact: true) }
                         }
                 } else {
                     if page == .accounts {
