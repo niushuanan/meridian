@@ -160,12 +160,17 @@ import WorkbenchCore
         let start = BoardClock.shifted(BoardClock.dayKey(zone: config.monitor.zone), by: -6)
         guard initialBadge == nil || badgeStamp != stamp || badgeStart != start else { return }
         refreshTask = Task {
-            let count = await Task.detached(priority: .utility) { try? ledger.unreadCount(since: start) }.value
+            let result = await Task.detached(priority: .utility) { try ledger.unreadCount(since: start) }.result
             guard !Task.isCancelled else { return }
             refreshTask = nil
-            initialBadge = count
-            badgeStamp = stamp
-            badgeStart = start
+            switch result {
+            case .success(let count):
+                initialBadge = count
+                badgeStamp = stamp
+                badgeStart = start
+            case .failure(let error):
+                NSLog("无法刷新监控看板待审数量，保留上次结果。%@", error.localizedDescription)
+            }
         }
     }
 
