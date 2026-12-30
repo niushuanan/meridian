@@ -17,15 +17,17 @@ struct Sidebar: View {
                 .contentShape(Rectangle())
             }
             .focusEffectDisabled().controlLabel("搜索或提问")
+            .tourAnchor(.commands)
             .padding(.horizontal, 10).padding(.top, Theme.headerHeight + 8).padding(.bottom, 12)
             VStack(spacing: 2) {
                 ForEach(Page.allCases, id: \.rawValue) { page in
                     SidebarItem(model: model, page: page, selected: model.page == page)
+                        .tourAnchor(.page(page))
                 }
             }
             .padding(.horizontal, 10)
             Spacer()
-            SidebarFooter(model: model)
+            SidebarFooter(model: model, isSettingsSelected: false, onOpenSettings: {}, onReplayTour: {})
         }
     }
 }

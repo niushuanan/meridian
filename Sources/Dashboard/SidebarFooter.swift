@@ -4,10 +4,58 @@ import MenuPanel
 
 struct SidebarFooter: View {
     let model: Workspace
+    let isSettingsSelected: Bool
+    let onOpenSettings: () -> Void
+    let onReplayTour: () -> Void
+    @State private var settingsHovered = false
+    @State private var replayHovered = false
 
     var body: some View {
-        Hairline(color: Theme.line).padding(.horizontal, 10)
-        SidebarAccount(model: model)
+        let accounts = model.accounts
+        VStack(spacing: 0) {
+            if !accounts.list.cards.isEmpty || accounts.list.activeRelayID != nil {
+                SidebarAccount(model: model)
+            }
+            Hairline(color: Theme.line).padding(.horizontal, 10)
+            HStack(spacing: 6) {
+                settings
+                replay
+            }
+            .tourAnchor(.toolbar)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+    }
+
+    private var settings: some View {
+        Button(action: onOpenSettings) {
+            HStack(spacing: 9) {
+                Image(systemName: "gearshape").font(.system(size: 14)).frame(width: 16)
+                    .accessibilityHidden(true)
+                Text("系统设置")
+            }
+            .ui(13, isSettingsSelected ? .medium : .regular, isSettingsSelected ? Theme.ink : Theme.ink2)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, alignment: .leading).frame(height: Theme.rowHeight)
+            .insetWell(radius: Theme.rowRadius,
+                       color: isSettingsSelected ? Theme.canvas : settingsHovered ? Theme.pillHover : .clear)
+            .contentShape(Rectangle())
+        }
+        .focusEffectDisabled().controlID("sidebar-settings")
+        .accessibilityAddTraits(isSettingsSelected ? [.isSelected] : [])
+        .onHover { settingsHovered = $0 }
+    }
+
+    private var replay: some View {
+        Button(action: onReplayTour) {
+            Text("i").font(.system(size: 16, weight: .medium, design: .monospaced))
+                .foregroundStyle(replayHovered ? Theme.ink : Theme.control)
+                .frame(width: 28, height: 28)
+                .insetWell(radius: Theme.rowRadius, color: replayHovered ? Theme.pillHover : .clear)
+                .contentShape(Rectangle())
+        }
+        .focusEffectDisabled().controlID("sidebar-tour-replay")
+        .accessibilityLabel("重播新手指引").help("重播新手指引")
+        .onHover { replayHovered = $0 }
     }
 }
 
@@ -31,15 +79,15 @@ private struct SidebarAccount: View {
                 } else {
                     BrandSymbol(brand: .codex).frame(width: 15, height: 15)
                     if let card = accounts.current {
-                        let label = (model.accounts.aliases[card.id] ?? card.name) + " · " + card.plan
+                        let name = model.accounts.aliases[card.id] ?? card.name
+                        let label = name + " · " + card.plan
                         ViewThatFits(in: .horizontal) {
                             Text(label).fixedSize()
-                            Text(model.accounts.aliases[card.id] ?? card.name).fixedSize()
+                            Text(name).fixedSize()
                             Text(card.summary.title + " · " + card.plan).fixedSize()
                             Text("官方账号")
                         }.help(label)
-                    } else if model.accounts.awaitingList { Text("正在读取账号") }
-                    else { Text(accounts.legacyLogin ? "API 密钥登录" : "Codex 未登录") }
+                    } else { Text(accounts.legacyLogin ? "API 密钥登录" : "Codex 未登录") }
                     Spacer(minLength: 0)
                     if let quota = accounts.current?.readings(at: model.accounts.now).first {
                         Text(quota.label + " " + Display.percent(quota.remaining))
@@ -47,6 +95,6 @@ private struct SidebarAccount: View {
                     }
                 }
             }.ui(12, .medium).padding(.horizontal, 18).frame(height: 44).contentShape(Rectangle())
-        }.focusEffectDisabled()
+        }.focusEffectDisabled().controlID("sidebar-account")
     }
 }
