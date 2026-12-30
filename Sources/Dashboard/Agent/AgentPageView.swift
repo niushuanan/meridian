@@ -24,7 +24,8 @@ struct AgentPageView: View {
                     Color.clear.contentShape(Rectangle()).onTapGesture {
                         if !state.floating && state.expanded { state.showCandidates() }
                     }
-                    AgentHero(state: state, active: active, pointer: pointer,
+                    AgentHero(state: state, active: active,
+                              pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.page == .agent && model.delivery.windowVisible)
                         .position(center)
                     Group {
@@ -96,7 +97,7 @@ private struct AgentHero: View {
             else { state.listen() }
         } label: {
             SpriteView(size: 168, phase: phase, rms: active ? state.rms : 0,
-                       pointer: state.dragging ? state.dragPoint : pointer,
+                       pointer: pointer,
                        hovered: hovered, pressed: pressed,
                        candidate: active && state.expanded ? state.highlighted : nil,
                        editing: active && state.editing, visible: visible, poster: state.poster)

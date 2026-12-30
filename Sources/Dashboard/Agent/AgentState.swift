@@ -32,8 +32,8 @@ import WorkbenchCore
     var stage = Stage.idle
     var floating = false
     var pose = SpritePhase.idle
-    var dragging = false
     var dragPoint: CGPoint?
+    var dragging: Bool { dragPoint != nil }
     var rms = 0.0
     var preview = ""
     var prompt = ""
@@ -272,7 +272,7 @@ import WorkbenchCore
         pinned = false
         expanded = false
         editing = false
-        dragging = false
+        dragPoint = nil
         focusRequested = false
         savingFiles = false
         routeBusy = false

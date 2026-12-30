@@ -148,6 +148,7 @@ struct AgentHudView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var entered = false
     @State private var hovered = false
+    @State private var spriteCenter = CGPoint.zero
 
     var body: some View {
         let listen = state.stage == .listening
@@ -155,10 +156,13 @@ struct AgentHudView: View {
         HStack(alignment: .top, spacing: listen ? 10 : 12) {
             Button(action: state.listen) {
                 SpriteView(size: 56, phase: state.dragging ? .dragHover : state.pose, floating: true,
-                           rms: state.rms, pointer: state.dragPoint, hovered: hovered,
+                           rms: state.rms, pointer: state.dragOffset(from: spriteCenter), hovered: hovered,
                            candidate: state.expanded ? state.highlighted : nil, editing: state.editing,
                            poster: state.poster)
                     .background { HudFootprint(radius: 26, elevated: false) }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { area in
+                        spriteCenter = CGPoint(x: area.midX, y: area.midY)
+                    }
             }
             .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
             .accessibilityLabel(listen ? "结束聆听" : "继续口述")

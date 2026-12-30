@@ -16,16 +16,11 @@ final class AgentHost<Content: View>: NSHostingView<Content> {
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard let agent, !agent.locked, agent.floating == (window is AgentHudPanel) else { return [] }
         let p = convert(sender.draggingLocation, from: nil)
-        let y = isFlipped ? p.y : bounds.height - p.y
-        let origin = agent.floating ? CGPoint(x: agent.stage == .listening ? 201 : 50, y: 46)
-                                    : CGPoint(x: bounds.midX, y: bounds.height * 0.46)
-        agent.dragPoint = CGPoint(x: p.x - origin.x, y: y - origin.y)
-        agent.dragging = true
+        agent.dragPoint = CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y)
         return .copy
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        agent?.dragging = false
         agent?.dragPoint = nil
     }
 
@@ -36,6 +31,10 @@ final class AgentHost<Content: View>: NSHostingView<Content> {
 }
 
 extension AgentState {
+    func dragOffset(from center: CGPoint) -> CGPoint? {
+        dragPoint.map { CGPoint(x: $0.x - center.x, y: $0.y - center.y) }
+    }
+
     func chooseFiles() {
         guard !locked else { return }
         let picker = NSOpenPanel()
