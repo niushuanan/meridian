@@ -10,20 +10,27 @@ struct RoutingIndex: Sendable {
     let version: Int64
     let targetHint: String
     let folders: [RouterScope.Folder]
+    let projects: [ProjectProfile]
+    let agents: [AgentProfile]
+    let defaultAgentID: String
     let rows: [String: String]
     let tasks: [[String: String]]
     let board: [[String: String]]
 
     init(_ candidates: [RouterCandidate], profile: URL, scope: RouterScope, version: Int64,
-         tasks: [[String: String]], board: [[String: String]]) {
+         tasks: [[String: String]], board: [[String: String]], records: [String: ProjectRecord] = [:]) {
         self.version = version
         let config = try? ConfigFile(profile: profile).read()
-        let available = config?.routeAgents ?? WorkClient.builtins.filter(\.canDispatch)
-        let labels = available.map { [$0.id, $0.name, $0.role] }
-        targetHint = "可选目标 " + Self.json(labels) + "，默认接收端 " + (config?.routing.defaultAgentID ?? available.first?.id ?? "")
+        agents = config?.routeAgents ?? WorkClient.builtins.filter(\.canDispatch)
+        let labels = agents.map { [$0.id, $0.name, $0.role] }
+        defaultAgentID = config?.routing.defaultAgentID ?? agents.first?.id ?? ""
+        targetHint = "可选目标 " + Self.json(labels) + "，默认接收端 " + defaultAgentID
         self.tasks = tasks
         self.board = board
         folders = scope.folders.filter(\.enabled).sorted { $0.id < $1.id }
+        projects = WorkspaceProbe.enabled(in: scope, profile: profile, config: config).map {
+            ProjectProfile($0, saved: records[$0.path], profile: profile)
+        }
         var entries = [String: String]()
         for row in candidates {
             if row.isNew || row.active {
@@ -43,9 +50,15 @@ struct RoutingIndex: Sendable {
         return String(decoding: bytes, as: UTF8.self)
     }
 
+    private var profiles: [[String: String]] {
+        projects.map { item in
+            ["folderPath": item.source.displayPath, "clients": item.source.clients.joined(separator: ","),
+             "names": item.source.labels.joined(separator: "、"), "profile": item.summary.rendered]
+        }
+    }
+
     var prefix: String {
-        let projects = folders.map { [$0.client.rawValue, $0.name, Evidence.redact($0.alias)] }
-        let context = Self.json(["mapVersion": version, "folders": projects, "activeTasks": tasks, "coordination": board])
+        let context = Self.json(["mapVersion": version, "folders": profiles, "activeTasks": tasks, "coordination": board])
         return ([context] + rows.keys.sorted().compactMap { rows[$0] }).joined(separator: "\n")
     }
 
@@ -64,6 +77,7 @@ struct RoutingIndex: Sendable {
         }
         update("activeTasks", old.tasks, tasks)
         update("coordination", old.board, board)
+        update("folders", old.profiles, profiles)
         let header = diff.isEmpty ? [] : [Self.json(diff)]
         return (header + changed.keys.sorted().compactMap { changed[$0] }).joined(separator: "\n")
     }

@@ -85,7 +85,7 @@ struct TokenBreakdown: View {
         let sum = item.period.sum
         let period = state.rankMode == .week ? item.start + " 至 " + String(item.end.suffix(5)) : item.period.label
         let model = item.period.models.max { $0.sum.tokens < $1.sum.tokens }.map { comparison.catalog[$0.id] }
-        let brand = model.flatMap { BrandLogos.model($0.name) ?? BrandLogos.vendor($0.vendor) }
+        let brand = model.map { BrandLogos.modelMark($0.name, vendor: $0.vendor) }
         let fraction = Double(sum.tokens) / Double(board.rankedTokens)
         return Button { state.selectedRank = item.id == state.selectedRank ? nil : item.id } label: {
             AlignedBarRow(brand: brand, title: "#\(item.rank)   \(period)",
@@ -111,7 +111,7 @@ struct TokenBreakdown: View {
             }
             ForEach(models, id: \.id) { row in
                 let model = comparison.catalog[row.id]
-                AlignedBarRow(brand: BrandLogos.model(model.name) ?? BrandLogos.vendor(model.vendor),
+                AlignedBarRow(brand: BrandLogos.modelMark(model.name, vendor: model.vendor),
                               title: model.name, caption: "\(row.sum.calls.formatted()) 次 · " + model.vendor,
                               fraction: Double(row.sum.tokens) / Double(item.period.sum.tokens),
                               quantity: state.count(row.sum.tokens), amount: Metric.cost.formatted(row.sum, fx: state.fx), height: rowHeight ?? 56)

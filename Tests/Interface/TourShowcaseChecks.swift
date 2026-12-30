@@ -21,7 +21,9 @@ extension OnboardingChecks {
                     "今日用量或预计总量错误 \(daily.total.tokens) \(daily.left)")
         let names = ["gpt-6.3-astra", "gemini-4-neon", "claude-opus-4.8", "deepseek-v4-pro", "kimi-k3.1-pro",
                      "claude-sonnet-4.6", "gpt-6.2-sol", "gemini-4-hydrogen", "deepseek-v4-flash"]
-        try require(state.details.map(\.name) == names && names.allSatisfy { BrandLogos.model($0) != nil },
+        let marks = state.details.map { BrandLogos.modelMark($0.name, vendor: $0.vendor) }
+        try require(state.details.map(\.name) == names &&
+                    marks == [.openAI, .gemini, .claude, .deepSeek, .kimi, .claude, .openAI, .gemini, .deepSeek],
                     "九个示范模型的排序或标识错误 \(state.details.map(\.name))")
         for (range, expected) in [(1, "136.49亿"), (2, "604.62亿")] {
             var filter = AuditFilter()

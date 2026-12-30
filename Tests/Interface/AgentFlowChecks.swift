@@ -299,7 +299,7 @@ extension InterfaceChecks {
         let until = ContinuousClock.now + .seconds(6)
         while state.updating && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
         await bridge.shutdown()
-        try require(state.overview.counts == [codex.id: 1] && state.status == "已更新 1 条对话摘要" &&
+        try require(state.overview.counts == [codex.id: 1] && state.status == "已更新 1 个项目和 1 条对话的摘要" &&
                     state.error.isEmpty, "手动补齐摘要没有遵循已保存的路由范围")
         let newFolder = sample.profile.appending(path: "Shop", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)

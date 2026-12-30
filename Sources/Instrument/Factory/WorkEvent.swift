@@ -46,7 +46,7 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
     package let source: WorkSource
     package let date: Date
     package let state: WorkState
-    package let stage: WorkStage
+    package fileprivate(set) var stage: WorkStage
     package let step: String
     package let outcome: StepOutcome
     package let progress: Int
@@ -64,15 +64,23 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-extension WorkEvent: DecodableWithConfiguration {
-    package typealias DecodingConfiguration = (taskID: String?, stage: WorkStage?, legacyProgress: Bool)
+extension Array where Element == WorkEvent {
+    // A workflow edit moves only the closing event. Earlier visits keep their original clocks.
+    package func withTerminal(_ terminal: WorkStage) -> Self {
+        guard let last, last.state == .done, last.stage != terminal else { return self }
+        var history = self
+        history[count - 1].stage = terminal
+        return history
+    }
+}
 
+extension WorkEvent: DecodableWithConfiguration {
     package init(from decoder: Decoder) throws {
-        try self.init(from: decoder, configuration: (nil, nil, false))
+        try self.init(from: decoder, configuration: .init())
     }
 
     // Earlier JSON rows have no stage. Decode them in memory, including on a read-only connection.
-    package init(from decoder: Decoder, configuration previous: DecodingConfiguration) throws {
+    package init(from decoder: Decoder, configuration: DecodingConfiguration) throws {
         let row = try decoder.container(keyedBy: CodingKeys.self)
         id = try row.decode(Int64.self, forKey: .id)
         taskID = try row.decode(String.self, forKey: .taskID)
@@ -82,16 +90,11 @@ extension WorkEvent: DecodableWithConfiguration {
         date = try row.decode(Date.self, forKey: .date)
         state = try row.decode(WorkState.self, forKey: .state)
         step = try row.decode(String.self, forKey: .step)
-        let prior = previous.taskID == taskID ? previous.stage : nil
         let stored = try row.decodeIfPresent(WorkStage.self, forKey: .stage)
-        let recorded = try row.decode(Int.self, forKey: .progress)
-        if let stored {
-            stage = state == .done && recorded == 0 && WorkflowConfig.v8.definition(stored) != nil ? .delivered : stored
-        } else {
-            stage = LegacyStageDecoder.decode(step: step, state: state, previous: prior)
-        }
+        stage = configuration.stage(stored, taskID: taskID, step: step, state: state)
         outcome = try row.decode(StepOutcome.self, forKey: .outcome)
-        let backfill = recorded == 0 && (stored == nil || previous.legacyProgress)
+        let recorded = try row.decode(Int.self, forKey: .progress)
+        let backfill = recorded == 0 && (stored == nil || configuration.legacyProgress)
         progress = state == .done ? 100 : backfill ? WorkflowConfig.v8.definition(stage)?.progress ?? 0 : recorded
         note = try row.decode(String.self, forKey: .note)
         ask = try row.decode(String.self, forKey: .ask)

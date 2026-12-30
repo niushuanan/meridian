@@ -44,14 +44,14 @@ extension DeliveryState {
                 invalidateSkills()
             }
         }
+        if projects != config.projects || workflow.terminal != config.workflow.terminal {
+            projects = config.projects
+            if !data.tasks.isEmpty { relabel(data.regrouped(by: projects, terminal: config.workflow.terminal)) }
+        }
         if workflow != config.workflow {
             workflow = config.workflow
             reconcileFocus()
             if let item = finishPrompt, !canFinish(item) { cancelFinish() }
-        }
-        if projects != config.projects {
-            projects = config.projects
-            if !data.tasks.isEmpty { relabel(data.regrouped(by: projects)) }
         }
     }
 

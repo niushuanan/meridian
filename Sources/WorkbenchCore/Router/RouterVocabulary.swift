@@ -48,7 +48,7 @@ package struct RouterFeedback: Sendable {
 
     func record(profile: URL, target: RouterCandidate, prompt: String) {
         if let plan {
-            do { try RouterMap(profile: profile).record(plan, delivered: target) }
+            do { try RouterMap(profile: profile).record(plan, delivered: target, prompt: prompt) }
             catch { NSLog("无法保存对话改选统计。") }
         }
         do { try RouterVocabulary(profile: profile).learn(from: spoken, edited: prompt) }

@@ -11,8 +11,11 @@ package extension WorkClient {
 package enum BrandLogos: String, CaseIterable, Sendable {
     case openAI = "OpenAI", codex = "Codex", claude = "Claude", claudeCode = "Claude Code", anthropic = "Anthropic"
     case gemini = "Gemini", google = "Google", deepSeek = "DeepSeek", fish = "DeepSeek Harness", zhipu = "智谱 GLM"
-    case zai = "Z.ai", kimi = "Kimi", moonshot = "Moonshot", limix = "Limix", antigravity = "Antigravity"
-    case workBuddy = "WorkBuddy", zCode = "Z Code", openCode = "OpenCode", qwen = "Qwen", grok = "Grok"
+    case kimi = "Kimi", limix = "Limix", antigravity = "Antigravity", workBuddy = "WorkBuddy", zCode = "Z Code"
+    case openCode = "OpenCode", qwen = "Qwen", grok = "Grok", miniMax = "MiniMax", hunyuan = "腾讯混元"
+    case nvidia = "NVIDIA", stepFun = "阶跃星辰", mimo = "小米 MiMo", meta = "Meta", mistral = "Mistral AI"
+    case doubao = "豆包", wenxin = "百度文心", microsoft = "Microsoft", amazon = "Amazon", cohere = "Cohere"
+    case arcee = "Arcee", genericModel = "通用模型"
 
     package static func client(_ key: String) -> Self? {
         switch key.lowercased() {
@@ -36,10 +39,15 @@ package enum BrandLogos: String, CaseIterable, Sendable {
         (.anthropic, ["anthropic"]), (.claudeCode, ["claudecode"]), (.claude, ["claude"]),
         (.google, ["google", "谷歌", "vertex"]), (.gemini, ["gemini"]), (.fish, ["dsh", "fish", "deepseekharness"]),
         (.deepSeek, ["deepseek", "深度求索"]), (.openAI, ["openai"]), (.grok, ["xai", "grok"]),
-        (.zai, ["zai"]), (.zhipu, ["zhipu", "智谱", "glm"]), (.moonshot, ["moonshot", "月之暗面"]),
-        (.kimi, ["kimi"]), (.qwen, ["qwen", "通义", "阿里", "alibaba", "dashscope"]), (.limix, ["limix"]),
-        (.codex, ["codex"]), (.antigravity, ["antigravity"]), (.openCode, ["opencode"]),
-        (.workBuddy, ["workbuddy"]), (.zCode, ["zcode"])
+        (.zhipu, ["zhipu", "智谱", "glm", "zai", "qingyan", "清言"]), (.kimi, ["kimi", "moonshot", "月之暗面"]),
+        (.qwen, ["qwen", "通义", "阿里", "alibaba", "dashscope"]), (.miniMax, ["minimax", "abab"]),
+        (.hunyuan, ["hunyuan", "混元", "tencent", "腾讯"]), (.nvidia, ["nvidia", "英伟达", "nemotron"]),
+        (.stepFun, ["stepfun", "阶跃"]), (.mimo, ["mimo", "xiaomi", "小米"]), (.meta, ["meta"]),
+        (.mistral, ["mistral"]), (.doubao, ["doubao", "豆包", "bytedance", "字节", "volcengine"]),
+        (.wenxin, ["wenxin", "文心", "baidu", "百度", "ernie", "qianfan"]),
+        (.microsoft, ["microsoft", "微软", "azure"]), (.amazon, ["amazon", "bedrock", "aws"]),
+        (.cohere, ["cohere"]), (.arcee, ["arcee", "trinity"]), (.limix, ["limix"]), (.codex, ["codex"]),
+        (.antigravity, ["antigravity"]), (.openCode, ["opencode"]), (.workBuddy, ["workbuddy"]), (.zCode, ["zcode"])
     ]
 
     package static func provider(_ name: String) -> Self? {
@@ -47,20 +55,78 @@ package enum BrandLogos: String, CaseIterable, Sendable {
         return providers.first { $0.1.contains(where: key.contains) }?.0
     }
 
+    package static func vendor(_ name: String) -> Self? {
+        switch name.lowercased() {
+        case "智谱", "智谱 ai", "智谱清言", "zhipu", "zhipu ai", "z.ai", "zai": .zhipu
+        case "月之暗面", "月之暗面 moonshot", "moonshot", "moonshot ai", "kimi": .kimi
+        case "阿里", "阿里巴巴 qwen", "alibaba", "通义千问", "qwen": .qwen
+        case "xai", "grok": .grok
+        case "minimax": .miniMax
+        case "腾讯混元", "混元", "hunyuan", "tencent": .hunyuan
+        case "nvidia", "英伟达": .nvidia
+        case "阶跃星辰", "阶跃星辰 stepfun", "stepfun": .stepFun
+        case "小米 mimo", "小米", "xiaomi", "mimo": .mimo
+        case "meta": .meta
+        case "mistral", "mistral ai": .mistral
+        case "字节跳动", "字节", "豆包", "doubao", "bytedance": .doubao
+        case "百度", "百度文心", "baidu", "wenxin": .wenxin
+        case "microsoft", "微软": .microsoft
+        case "amazon", "aws", "bedrock": .amazon
+        case "cohere": .cohere
+        case "arcee", "arcee ai": .arcee
+        default: model(name)
+        }
+    }
+
     package static func model(_ key: String) -> Self? {
         let name = key.lowercased().split(separator: "/").last.map(String.init) ?? ""
+        if name.isEmpty { return nil }
         if name.hasPrefix("codex") { return .codex }
-        if name.hasPrefix("gpt-") || name.hasPrefix("openai") || ["o1","o3","o4"].contains(where: name.hasPrefix) {
+        if name.hasPrefix("gpt-") || name.hasPrefix("openai") || matches(name, #"^o[134](?:$|[-.\d])"#) {
             return .openAI
         }
         if name.hasPrefix("claude") { return .claude }
-        if name.hasPrefix("gemini") || ["1530","1532","1535"].contains(name) { return .gemini }
-        if name.hasPrefix("glm") || name.hasPrefix("chatglm") || name.hasPrefix("zhipu") { return .zhipu }
+        if name.hasPrefix("gemini") || name.hasPrefix("gemma") || ["1530", "1532", "1535"].contains(name) {
+            return .gemini
+        }
+        if name.hasPrefix("glm") || name.hasPrefix("chatglm") || name.hasPrefix("zhipu") || name.hasPrefix("qingyan")
+            || name.hasPrefix("智谱") || name.hasPrefix("清言") {
+            return .zhipu
+        }
         if name.hasPrefix("deepseek") { return .deepSeek }
-        if name.hasPrefix("kimi") { return .kimi }
-        if name.hasPrefix("qwen") { return .qwen }
+        if name.hasPrefix("kimi") || name.hasPrefix("moonshot") || matches(name, #"^k[23](?:$|[-.\[])"#) {
+            return .kimi
+        }
+        if name.hasPrefix("qwen") || matches(name, #"^qwq(?:$|[-.\d])"#) { return .qwen }
         if name.hasPrefix("grok") { return .grok }
-        return allCases.first { $0.rawValue.lowercased() == name }
+        if name.hasPrefix("minimax") || matches(name, #"^abab(?:$|[-.\d])"#) { return .miniMax }
+        if name.hasPrefix("hunyuan") || matches(name, #"^hy\d(?:$|[-.\d])"#) { return .hunyuan }
+        if name.hasPrefix("nemotron") || name.hasPrefix("nvidia") { return .nvidia }
+        if name.hasPrefix("stepfun") || matches(name, #"^step(?:$|[-.\d])"#) { return .stepFun }
+        if matches(name, #"^mimo(?:$|[-.\d])"#) || name.hasPrefix("xiaomi") { return .mimo }
+        if name.hasPrefix("llama") { return .meta }
+        if ["mistral", "codestral", "ministral", "pixtral", "devstral"].contains(where: name.hasPrefix) {
+            return .mistral
+        }
+        if name.hasPrefix("doubao") { return .doubao }
+        if name.hasPrefix("ernie") || name.hasPrefix("wenxin") { return .wenxin }
+        if matches(name, #"^phi(?:$|[-.\d])"#) { return .microsoft }
+        if matches(name, #"^nova(?:$|[-.\d])"#) { return .amazon }
+        if matches(name, #"^command(?:$|[-.])"#) { return .cohere }
+        if name.hasPrefix("trinity") || name.hasPrefix("arcee") { return .arcee }
+        return allCases.first { $0 != .genericModel && $0.rawValue.lowercased() == name }
+    }
+
+    package static func modelMark(_ name: String, vendor: String = "") -> Self {
+        model(name) ?? (vendor.isEmpty ? nil : Self.vendor(vendor)) ?? .genericModel
+    }
+
+    package static func vendorMark(_ name: String) -> Self {
+        vendor(name) ?? .genericModel
+    }
+
+    private static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
     }
 
     @MainActor private static var cache = [(brand: Self, art: BrandArtwork)]()
@@ -93,13 +159,49 @@ package enum BrandLogos: String, CaseIterable, Sendable {
         case .anthropic: return BrandArtwork(layers: [paint(P.anthropic, 0xD97757, evenOdd: true)])
         case .deepSeek: return BrandArtwork(layers: [paint(P.deepseek, 0x4D6BFE)])
         case .fish: return BrandArtwork(width: 23.16, height: 17.04, layers: [paint(P.fish, ink)])
-        case .zhipu, .zai: return BrandArtwork(layers: [paint(P.zai, ink, evenOdd: true)])
-        case .moonshot: return BrandArtwork(layers: [paint(P.moonshot, ink, evenOdd: true)])
+        case .zhipu: return BrandArtwork(layers: [paint(P.zai, ink, evenOdd: true)])
         case .openCode: return BrandArtwork(layers: [paint(P.opencode, ink, evenOdd: true)])
         case .qwen: return BrandArtwork(layers: [paint(P.qwen, 0x082DFF)])
         case .grok: return BrandArtwork(layers: [paint(P.grok, ink, evenOdd: true)])
         case .zCode: return BrandArtwork(width: 256, height: 218, layers: [paint(P.zcode, ink)])
         case .kimi: return BrandArtwork(layers: [paint(P.kimi0, 0x1783FF), paint(P.kimi1, ink)])
+        case .nvidia: return BrandArtwork(layers: [paint(P.nvidia, 0x74B71B)])
+        case .mimo: return BrandArtwork(layers: [paint(P.mimo, ink, evenOdd: true)])
+        case .meta: return BrandArtwork(layers: [paint(P.meta, 0x0081FB, evenOdd: true)])
+        case .arcee: return BrandArtwork(layers: [paint(P.arcee, 0x008C8C)])
+        case .miniMax:
+            return BrandArtwork(layers: [BrandLayer(path(P.minimax), gradient(0, 12, 24, 12, [.init(0xE2167E), .init(0xFE603C, at: 1)]))])
+        case .hunyuan:
+            return BrandArtwork(layers: [BrandLayer(circle(12, 12, 12), .solid(.init(0x0055E9))), paint(P.hunyuan0, 0xA8DFF5),
+                                         paint(P.hunyuan1, 0x0055E9), paint(P.hunyuan2, 0x00BCFF), paint(P.hunyuan3, 0xECECEE)])
+        case .stepFun:
+            let blue = gradient(1.646, 1.916, 18.342, 22.091, [.init(0x01A9FF), .init(0x0160FF, at: 1)])
+            return BrandArtwork(layers: [BrandLayer(path(P.stepfun), blue, evenOdd: true)])
+        case .mistral:
+            return BrandArtwork(layers: [paint(P.mistral0, 0xFFD700), paint(P.mistral1, 0xFFAF00), paint(P.mistral2, 0xFF8205),
+                                         paint(P.mistral3, 0xFA500F), paint(P.mistral4, 0xE10500)])
+        case .doubao:
+            return BrandArtwork(layers: [paint(P.doubao0, 0x1E37FC), paint(P.doubao1, 0x37E1BE),
+                                         paint(P.doubao2, 0xA569FF), paint(P.doubao3, 0x1E37FC)])
+        case .wenxin:
+            let blue = gradient(3.83, 17.54, 20.11, 6.51, [.init(0x0A51C3), .init(0x23A4FB, at: 1)])
+            return BrandArtwork(layers: [BrandLayer(path(P.wenxin0), blue), paint(P.wenxin1, 0x012F8D)])
+        case .microsoft:
+            return BrandArtwork(layers: [paint(P.microsoft0, 0xF25022), paint(P.microsoft1, 0x7FBA00),
+                                         paint(P.microsoft2, 0x00A4EF), paint(P.microsoft3, 0xFFB900)])
+        case .amazon:
+            let tint = gradient(18.8, 5.4, 6.2, 18.6, [.init(0x6350FB), .init(0x3D8FFF, at: 0.5), .init(0x9AD8F8, at: 1)])
+            return BrandArtwork(layers: [BrandLayer(path(P.bedrock), tint)])
+        case .cohere:
+            return BrandArtwork(layers: [paint(P.cohere0, 0x39594D, evenOdd: true), paint(P.cohere1, 0xD18EE2, evenOdd: true),
+                                         paint(P.cohere2, 0xFF7759)])
+        case .genericModel:
+            return BrandArtwork(layers: [
+                BrandLayer(path(P.model0), gradient(4, 2, 20, 8, [.init(0x8BA3CA), .init(0x6781AC, at: 1)])),
+                BrandLayer(path(P.model1), gradient(3, 8, 11, 22, [.init(0x525765), .init(0x3A3E4A, at: 1)])),
+                BrandLayer(path(P.model2), gradient(21, 8, 13, 22, [.init(0x2B2E38), .init(0x1C1C21, at: 1)])),
+                BrandLayer(path(P.model3), gradient(9, 8, 15, 16, [.init(0x7A96C4), .init(0x4E6A99, at: 1)]))
+            ])
         case .google:
             return BrandArtwork(layers: [paint(P.google0, 0x4285F4), paint(P.google1, 0x34A853),
                                          paint(P.google2, 0xFBBC05), paint(P.google3, 0xEB4335)])

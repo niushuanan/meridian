@@ -133,10 +133,17 @@ import WorkbenchCore
         sync = Task(priority: .utility) {
             defer { sync = nil; updating = false }
             do {
-                let changed = try await summarizer.sync(backfill: backfill)
+                let report = try await summarizer.sync(backfill: backfill, profilesOnly: false)
                 guard !Task.isCancelled else { return }
-                if backfill, start == revision { status = changed == 0 ? "摘要已是最新" : "已更新 \(changed) 条对话摘要" }
                 await refresh()
+                guard backfill, start == revision, error.isEmpty else { return }
+                var updates = [String]()
+                if report.profilesUpdated > 0 { updates.append("\(report.profilesUpdated) 个项目") }
+                if report.updated > 0 { updates.append("\(report.updated) 条对话") }
+                status = updates.isEmpty ? "摘要已是最新" : "已更新 " + updates.joined(separator: "和 ") + "的摘要"
+                if report.failures > 0 {
+                    error = "\(report.failures) 项摘要未更新，\(report.firstError)"
+                }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }

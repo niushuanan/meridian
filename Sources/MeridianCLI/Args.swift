@@ -25,7 +25,8 @@ struct Args {
     meridian ask "问题" [--session ID] [--provider 基座ID] [--model 模型ID] [--effort low|medium|high|xhigh]
     meridian run "任务" [--session ID] [--provider 基座ID] [--model 模型ID] [--effort X] [--full]
     meridian ask --models | --sessions
-    meridian router sync  （更新路由范围内的对话摘要）
+    meridian router sync [--backfill] [--profiles-only] [--limit N] [--json]
+    先更新项目画像，再更新对话摘要。--backfill 补齐历史，--profiles-only 只更新画像，--limit 限制本轮摘要请求总数。
     meridian mcp [--router]  （仅用于标准输入输出协议）
     meridian token [summary|models|forecast] [--range today|7d|30d|all] [--client X] [--model X] [--top N] [--cny R]
     meridian accounts [list|current|refresh [ID]|add]
@@ -87,6 +88,7 @@ struct Args {
         command = action.isEmpty || rolling ? name : name + "." + action
         var flags = [String](), keys = [String](), positional: String?
         switch command {
+        case "router.sync": flags = ["backfill", "profiles-only"]; keys = ["limit"]
         case "config.show": keys = ["section", "for"]
         case "config.init": flags = ["dry-run"]
         case "config.apply": flags = ["stdin", "dry-run"]; keys = ["file", "if-revision"]

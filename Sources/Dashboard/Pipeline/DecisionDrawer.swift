@@ -85,7 +85,7 @@ struct DecisionDrawer: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(step.name).ui(12.5, .semibold)
+                    Text(step.displayName(in: state.workflow)).ui(12.5, .semibold)
                     Text(step.mark).ui(12.5, .bold, step.tone)
                     if step.outcome == .rejected { Text("打回").ui(11.5, .medium, Theme.failed) }
                     Spacer()

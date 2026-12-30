@@ -32,7 +32,8 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         get { snapshot }
         set {
             let oldValue = snapshot
-            snapshot = newValue
+            // A ledger read can finish after the settings window has changed the workflow.
+            snapshot = newValue.regrouped(by: projects, terminal: workflow.terminal)
             if visible && windowVisible { spriteClock.record(oldValue.tasks, data.tasks) }
             summary = nil
             snapshotDirty = false

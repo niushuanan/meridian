@@ -4,6 +4,11 @@ import WorkbenchCore
 import MenuPanel
 
 extension WorkStep {
+    func displayName(in workflow: WorkflowConfig) -> String {
+        guard let definition = workflow.definition(stage), definition.role == .terminal else { return name }
+        return definition.name
+    }
+
     func stamp(at now: Date, workflow: WorkflowConfig) -> String {
         workflow.definition(stage)?.role == .terminal ? Display.date(start, "HH:mm") : FactoryStyle.elapsed(seconds(at: now))
     }
@@ -48,7 +53,7 @@ struct RelayTrack: View {
                         Button { choice = step.id } label: {
                             VStack(spacing: 4) {
                                 HStack(spacing: 5) {
-                                    Text(step.name).ui(11.5, .medium)
+                                    Text(step.displayName(in: state.workflow)).ui(11.5, .medium)
                                     ClientEmblem(agent: state.agents.identity(step.source.client), size: 14, live: step.end == nil)
                                     Text(step.mark).ui(12, .bold, step.tone)
                                 }
@@ -73,7 +78,7 @@ struct RelayTrack: View {
             .defaultScrollAnchor(.trailing, for: .initialOffset)
             if let selected {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(selected.mark + " " + selected.name).ui(12, .medium, selected.tone).lineLimit(1)
+                    Text(selected.mark + " " + selected.displayName(in: state.workflow)).ui(12, .medium, selected.tone).lineLimit(1)
                     Text(selected.note).ui(12, .regular, Theme.ink2).lineLimit(2).help(selected.note)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)

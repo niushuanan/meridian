@@ -20,6 +20,11 @@ package struct WorkbenchConfig: Codable, Equatable, Sendable {
 
     package func agent(_ id: String) -> AgentProfile? { agents.first { $0.id == id } }
     package var routeAgents: [AgentProfile] { agents.filter { $0.enabled && $0.canDispatch } }
+    package var hasRouterContent: Bool {
+        routeAgents.contains { agent in
+            routing.contextSources.contains(agent.id) || workspaces.contains { $0.enabled && $0.applies(to: agent.id) }
+        }
+    }
     package var dispatchAgent: AgentProfile? {
         let id = monitor.dispatchAgentID.isEmpty ? routing.defaultAgentID : monitor.dispatchAgentID
         return id.isEmpty ? routeAgents.first : routeAgents.first { $0.id == id }
@@ -40,6 +45,8 @@ package struct WorkspaceEntry: Codable, Equatable, Sendable, Identifiable {
     package var id, path, name, projectID: String
     package var enabled: Bool
     package var agentAliases: [String: String]
+    package func applies(to agentID: String) -> Bool { agentAliases.isEmpty || agentAliases[agentID] != nil }
+
     package init(id: String, path: String, name: String = "", projectID: String = "",
                  enabled: Bool = true, agentAliases: [String: String] = [:]) {
         self.id = id

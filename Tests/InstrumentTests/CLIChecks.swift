@@ -155,13 +155,14 @@ extension Core {
         try run(["work", "done", "--id", id, "--media", media.gif.path], 1)
         try run(["work", "done", "--id", id, "--deliverable", "另一个成果"], 1)
         equal(done.text("stage"), "delivered")
-        equal(try run(["work", "list", "--stage", "08"]).number("count"), 1)
+        let ledger = FactoryLedger(root: ConfigFile(profile: f.root).root)
+        try f.sql(ledger.file, "UPDATE events SET body=json_set(body,'$.stage','code') WHERE state='done'")
+        for stage in ["08", "delivered"] { equal(try run(["work", "list", "--stage", stage]).number("count"), 1) }
+        equal(try run(["work", "list", "--state", "done", "--stage", "code"]).number("count"), 0)
         equal(try run(["work", "list"]).number("count"), 0)
         let archived = try run(["work", "list", "--state", "done"])["tasks"] as? [[String: Any]]
         equal(archived?.count, 1)
-        equal(archived?.first?.text("workspace"), "/tmp/交班 清单")
-        equal(archived?.first?.text("branch"), "docs/visits")
-        equal(archived?.first?.text("mr"), "17")
+        equal(["workspace", "branch", "mr"].map { archived?.first?.text($0) }, ["/tmp/交班 清单", "docs/visits", "17"])
         equal(archived?.first?["rework"] as? Bool, true)
         let stats = try run(["work", "stats"])
         equal(stats.number("completed"), 1)
@@ -291,7 +292,6 @@ extension Core {
         try run(["work", "done", "--id", local.text("id")])
         let originalTask = try run(["work", "update", "--project", "Limix", "--title", "核对旧账", "--client", "antigravity"])
         try run(["work", "update", "--id", originalTask.text("id"), "--client", "codex", "--conversation", "handoff"])
-        let ledger = FactoryLedger(root: f.root.appending(path: "Library/Application Support/BigBrother"))
         try f.sql(ledger.file, """
             UPDATE events SET project='Meridian', body=json_set(body,'$.project','Meridian')
             WHERE seq=(SELECT max(seq) FROM events)

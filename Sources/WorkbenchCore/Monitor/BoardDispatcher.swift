@@ -45,6 +45,7 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
 
 package struct BoardPendingDispatch: LocalizedError {
     package let requestID = UUID()
+    fileprivate let startedAt = Date()
     package let taskID, note: String
     package fileprivate(set) var target: BoardResolvedRoute
     fileprivate let pinID, title, taskTitle: String
@@ -140,63 +141,72 @@ package struct BoardDispatcher: Sendable {
 
     // A late reply is authoritative even if the bridge has gone offline or the route has since changed.
     package func checkReceipt(for pending: BoardPendingDispatch, timeout: Duration = .zero) async throws -> BoardDispatchReceipt {
-        var receipt: BoardDispatchReceipt
-        if let delivery = pending.delivery { receipt = delivery }
-        else {
+        var waiting = pending
+        var delivery = pending.delivery
+        if delivery == nil {
             do {
-                receipt = try await verified(pending.requestID, pending.target, title: pending.title,
-                                             taskID: pending.taskID, timeout: timeout)
+                delivery = try await verified(pending.requestID, pending.target, title: pending.title,
+                                              taskID: pending.taskID, timeout: timeout)
             } catch let error as DeliveryPending {
-                var waiting = pending
                 waiting.errorDescription = error.errorDescription
-                throw waiting
             }
         }
 
         let board = BoardLedger(root: root)
         let factory = FactoryLedger(root: root)
-        let note = pending.note
-        var update = WorkUpdate()
-        update.id = pending.taskID
-        update.project = pending.target.projectName
-        update.title = pending.taskTitle
-        update.client = receipt.route.agentID.map { WorkClient(rawValue: $0) }
-        update.conversation = receipt.conversationID
-        update.conversationTitle = receipt.route.conversationTitle
-        update.workspace = receipt.route.workspace
-        update.state = .working
-        update.step = "监控看板立项"
-        update.media = pending.media
-        func link() throws {
-            try board.update(pending.pinID) { receipt.link(&$0, note: note) }
+        let client = pending.target.plan.agentID.map { WorkClient(rawValue: $0) }
+        let expected = delivery?.conversationID ?? pending.target.plan.conversationID
+        func matches(_ event: WorkEvent) -> Bool {
+            let conversation = event.source.conversation
+            return event.client == client && !conversation.allSatisfy(\.isWhitespace) &&
+                (expected.isEmpty || conversation == expected) && (delivery != nil || event.date >= pending.startedAt)
+        }
+        func link(_ receipt: BoardDispatchReceipt) throws {
+            let saved = try board.pin(id: pending.pinID)
+            if saved?.awaitingReceipt == true || saved?.linkedTaskID != pending.taskID ||
+                saved?.conversationID != receipt.conversationID {
+                try board.update(pending.pinID) { receipt.link(&$0, note: pending.note) }
+            }
         }
         do {
-            // The recipient may have checked in before the late reply. Never reset that task's progress.
-            if let event = try factory.latest(for: [pending.taskID]).first,
-               event.client == update.client, event.source.conversation == receipt.conversationID {
+            // Only an unconfirmed delivery needs a read before the writer transaction.
+            if delivery == nil || delivery?.queued == true,
+               let checkIn = try factory.history(for: pending.taskID).first(where: matches) {
+                var receipt = delivery ?? desktopReceipt(pending.target, title: pending.title, taskID: pending.taskID,
+                                                         conversation: checkIn.source.conversation)
                 receipt.queued = false
-                let saved = try board.pin(id: pending.pinID)
-                if saved?.awaitingReceipt == true || saved?.linkedTaskID != pending.taskID || saved?.conversationID != receipt.conversationID { try link() }
-            } else {
-                if receipt.queued {
-                    let probe = ContextProbe(profile: profile)
-                    let marker = "Meridian 任务 ID：\(pending.taskID)。"
-                    let messages = try? probe.messages(client: update.client?.rawValue ?? "", conversationId: receipt.conversationID)
-                    guard messages?.contains(where: { $0["role"] == "user" && $0["text"]?.contains(marker) == true }) == true
-                    else { throw pending }
-                    receipt.queued = false
-                }
-                update.stage = try ConfigFile(root: root).read()?.workflow.entry
-                update.note = note.isEmpty ? receipt.summary : "看板补充意见：\(note)"
-                try factory.append(update) { _ in try link() }
+                try link(receipt)
+                return receipt
             }
-        } catch is BoardPendingDispatch { throw pending }
+            guard var receipt = delivery else { throw waiting }
+            if receipt.queued {
+                let probe = ContextProbe(profile: profile)
+                let marker = "Meridian 任务 ID：\(pending.taskID)。"
+                let messages = try? probe.messages(client: client?.rawValue ?? "", conversationId: receipt.conversationID)
+                guard messages?.contains(where: { $0["role"] == "user" && $0["text"]?.contains(marker) == true }) == true
+                else { throw pending }
+                receipt.queued = false
+            }
+            var update = WorkUpdate()
+            update.id = pending.taskID
+            update.project = pending.target.projectName
+            update.title = pending.taskTitle
+            update.client = client
+            update.conversation = receipt.conversationID
+            update.conversationTitle = receipt.route.conversationTitle
+            update.workspace = receipt.route.workspace
+            update.state = .working
+            update.step = "监控看板立项"
+            update.media = pending.media
+            update.stage = try ConfigFile(root: root).read()?.workflow.entry
+            update.note = pending.note.isEmpty ? receipt.summary : "看板补充意见：\(pending.note)"
+            try factory.append(update, skipIf: matches) { _ in try link(receipt) }
+            return receipt
+        } catch let pending as BoardPendingDispatch { throw pending }
         catch {
-            var waiting = pending
             waiting.errorDescription = "未能关联任务，请再查回执。\(error.localizedDescription)"
             throw waiting
         }
-        return receipt
     }
 
     package func abandon(_ pending: BoardPendingDispatch) throws {
@@ -268,12 +278,18 @@ package struct BoardDispatcher: Sendable {
 
     private func verified(_ requestID: UUID, _ target: BoardResolvedRoute, title: String, taskID: String = "",
                           runID: String = "", timeout: Duration) async throws -> BoardDispatchReceipt {
-        var actual = target.plan
-        let receipt = try await DesktopReceipt.wait(in: bridge.directory, request: requestID, expected: actual.conversationID,
+        let receipt = try await DesktopReceipt.wait(in: bridge.directory, request: requestID, expected: target.plan.conversationID,
                                                     timeout: timeout)
+        return desktopReceipt(target, title: title, taskID: taskID, runID: runID,
+                              conversation: receipt.conversation, project: receipt.project)
+    }
+
+    private func desktopReceipt(_ target: BoardResolvedRoute, title: String, taskID: String, runID: String = "",
+                                conversation: String, project: String = "") -> BoardDispatchReceipt {
+        var actual = target.plan
         if actual.isNewConversation { actual.conversationTitle = title }
-        actual.conversationID = receipt.conversation
-        if !receipt.project.isEmpty { actual.projectID = receipt.project }
+        actual.conversationID = conversation
+        if !project.isEmpty { actual.projectID = project }
         return BoardDispatchReceipt(mode: "desktop-bridge", title: title, taskID: taskID, runID: runID,
                                     route: actual, action: target.action, fellBackToNew: target.fellBackToNew)
     }
@@ -291,7 +307,8 @@ package struct BoardDispatcher: Sendable {
             : "用户仅确认以下生产动作，禁止超出范围：\(pin.prodAction)"
         let plan = target.plan
         var lines = [
-            "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。",
+            "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。" +
+                "首次打卡时若尚未立项，须同时带上 --project、--title、--client 和 --conversation（当前对话 ID）。",
             "生产边界：\(boundary)",
             "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按看板方案执行" : userNote)"
         ]

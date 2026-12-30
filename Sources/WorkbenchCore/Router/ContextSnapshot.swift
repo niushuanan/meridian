@@ -7,27 +7,30 @@ package struct ContextSnapshot: Sendable {
     let index: RoutingIndex
     package let contextualStrings: [String]
     package let scope: RouterScope
-    let agents: [AgentProfile]
-    let defaultAgentID: String
+    var agents: [AgentProfile] { index.agents }
+    var defaultAgentID: String { index.defaultAgentID }
 
     package init(candidates: [RouterCandidate], profile: URL = home,
                  tasks: [[String: String]] = [], board: [[String: String]] = [],
-                 scope: RouterScope = .init(), mapVersion: Int64 = 0, corrections: [String] = []) {
-        let config = try? ConfigFile(profile: profile).read()
-        agents = config?.routeAgents ?? WorkClient.builtins.filter(\.canDispatch)
-        defaultAgentID = config?.routing.defaultAgentID ?? agents.first?.id ?? ""
+                 scope: RouterScope = .init(), mapVersion: Int64 = 0, corrections: [String] = [],
+                 projects: [String: ProjectRecord] = [:]) {
         self.scope = scope
         self.candidates = candidates
         self.profile = profile.standardizedFileURL
-        index = RoutingIndex(candidates, profile: profile, scope: scope, version: mapVersion, tasks: tasks, board: board)
+        index = RoutingIndex(candidates, profile: profile, scope: scope, version: mapVersion, tasks: tasks,
+                             board: board, records: projects)
         var terms = [String]()
         func add(_ term: String) {
-            guard (1...60).contains(term.count), !term.contains("〔已隐藏〕"), Evidence.redact(term) == term,
+            guard terms.count < 256, (1...60).contains(term.count), !term.contains("〔已隐藏〕"), Evidence.redact(term) == term,
                   !terms.contains(term) else { return }
             terms.append(term)
         }
         for folder in index.folders { add(folder.name); add(folder.alias) }
         for word in corrections { add(word) }
+        for project in index.projects {
+            project.source.labels.forEach(add)
+            project.summary.keywords.forEach(add)
+        }
         for row in candidates where row.active && terms.count < 256 {
             for term in row.summary?.keywords.reversed() ?? [] { add(term) }
         }
@@ -63,12 +66,11 @@ package struct ContextSnapshot: Sendable {
         rows.sort { $0.updatedAt > $1.updatedAt }
         let corrections = (try? RouterVocabulary(profile: profile).read()) ?? []
         return Self(candidates: rows, profile: profile, tasks: tasks, board: board, scope: catalog.scope,
-                    mapVersion: map.version, corrections: corrections)
+                    mapVersion: map.version, corrections: corrections, projects: map.projects)
     }
 
-    func hints(for text: String) -> [RouterCandidate] {
-        guard !text.isEmpty else { return [] }
-        return (try? RouterMap(profile: profile).matches(text, candidates: candidates, limit: 4)) ?? []
+    func clues(for text: String) -> RouteClues {
+        (try? RouterMap(profile: profile).search(text, candidates: candidates, projects: index.projects)) ?? RouteClues()
     }
 
     package func resolve(client: WorkClient, conversationId: String, projectId: String = "",
@@ -89,11 +91,14 @@ package struct ContextSnapshot: Sendable {
         return item
     }
 
-    package func fallback(for text: String, hints: [RouterCandidate] = []) -> [RouterCandidate] {
+    package func fallback(for text: String, hints: [RouterCandidate] = [], projectPaths: [String] = []) -> [RouterCandidate] {
         func mentions(_ value: String) -> Bool { !value.isEmpty && text.localizedCaseInsensitiveContains(value) }
         let explicit = agents.first { mentions($0.name) || mentions($0.id) }
         let preferred = explicit?.client ?? WorkClient(rawValue: defaultAgentID)
-        let matches = candidates.filter { mentions($0.folderName) || mentions($0.alias) || mentions($0.title) }
+        let named = index.projects.filter { $0.source.labels.contains(where: mentions) }.map(\.source.path)
+        let matches = candidates.filter {
+            named.contains($0.folderPath) || mentions($0.folderName) || mentions($0.alias) || mentions($0.title)
+        }
         let siblings = candidates.filter { row in
             row.client == preferred && matches.contains { $0.folderPath == row.folderPath }
         }
@@ -104,7 +109,12 @@ package struct ContextSnapshot: Sendable {
         }
         add(candidates.first { mentions($0.conversationId) })
         add(pool.first { $0.client == preferred && mentions($0.meridianTaskId) })
-        for hit in hints where explicit == nil || hit.client == preferred { add(hit) }
+        for hit in hints where (explicit == nil || hit.client == preferred) && (named.isEmpty || named.contains(hit.folderPath)) {
+            add(hit)
+        }
+        if matches.isEmpty, let path = projectPaths.first {
+            add(candidates.first { $0.isNew && $0.folderPath == path && $0.client == preferred })
+        }
         let recent = pool.first { $0.client == preferred } ?? pool.first
         add(recent)
         if let recent {

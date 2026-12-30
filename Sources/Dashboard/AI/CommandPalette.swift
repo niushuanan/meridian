@@ -169,7 +169,8 @@ struct CommandPalette: View {
             Spacer(minLength: 0)
             if state.ready, !state.options.isEmpty {
                 let models = state.options.map { model in
-                    var item = SelectOption(model.id, model.label, brand: BrandLogos.provider(model.provider))
+                    var item = SelectOption(model.id, model.label,
+                                            brand: BrandLogos.provider(model.provider) ?? BrandLogos.modelMark(model.id))
                     item.matches = { model.id.localizedCaseInsensitiveContains($0) }
                     return item
                 }

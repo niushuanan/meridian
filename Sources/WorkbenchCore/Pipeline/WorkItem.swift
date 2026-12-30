@@ -130,23 +130,33 @@ package struct FactorySnapshot: Sendable {
     package let feed: [WorkEvent]
     package var earliestDate: Date? { feed.last?.date }
     private let rules: [ProjectRule]
+    private var workflow: WorkflowConfig?
     private var file: FileStamp?
     private var sequence: Int64 = 0
     // Keep the original project spellings for future aliases. Unchanged arrays share WorkItem storage.
     private var records = [String: [WorkEvent]]()
 
-    package func regrouped(by rules: [ProjectRule]) -> Self {
-        var next = Self(records.isEmpty ? tasks.map(\.events) : Array(records.values), rules: rules)
+    package func regrouped(by rules: [ProjectRule], terminal: WorkStage) -> Self {
+        let terminalChanged = workflow.map { $0.terminal != terminal } ??
+            tasks.contains { $0.state == .done && $0.latest.stage != terminal }
+        guard rules != self.rules || terminalChanged else { return self }
+        let histories = records.isEmpty ? tasks.map(\.events) : Array(records.values)
+        var next = Self(histories.map { $0.withTerminal(terminal) }, rules: rules)
         next.records = records
-        next.sequence = sequence
-        next.file = file
+        if !terminalChanged {
+            next.workflow = workflow
+            next.sequence = sequence
+            next.file = file
+        }
         return next
     }
 
     package func refreshed(from ledger: FactoryLedger) throws -> Self {
         guard let stamp = FileStamp(ledger.file), stamp.size > 0 else { return Self() }
-        let rules = ConfigFile(root: ledger.directory.deletingLastPathComponent()).value.projects
-        let same = rules == self.rules && file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
+        let config = try ConfigFile(root: ledger.directory.deletingLastPathComponent()).read()
+        let rules = config?.projects ?? []
+        let same = rules == self.rules && config?.workflow == workflow &&
+            file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
         var groups = try ledger.histories(afterSeq: same ? sequence : nil)
         if same && groups.isEmpty && file == stamp { return self }
         let append = same && !groups.isEmpty
@@ -160,6 +170,7 @@ package struct FactorySnapshot: Sendable {
         }
         let prior = append ? Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) }) : [:]
         var next = Self(Array(histories.values), reusing: prior, rules: rules)
+        next.workflow = config?.workflow
         next.records = histories
         next.sequence = last
         next.file = stamp

@@ -42,9 +42,9 @@ struct RouterScopePanel: View {
             Hairline()
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(state.summaryProvider.map { "对话摘要 · " + $0.name } ?? "尚未设置摘要引擎")
+                    Text(state.summaryProvider.map { "项目与对话摘要 · " + $0.name } ?? "尚未设置摘要引擎")
                         .ui(12, .medium, Theme.ink2).lineLimit(1)
-                    let tip = state.status.isEmpty ? "只更新有新问答的对话，每条摘要不超过 200 字" : state.status
+                    let tip = state.status.isEmpty ? "只更新有变化的项目和对话" : state.status
                     Text(state.error.isEmpty ? tip : state.error)
                         .ui(10.5, .regular, state.error.isEmpty ? Theme.muted : Theme.failed)
                         .lineLimit(2).help(state.error)

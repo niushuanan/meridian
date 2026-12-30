@@ -17,15 +17,16 @@ struct TokenFilterPanel: View {
 
     private var vendors: [SelectOption<String>] {
         [SelectOption("", "全部厂商")] + state.vendors.map {
-            SelectOption($0, $0, brand: BrandLogos.vendor($0))
+            SelectOption($0, $0, brand: BrandLogos.vendorMark($0))
         }
     }
 
     private var models: [SelectOption<String>] {
         let catalog = state.book?.models ?? []
         return [SelectOption("", "全部模型")] + state.names.map { name in
-            var item = SelectOption(name, name, brand: BrandLogos.model(name))
-            item.matches = catalog.first { $0.name == name }?.matches
+            let entry = catalog.first { $0.name == name }
+            var item = SelectOption(name, name, brand: BrandLogos.modelMark(name, vendor: entry?.vendor ?? ""))
+            item.matches = entry?.matches
             return item
         }
     }
