@@ -42,15 +42,12 @@ struct ResultRow: View {
     let item: WorkItem
     let key: String
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .top, spacing: 14) {
             Button { state.selected = item.id } label: {
                 HStack(alignment: .top, spacing: 10) {
                     ClientLine(sources: item.sources, aligned: true)
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            WorkListTitle(item: item)
-                            if key == "digest" { WorkBadge(state: item.state) }
-                        }.frame(minHeight: 20)
+                        WorkListTitle(item: item).frame(minHeight: 20)
                         if !item.deliverable.isEmpty && item.deliverable != item.title {
                             Text(item.deliverable).ui(12.5, .medium, Theme.ink2).fixedSize(horizontal: false, vertical: true)
                         }
@@ -59,13 +56,16 @@ struct ResultRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if key == "history" {
-                            let context = [item.project, FactoryStyle.elapsed(item.elapsed), item.reworked ? "有返工" : "", item.latest.mr]
+                            let context = [item.project, item.reworked ? "有返工" : "", item.latest.mr]
                             Text(context.filter { !$0.isEmpty }.joined(separator: "  ·  ")).ui(11.5, .regular, Theme.muted)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().controlID(key + "-" + item.id)
-            ConversationButtons(state: state, sources: item.sources, key: key + "-" + item.id)
+            VStack(alignment: .trailing, spacing: 6) {
+                WorkStamp(state: state, item: item)
+                ConversationButtons(state: state, sources: item.sources, key: key + "-" + item.id)
+            }
         }
     }
 }

@@ -213,9 +213,11 @@ enum Screens {
             let compact = name.hasSuffix("-compact")
             for index in 0..<(compact ? 3 : 4) {
                 let x = 444 + index * (compact ? 492 : 528)
-                try lettering((x + 24)..<(x + 300), 214..<270, ink)
+                let delivered = name == "v8-stages-late-wide" && index == 3
+                try lettering((x + 24)..<(x + 300), 214..<270, delivered ? [57, 121, 85] : ink)
                 let empty = compact && index == 2
-                try scan((x + 40)..<(x + 240), (height - 100)..<(height - 94), empty ? [249, 249, 251] : [244, 244, 246])
+                try scan((x + 40)..<(x + 240), (height - 100)..<(height - 94),
+                         delivered ? [241, 249, 243] : empty ? [249, 249, 251] : [244, 244, 246])
                 if !empty { try scan((x + 24)..<(x + 32), 356..<374, white) }
             }
         } else if name == "v8-factory-wide" {

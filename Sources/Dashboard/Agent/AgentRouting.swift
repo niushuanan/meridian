@@ -13,7 +13,11 @@ extension AgentState {
         let current = target
         candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
         selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
-        if current != target { pinned = false; clearSuggestion() }
+        if current != target {
+            pinned = false
+            clearSuggestion()
+            reconcilePreset()
+        }
         if stage == .composing, !pinned { locate(prompt, prompt.isEmpty ? .snapshot : .edit) }
     }
 
@@ -38,6 +42,25 @@ extension AgentState {
     func clearSuggestion() {
         title = ""
         mode = "execute"
+        if !presetPinned { selectedPresetID = nil }
+    }
+
+    func reloadPresets() {
+        do {
+            presets = try presetStore.load()
+            presetIssue = ""
+        } catch {
+            presets = []
+            presetIssue = "无法读取预设，请检查 presets.json"
+        }
+        if locating == nil { reconcilePreset() }
+    }
+
+    func reconcilePreset() {
+        if selectedPresetID != nil, activePreset?.matches(target) != true {
+            selectedPresetID = nil
+            presetPinned = false
+        }
     }
 
     func edited(_ value: String) {
@@ -79,7 +102,10 @@ extension AgentState {
                     selected = 0
                 }
                 guard case .edit = input, router != nil,
-                      text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else { return }
+                      text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else {
+                    reconcilePreset()
+                    return
+                }
                 routeBusy = !expanded
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
                 guard !pinned, prompt == text else { return }
@@ -88,9 +114,10 @@ extension AgentState {
             guard let router else {
                 candidates = snapshot.fallback(for: text)
                 selected = 0
+                reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, audio: audio)
+            let plan = await router.route(text, snapshot: snapshot, audio: audio, presets: presets)
             guard !Task.isCancelled, !pinned else { return }
             if case .edit = input, expanded { return }
             guard audio != nil else { suggest(plan); return }
@@ -111,6 +138,8 @@ extension AgentState {
         title = plan.title
         mode = plan.mode
         selected = 0
+        if !presetPinned { selectedPresetID = plan.presetId }
+        reconcilePreset()
         if changed { pose = .bubblePop(.route) }
     }
 }

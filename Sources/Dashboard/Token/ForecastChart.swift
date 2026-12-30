@@ -18,8 +18,8 @@ struct ForecastChart: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 let period = ["每日趋势", "每周趋势", "每月趋势"][state.grain]
-                TracklessSeg(items: [period, "今日时段", "累计走势", "增长节奏"],
-                             selected: $state.forecastView, compact: compact)
+                InsetSeg(items: [period, "今日时段", "累计走势", "增长节奏"],
+                         selected: $state.forecastView, compact: compact)
                 Spacer(minLength: 0)
                 switch mode {
                 case 0:

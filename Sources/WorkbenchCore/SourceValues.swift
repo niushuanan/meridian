@@ -14,3 +14,14 @@ extension String {
         (self as NSString).range(of: pattern, options: .regularExpression).location != NSNotFound
     }
 }
+
+// Both the installed helpers and the unbundled SwiftPM checks use the same templates.
+func packagedData(_ name: String, executable: URL = Bundle.main.executableURL!) throws -> Data {
+    let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+    if contents.lastPathComponent == "Contents" {
+        return try Data(contentsOf: contents.appending(path: "Resources/" + name))
+    }
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    return try Data(contentsOf: root.appending(path: "Packaging/" + name))
+}

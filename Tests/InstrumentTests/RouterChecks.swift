@@ -45,12 +45,15 @@ extension Core {
         async let route = router.route("继续做", snapshot: snapshot, audio: clip)
         async let polish = router.polish("保留对比", snapshot: snapshot, audio: clip) { chunks.append($0) }
         let (plan, draft) = await (route, polish)
-        equal(plan.candidates, [target, recent, fresh])
+        var titled = fresh
+        titled.topic = "继续处理筛选条件"
+        equal(plan.candidates, [target, recent, titled])
         equal(plan.mode, "plan")
         equal(draft, "保留对比。")
         equal(chunks, ["保留", "保留对比。"])
         let invalid = await router.route("invalid", snapshot: snapshot)
         equal(invalid.candidates, snapshot.fallback(for: "invalid"))
+        try await testPresets(root, router, snapshot, clip)
         let short = QuickRouter(bridge: bridge, timeout: .milliseconds(120))
         let delayed = await short.route("timeout", snapshot: snapshot)
         equal(delayed.candidates, snapshot.fallback(for: "timeout"))
@@ -67,6 +70,39 @@ extension Core {
         try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
         print("PASS Router · one process, concurrent sessions, isolated permissions, M4A, fallback, shutdown, delivery receipts")
+    }
+
+    private func testPresets(_ root: URL, _ router: QuickRouter, _ snapshot: ContextSnapshot, _ clip: VoiceAudio) async throws {
+        let store = RouterPresetStore(root: root)
+        let seeds = try store.load()
+        equal(seeds.map(\.name), ["规范软件开发流程", "先出 UI/UX 设计图", "狂暴直干"])
+        equal(seeds[0].id, "standard-dev")
+        equal(seeds.allSatisfy { $0.folderMatch.isEmpty }, true)
+        for i in 1...4 { equal(seeds[0].suffix.contains("\n\(i). "), true) }
+        let scoped = try AgentFixture.scopedPreset()
+        equal(scoped.matches(RouterCandidate(client: .codex, folderPath: "/workspace/acme-web")), true)
+        equal(scoped.matches(RouterCandidate(client: .codex, folderPath: "/workspace/not-acme-web")), false)
+        equal(seeds[1].suffix.contains("Google Flow"), true)
+        equal(seeds[2].speedLabel, "Fast + Persistent")
+        let composed = RouterPresetStore.compose(prompt: "确认测试", preset: seeds[2])
+        equal(RouterPresetStore.compose(prompt: composed, preset: seeds[2]), composed)
+        guard let file = store.file else { throw Problem("缺少预设文件") }
+        let custom = #"[{"id":"weekly","name":"排班","routingHint":"按周整理排班","folderMatch":["sample"],"suffix":"只在发送时追加"}]"#
+        try Data(custom.utf8).write(to: file)
+        let choices = try store.load()
+        let plan = await router.route("原音匹配排班任务", snapshot: snapshot, audio: clip, presets: choices)
+        equal(plan.presetId, "weekly")
+        equal(DispatchGate.estimate(plan), .direct)
+        equal(plan.candidates.map(\.topic).map(\.count).allSatisfy { (6...14).contains($0) }, true)
+        equal(plan.candidates.first?.displayLabel, "Antigravity / sample / 门店排班按周导出重构")
+        equal(plan.candidates[1].destination.hasPrefix("新对话 · 排班汇总"), true)
+        let outside = ContextSnapshot(candidates: [RouterCandidate(client: .antigravity, folderPath: "/else", conversationId: "c2")],
+                                      profile: root)
+        equal(await router.route("匹配排班任务", snapshot: outside, presets: choices).presetId, nil)
+        equal(try Data(contentsOf: file), Data(custom.utf8))
+        try Data("[]".utf8).write(to: file)
+        equal(try store.load(), [])
+        print("PASS Presets · first-run seed, edited file, ACP topics, semantic selection and folder scope")
     }
 
     @MainActor private func testCancellation(_ bridge: HarnessBridge) async throws {
@@ -148,151 +184,5 @@ extension Core {
         _ = tap.handle(.keyDown, code: 49, flags: .maskAlternate)
         equal(tap.handle(.flagsChanged, code: 58, flags: []), .voiceToggle)
         equal(tap.handle(.keyUp, code: 49, flags: []), nil)
-    }
-
-    private func testDispatch(_ root: URL, fresh: RouterCandidate, target: RouterCandidate) async throws {
-        let base = root.appending(path: ".gemini/config/meridian-monitor")
-        let receipts = base.appending(path: "receipts")
-        let files = FileManager.default
-        try files.createDirectory(at: receipts, withIntermediateDirectories: true)
-        try Data().write(to: base.appending(path: "dispatch-bridge.alive"))
-        let store = RouterAttachmentStore(root: root)
-        let image = try store.save(Data([1, 2]), name: "input.png")
-        let document = try store.save(Data([3]), name: "brief.pdf")
-        let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
-        equal(mode?.intValue, 0o600)
-        let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100))
-        let blocked = RouterScope(folders: [.init(.antigravity, path: fresh.folderPath, enabled: false)])
-        try blocked.save(profile: root)
-        do {
-            _ = try await dispatcher.send(fresh, prompt: "测试停用目录", attachments: [], title: "", mode: "execute")
-            throw Problem("停用目录仍允许发送。")
-        } catch let error as Problem { equal(error.localizedDescription, "该项目已移出路由范围，请重新选择对话。") }
-        equal(base.appending(path: "queue").exists, false)
-        try RouterScope(folders: RouterScope.clients.map { .init($0, path: fresh.folderPath) }).save(profile: root)
-        let vocabulary = RouterVocabulary(profile: root)
-        let feedback = RouterFeedback(plan: nil, spoken: "检查 QuickRoute 的进度")
-        let corrected = "检查 QuickRouter 的进度"
-        for candidate in [fresh, target] {
-            let id: UUID
-            do {
-                _ = try await dispatcher.send(candidate, prompt: corrected, attachments: [image, document],
-                                               title: "离线投递", mode: "execute", feedback: feedback)
-                preconditionFailure("Queue writes are not proof of delivery")
-            } catch DeliveryPending.waiting(let key) { id = key }
-            if candidate.isNew { equal(try vocabulary.read(), []) }
-            let name = id.uuidString.lowercased() + ".json"
-            let path = base.appending(path: "queue/" + name)
-            guard let row = object(try Data(contentsOf: path)) else { throw Problem("Missing v2 request") }
-            equal(row.number("version"), 2)
-            equal(row.text("action"), candidate.action)
-            equal(row.text("projectId"), "p")
-            equal(row.text("conversationId"), candidate.conversationId)
-            equal(row["attachments"] as? [[String: String]], [image.record, document.record])
-            equal(try FactoryLedger(root: root).active().count, candidate.isNew ? 0 : 1)
-            let conversation = candidate.isNew ? "created" : candidate.conversationId
-            let receipt: [String: Any] = ["ok": true, "mode": "agentapi", "conversationId": conversation, "projectId": "p"]
-            try JSONSerialization.data(withJSONObject: receipt).write(to: receipts.appending(path: name))
-            try files.removeItem(at: path)
-            let sent = try await dispatcher.send(candidate, prompt: corrected, attachments: [image, document],
-                                                 title: "离线投递", mode: "execute", pending: .waiting(id), feedback: feedback)
-            equal(try vocabulary.read(), ["QuickRouter"])
-            equal(sent.conversationID, conversation)
-            equal(sent.projectID, "p")
-            precondition(!sent.taskID.isEmpty && !path.exists)
-        }
-        let thread = UUID().uuidString.lowercased()
-        let script = root.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
-        try files.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let stub = #"""
-        import json, sys
-        args = sys.argv[1:]
-        route = ["new","--project","/sample","--method","app-server","--no-wait"] if args[0]=="new" else ["steer","--thread","\#(thread)"]
-        assert args == route + ["--image","\#(image.url.path)","--mode","execute","--message","-","--json"]
-        assert sys.stdin.read() == "投递测试\n\n附带本地文件\n\#(document.url.path)"
-        payload = {"ok":True, "thread_id":"\#(thread)", "via":"desktop_queue"}
-        if args[0] == "new":
-            payload.update(turn_id="turn", turn_status="inProgress")
-        else:
-            payload.update(delivered="queued_fallback", queued_in_ui=True, verified_in_rollout=False)
-        print(json.dumps(payload))
-        """#
-        try stub.write(to: script, atomically: true, encoding: .utf8)
-        for id in ["", thread] {
-            let candidate = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: id)
-            let sent = try await dispatcher.send(candidate, prompt: "投递测试", attachments: [image, document],
-                                                 title: "同步文件", mode: "execute")
-            equal(sent.conversationID, thread)
-            equal(sent.mode, "desktop_queue")
-            equal(sent.queued, !id.isEmpty)
-            precondition(!sent.taskID.isEmpty)
-        }
-        let ledger = FactoryLedger(root: root)
-        equal(try ledger.active().count, 3)
-        equal(try ledger.active().filter { $0.note.contains("排队") }.count, 1)
-        try await testUncertainDelivery(dispatcher, fresh: fresh, receipts: receipts, relay: script, thread: thread)
-        equal(try ledger.active().count, 3)
-    }
-
-    private func testUncertainDelivery(_ dispatcher: RouterDispatcher, fresh: RouterCandidate, receipts: URL,
-                                       relay: URL, thread: String) async throws {
-        let queue = receipts.deletingLastPathComponent().appending(path: "queue")
-        func send(_ candidate: RouterCandidate, _ pending: DeliveryPending? = nil) async throws {
-            _ = try await dispatcher.send(candidate, prompt: "只发送一次", attachments: [], title: "", mode: "execute", pending: pending)
-            throw Problem("Unverified delivery counted as success")
-        }
-        let key = UUID()
-        let receipt = receipts.appending(path: key.uuidString.lowercased() + ".json")
-        try Data(#"{"ok":false,"mode":"conversation-service","error":"新建对话结果未知"}"#.utf8).write(to: receipt)
-        do { try await send(fresh, .waiting(key)) }
-        catch let pending as DeliveryPending {
-            equal(pending.reference, key.uuidString.lowercased())
-            equal(pending.canCheck, false)
-            do { try await send(fresh, pending) } catch DeliveryPending.unknown { }
-        }
-        equal(try FileManager.default.contentsOfDirectory(atPath: queue.path).count, 0)
-        let follow = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: thread)
-        let new = RouterCandidate(client: .codex, folderPath: "/sample")
-        let script = #"""
-        import json, sys
-        from pathlib import Path
-        sys.stdin.read()
-        with Path(__file__).with_name('attempts').open('a') as f:
-            f.write('1')
-        print(json.dumps(dict(thread_id="\#(thread)", **RESULT)))
-        """#
-        let unconfirmed = [
-            (follow, "dict(ok=True, delivered='unverified_gui_submit')"),
-            (follow, "dict(ok=True, delivered='queued_fallback', queued_in_ui=False, code='QUEUED_MATCH_NOT_FOUND')"),
-            (follow, "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=False)"),
-            (follow, "dict(ok=True, delivered='steered', verified_in_rollout=False)"),
-            (follow, "dict(ok=False, delivered='failed', stderr='Command timed out after 60 seconds')"),
-            (follow, "dict(ok=False, code='STEER_FAILED', queue_cli_error='Command timed out after 60 seconds')"),
-            (follow, "dict(ok=False, code='STEER_FAILED', error='Command timed out after 15 seconds')"),
-            (new, "dict(ok=False, code='MODEL_OR_EFFORT_MISMATCH', turn_id='original')"),
-            (new, "dict(ok=True)")
-        ]
-        for (candidate, reply) in unconfirmed {
-            try script.replacingOccurrences(of: "RESULT", with: reply).write(to: relay, atomically: true, encoding: .utf8)
-            do { try await send(candidate) }
-            catch let pending as DeliveryPending {
-                equal(pending.reference.contains(thread), true)
-                equal(pending.canCheck, false)
-                if reply.contains("original") { equal(pending.reference.contains("original"), true) }
-                do { try await send(candidate, pending) } catch DeliveryPending.unknown { }
-            }
-        }
-        equal(try Data(contentsOf: relay.deletingLastPathComponent().appending(path: "attempts")).count, unconfirmed.count)
-        for (key, reason) in [("code", "NON_DESKTOP_THREAD"), ("error", "未找到对应的 Codex 对话: sample"), ("code", "STEER_FAILED")] {
-            try script.replacingOccurrences(of: "RESULT", with: "dict(ok=False, \(key)='\(reason)')")
-                .write(to: relay, atomically: true, encoding: .utf8)
-            do { try await send(follow) }
-            catch let error as Problem { equal(error.localizedDescription.contains(reason), true) }
-        }
-        let queued = "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=True, verified_in_rollout=False)"
-        try script.replacingOccurrences(of: "RESULT", with: queued)
-            .write(to: relay, atomically: true, encoding: .utf8)
-        let delivery = try await dispatcher.send(follow, prompt: "仍在排队", attachments: [], title: "", mode: "execute")
-        equal(delivery.queued, true)
     }
 }

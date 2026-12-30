@@ -34,7 +34,6 @@ struct WorkspaceView: View {
                 }
                 .allowsHitTesting(!covered)
                 .accessibilityHidden(covered)
-            FlightTrail(flight: model.agent.flight, collapsed: model.sidebarCollapsed)
             if let preview {
                 MediaLightbox(state: model.delivery, preview: preview)
                     .allowsHitTesting(finish == nil)
@@ -198,13 +197,41 @@ private struct SidebarItem: View {
     let selected: Bool
     @State private var hovered = false
 
+    private var icon: some View {
+        NavIcon(page: page, selected: selected, hovered: page == .agent && hovered,
+                visible: page != .agent || model.delivery.windowVisible)
+            .frame(width: 16, height: 16)
+    }
+
     var body: some View {
-        Button { model.navigate(page) } label: {
+        if page == .agent, model.agentNameDraft != nil {
             HStack(spacing: 9) {
-                NavIcon(page: page, selected: selected, hovered: page == .agent && hovered,
-                        visible: page != .agent || model.delivery.windowVisible)
-                    .frame(width: 16, height: 16)
-                Text(page.title).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
+                icon
+                WorkbenchTextField(Page.agent.title, text: Binding(
+                    get: { model.agentNameDraft ?? "" }, set: { model.agentNameDraft = $0 }
+                ), icon: nil, height: 22, size: 13, plain: true, focusOnAppear: true, submitOnBlur: true,
+                   submit: model.saveAgentName, cancel: { model.agentNameDraft = nil })
+                    .padding(.horizontal, 4).insetWell(radius: 5, color: Theme.canvas)
+                    .hairline(radius: 5).controlID("agent-name-field")
+            }
+            .padding(.horizontal, 9).frame(height: Theme.rowHeight)
+            .insetWell(radius: Theme.rowRadius, color: Theme.selection)
+            .onDisappear { model.saveAgentName() }
+        } else {
+            navigation
+        }
+    }
+
+    private var navigation: some View {
+        Button {
+            if page == .agent, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount == 2 {
+                model.agentNameDraft = model.agentName
+            } else { model.navigate(page) }
+        } label: {
+            HStack(spacing: 9) {
+                icon
+                Text(model.title(for: page)).ui(13, selected ? .medium : .regular, selected ? Theme.ink : Theme.ink2)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 SidebarBadge(model: model, page: page)
             }
@@ -217,7 +244,8 @@ private struct SidebarItem: View {
         }
         .focusEffectDisabled()
         .controlID("page-\(page.rawValue)")
-        .overlay { if page == .pipeline { FlightDestination(agent: model.agent) } }
+        .help(page == .agent ? "\(model.agentName) · 双击改名" : page.title)
+        .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover { hovered = $0 }
     }
@@ -226,13 +254,14 @@ private struct SidebarItem: View {
 private struct SidebarBadge: View {
     let model: Workspace
     let page: Page
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         let badge = model.badge(for: page)
         if !badge.isEmpty {
             Text(badge).ui(11.5, .medium, Theme.control).fixedSize()
-                .contentTransition(.numericText())
-                .animation(.easeOut(duration: 0.28), value: badge)
+                .contentTransition(reduced ? .identity : .numericText())
+                .animation(reduced ? nil : .easeOut(duration: 0.28), value: badge)
         }
     }
 }

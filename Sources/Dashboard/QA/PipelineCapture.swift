@@ -19,17 +19,18 @@ extension Capture {
         try require(player.image != nil, "灯箱未载入首帧")
     }
 
+    static func closeDrawer(_ window: NSWindow, _ state: DeliveryState) async throws {
+        // The moving drawer can outlast the ordinary click interval.
+        try await settle(window)
+        try await click(window, "关闭任务详情")
+        try await settle(window)
+        try require(state.selected == nil && frame(window, "decision-drawer") == nil, "抽屉尚未收起")
+    }
+
     static func pipeline(_ model: Workspace, _ controller: DashboardWindow, _ directory: URL, _ temp: URL,
                          _ shot: (String) async throws -> Void) async throws {
         let state = model.delivery
         let window = controller.window
-        func closeDrawer() async throws {
-            // The moving drawer can outlast the ordinary click interval.
-            try await settle(window)
-            try await click(window, "关闭任务详情")
-            try await settle(window)
-            try require(state.selected == nil && frame(window, "decision-drawer") == nil, "抽屉尚未收起")
-        }
         window.setContentSize(wide)
         state.data = FactorySnapshot(state.data.tasks.filter { $0.state == .working }.map(\.events))
         model.navigate(.pipeline)
@@ -62,9 +63,10 @@ extension Capture {
         try await click(window, ["3h", "focus-working"])
         try require(state.queue.count == 3 && state.queue.allSatisfy { $0.state == .working }, "进行中筛选没有生效")
         try await click(window, ["focus-working", "交付总览"])
-        try require(state.tab == .factory && state.layout == 0, "交付总览没有默认打开 7 环节")
+        try require(state.tab == .factory && state.layout == 0, "交付总览没有默认打开 8 环节")
         try require(state.queue.count == 4 && state.completedToday.count == 2 &&
-                    !state.queue.contains { $0.state == .done }, "看板默认混入已收工任务")
+                    state.overviewItems.count == 6 && state.completedToday.allSatisfy { $0.latest.stage == .delivered },
+                    "看板未同时显示在办任务与今日交付")
         state.data = Scenes.factory(withHolds: true, media: media)
         try await settle(window)
         try await shot("v8-stages-wide")
@@ -76,8 +78,11 @@ extension Capture {
         try await shot("v8-stages-launch-wide")
         try await click(window, "launch-toast")
         try await scroll(window, at: "column-code", dx: 1600)
+        try require(frame(window, "column-other") != nil && frame(window, "column-delivered") != nil, "未滚动到外轨")
+        state.stageFocus = WorkStage.allCases.firstIndex(of: .delivered)
+        try await settle(window)
         try await shot("v8-stages-late-wide")
-        try require(frame(window, "column-other") != nil && frame(window, "column-ok") != nil, "未滚动到外轨")
+        try require(frame(window, "column-ok") != nil && frame(window, "column-delivered") != nil, "无法查看后四列")
         let demo = try MediaRecording(directory.appending(path: "v8-media-review.gif"), window: window, count: 11)
         try demo.frame(1.1)
         try await openMedia(window, state, "stage-media-work-0-1")
@@ -117,8 +122,8 @@ extension Capture {
         try await click(window, "drawer-codex")
         try require(state.launch?.client == .codex, "抽屉底部的 Codex 入口无响应")
         try await click(window, "launch-toast")
-        try await closeDrawer()
-        try await click(window, ["项目车间", "focus-needs_you", "7 环节"])
+        try await closeDrawer(window, state)
+        try await click(window, ["项目车间", "focus-needs_you", "8 环节"])
         try require(state.tab == .factory && state.queue.map(\.id) == ["work-0"] &&
                     frame(window, "stage-work-0") != nil, "从车间切回看板时没有显示匹配的拍板任务")
         try await shot("v8-stages-filtered-wide")
@@ -127,13 +132,13 @@ extension Capture {
         try require(state.layout == 1 && frame(window, "近 7 天搞定") != nil, "项目车间缺少滚动 7 天交付数")
         try await click(window, "factory-work-0")
         try require(state.inspected?.id == "work-0", "车间没有打开对应任务")
-        try await closeDrawer()
+        try await closeDrawer(window, state)
         state.data = original
         try await click(window, "按状态")
         try await shot("v8-status-wide")
         try require(state.layout == 2, "状态分列没有生效")
-        try await click(window, "7 环节")
-        try require(state.layout == 0, "无法切回 7 环节")
+        try await click(window, "8 环节")
+        try require(state.layout == 0, "无法切回 8 环节")
         try await click(window, "历史交付")
         try await shot("v8-history-wide")
         try await click(window, "history-work-4-antigravity")
@@ -145,7 +150,7 @@ extension Capture {
         try require(frame(window, "media-finish") == nil, "历史回放不应显示收工按钮")
         try await click(window, "close-media")
         try await settle(window)
-        try await closeDrawer()
+        try await closeDrawer(window, state)
         try await click(window, "工作总结")
         try require(state.tab == .digest && state.summaryWindow.rollingHours == nil, "没有切到自然日总结")
         try await shot("v8-summary-wide")
@@ -189,13 +194,14 @@ extension Capture {
         try await click(window, "focus-done")
         try require(frame(window, "today-fold") != nil && frame(window, "queue-shift-14") == nil, "取消筛选后未收起")
         try await click(window, "交付总览")
-        for (index, layout) in ["7 环节", "项目车间", "按状态"].enumerated() {
+        for (index, layout) in ["8 环节", "项目车间", "按状态"].enumerated() {
             if index > 0 { try await click(window, layout) }
-            try require(frame(window, "factory-idle") != nil && state.queue.isEmpty, "\(layout) 残留交付卡片")
+            let initial = index == 0 ? "stage-shift-14" : "factory-idle"
+            try require(frame(window, initial) != nil && state.queue.isEmpty, "\(layout) 今日成果显示错误")
             if index != 2 { try await shot(index == 0 ? "v8-idle-stages-wide" : "v8-idle-workshop-wide") }
             try await click(window, "focus-done")
             try await settle(window)
-            let card = index == 0 ? "stage-shift-8" : "factory-shift-14"
+            let card = index == 0 ? "stage-shift-14" : "factory-shift-14"
             try require(state.tab == .factory && state.layout == index && state.queue.count == 15 &&
                         frame(window, card) != nil, "\(layout) 不能就地查看今日成果")
             if index == 0 { try await shot("v8-stages-done-wide") }
@@ -203,9 +209,9 @@ extension Capture {
             try require(state.filter == nil && state.queue.isEmpty, "\(layout) 取消筛选后仍有已收工任务")
             // Card removal uses the board spring, which outlasts the normal click interval.
             try await settle(window)
-            try require(frame(window, card) == nil && frame(window, "factory-idle") != nil, "\(layout) 未恢复空状态")
+            try require(frame(window, initial) != nil, "\(layout) 未恢复默认视图")
         }
-        try await click(window, ["7 环节", "时间线"])
+        try await click(window, ["8 环节", "时间线"])
     }
 
     static func compactPipeline(_ model: Workspace, _ window: NSWindow, _ shot: (String) async throws -> Void) async throws {

@@ -10,6 +10,7 @@ import WorkbenchCore
     let routing: RouterScopeState
     let dispatcher: RouterDispatcher?
     let store: RouterAttachmentStore?
+    let presetStore: RouterPresetStore
     let recorder: WakeRecorder
     let voice = VoiceController()
     let flight = AgentFlight()
@@ -29,6 +30,7 @@ import WorkbenchCore
     @ObservationIgnored var pinned = false
     @ObservationIgnored var plan: RoutePlan?
     @ObservationIgnored var spoken = ""
+    @ObservationIgnored var presetPinned = false
     @ObservationIgnored var title = ""
     @ObservationIgnored var mode = "execute"
 
@@ -42,6 +44,10 @@ import WorkbenchCore
     var prompt = ""
     var attachments = [RouterAttachment]()
     var candidates = [RouterCandidate]()
+    var presets = [RouterPreset]()
+    var selectedPresetID: String?
+    var presetMenuOpen = false
+    var presetIssue = ""
     var selected = 0
     var highlighted: Int?
     var expanded = false
@@ -60,6 +66,13 @@ import WorkbenchCore
     var fading = false
     var poster: Double?
     var target: RouterCandidate? { candidates.indices.contains(selected) ? candidates[selected] : nil }
+    var availablePresets: [RouterPreset] {
+        presets.filter { $0.matches(target) || (locating != nil && $0.id == selectedPresetID) }
+    }
+    var activePreset: RouterPreset? {
+        guard let selectedPresetID else { return nil }
+        return presets.first { $0.id == selectedPresetID }
+    }
     var locked: Bool { sending || pending != nil || stage == .dispatched }
     var canSend: Bool {
         stage == .composing && !sending && pending?.canCheck != false && !promptBusy && !routeBusy &&
@@ -72,10 +85,12 @@ import WorkbenchCore
         routing = RouterScopeState(profile: profile, bridge: client)
         router = client.map { QuickRouter(bridge: $0) }
         store = root.map { RouterAttachmentStore(root: $0) }
+        presetStore = RouterPresetStore(root: root)
         if let root, let profile { dispatcher = RouterDispatcher(profile: profile, root: root) }
         else { dispatcher = nil }
         recorder = WakeRecorder(preferences)
         routing.onChange = { [weak self] in self?.scopeChanged() }
+        reloadPresets()
     }
 
     func handle(_ command: Message.Action, onPage: Bool) {
@@ -121,6 +136,7 @@ import WorkbenchCore
     func manual(focus: Bool = true) {
         guard !locked else { return }
         flight.clear()
+        if stage == .idle { reloadPresets() }
         if stage == .listening || promptBusy {
             capture?.cancel()
             voice.cancel()
@@ -144,7 +160,9 @@ import WorkbenchCore
         guard !sending, !fading else { return }
         cancelInput()
         expanded = false
+        presetMenuOpen = false
         if stage != .dispatched { pose = .dismissing }
+        else if flight.start != nil { flight.clear() }
         fading = true
         closing = Task {
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
@@ -167,6 +185,9 @@ import WorkbenchCore
     }
 
     func reset() {
+        closing?.cancel()
+        closing = nil
+        if floating || flight.start != nil { flight.clear() }
         cancelInput()
         panel?.hide()
         panel = nil
@@ -181,11 +202,14 @@ import WorkbenchCore
         plan = nil
         attachments = []
         candidates = []
+        selectedPresetID = nil
+        presetMenuOpen = false
         selected = 0
         highlighted = nil
         pending = nil
         rms = 0
         pinned = false
+        presetPinned = false
         expanded = false
         editing = false
         dragPoint = nil

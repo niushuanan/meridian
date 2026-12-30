@@ -11,8 +11,8 @@ struct TokenBreakdown: View {
         VStack(spacing: 0) {
             HStack(spacing: compact ? 6 : 12) {
                 if !compact { Text(["模型用量与成本", "客户端用量与成本", "用量排行", "活跃记录"][state.detailTab]).ui(13, .semibold) }
-                TracklessSeg(items: ["按模型", "按客户端", "日榜 / 周榜 / 月榜", "350 天热力图"],
-                             selected: $state.detailTab, compact: compact)
+                InsetSeg(items: ["按模型", "按客户端", "日榜 / 周榜 / 月榜", "350 天热力图"],
+                         selected: $state.detailTab, compact: compact)
                 Spacer(minLength: 0)
                 if state.detailTab == 0 {
                     SelectMenu(value: state.detailMode, options: [

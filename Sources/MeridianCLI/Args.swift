@@ -31,7 +31,7 @@ struct Args {
         [--stage code|check|deploy|verify|ok|tokyo|ci|other] [--step 步骤] [--step-outcome active|done|rejected|waiting] [--progress 0-100] [--note 进展]
         [--ask 问题] [--deliverable 成果] [--rework] [--workspace 目录] [--branch 分支] [--mr MR]
     在 Git 仓库或 worktree 里可省略 --project，默认用主仓名。显式填写的业务名优先。
-    已开工后只需传 --id 和有变化的字段。省略 update 也能打卡。--stage 也可填 01 到 07 或中文环节名。
+    已开工后只需传 --id 和有变化的字段。省略 update 也能打卡。--stage 也可填 01 到 08 或中文环节名。08 已交付（delivered）由 work done 自动归入。
     仅确实需要用户本人拍板时用 --state needs_you / --ask / --stage ok；等其他 AI 复审、审片或接力保持 --state working。
     meridian work done --id ID [--note 收工播报] [--stage 环节] [--deliverable 成果] [--rework]
         [--workspace 目录] [--branch 分支] [--mr MR] [--client 客户端] [--conversation ID] [--conversation-title 标题]

@@ -42,10 +42,32 @@ package struct BoardLedger: Sendable {
         return try db.decodeRows("SELECT body FROM pins WHERE id = ? LIMIT 1", [id], as: BoardPin.self).first
     }
 
+    // A busy day must not displace the day selected in the scrubber.
+    package func canvasPins(since start: String, day: String, memories: Bool) throws -> [BoardPin] {
+        guard exists else { return [] }
+        let db = try BoardDB(file, writing: false)
+        let filter = memories ? "OR status = 'declined'" : "AND status != 'declined'"
+        return try db.decodeRows("SELECT body FROM pins WHERE (day >= ? OR day = ?) \(filter)",
+                                 [start, day], as: BoardPin.self)
+    }
+
+    package func unreadCount(since start: String) throws -> Int {
+        guard exists else { return 0 }
+        let db = try BoardDB(file, writing: false)
+        return try db.unreadCount(since: start)
+    }
+
     package func runs(limit: Int = 20) throws -> [BoardRun] {
         guard exists else { return [] }
         let db = try BoardDB(file, writing: false)
         return try db.decodeRows("SELECT body FROM runs ORDER BY started DESC LIMIT \(max(1, limit))", [], as: BoardRun.self)
+    }
+
+    package func canvasRuns(since start: String, day: String) throws -> [BoardRun] {
+        guard exists else { return [] }
+        let db = try BoardDB(file, writing: false)
+        return try db.decodeRows("SELECT body FROM runs WHERE day >= ? OR day = ? ORDER BY started DESC",
+                                 [start, day], as: BoardRun.self)
     }
 
     package func meta(_ key: String) throws -> String? {
@@ -69,8 +91,6 @@ package struct BoardLedger: Sendable {
         let db = try BoardDB(file, writing: true)
         let id = (input.id?.isEmpty == false ? input.id! : Self.shortID())
         let day = (input.day?.isEmpty == false ? input.day! : BoardClock.dayKey(now))
-        let existing = try db.decodeRows("SELECT body FROM pins WHERE day = ?", [day], as: BoardPin.self)
-        let slot = Self.defaultSlot(index: existing.count, kind: input.kind)
         var archive = MediaArchive(directory: directory)
         var savedMedia = [WorkMedia]()
         if !input.media.isEmpty {
@@ -84,7 +104,7 @@ package struct BoardLedger: Sendable {
             kind: input.kind, title: title, summary: input.summary, metrics: input.metrics,
             evidence: input.evidence, origin: input.origin, proposal: input.proposal, modules: input.modules,
             rawSample: input.rawSample, media: savedMedia, status: .unread,
-            posX: clampPos(input.posX ?? slot.0), posY: clampPos(input.posY ?? slot.1),
+            posX: min(1, max(0, input.posX ?? 0)), posY: max(0, input.posY ?? 0),
             createdAt: now, updatedAt: now
         )
         try db.savePin(pin)
@@ -100,8 +120,6 @@ package struct BoardLedger: Sendable {
             throw Problem("找不到编号为 \(id) 的画板节点。")
         }
         mutate(&current)
-        current.posX = clampPos(current.posX)
-        current.posY = clampPos(current.posY)
         current.updatedAt = now
         try db.savePin(current)
         notify()
@@ -122,7 +140,7 @@ package struct BoardLedger: Sendable {
         let db = try BoardDB(file, writing: true)
         let run = BoardRun(id: Self.shortID(), day: BoardClock.dayKey(now),
                            environments: environments.isEmpty ? ["线上主站", "客户集群"] : environments,
-                           windows: windows.isEmpty ? ["昨晚全天（00:00–24:00）"] : windows,
+                           windows: windows.isEmpty ? [BoardRun.yesterday] : windows,
                            status: "running", conversationID: conversationID, note: note, startedAt: now)
         try db.saveRun(run)
         notify()
@@ -152,17 +170,8 @@ package struct BoardLedger: Sendable {
                                                 attributes: [.posixPermissions: 0o700])
     }
 
-    private func clampPos(_ v: Double) -> Double { min(0.86, max(0.14, v)) }
-
     private static func shortID() -> String {
         String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
-    }
-
-    private static func defaultSlot(index: Int, kind: BoardPinKind) -> (Double, Double) {
-        let slots: [(Double, Double)] = kind == .frontend
-            ? [(0.44, 0.36), (0.62, 0.22), (0.50, 0.56), (0.36, 0.52), (0.66, 0.44)]
-            : [(0.65, 0.48), (0.55, 0.66), (0.40, 0.64), (0.70, 0.30)]
-        return slots[index % slots.count]
     }
 }
 
@@ -199,6 +208,16 @@ private final class BoardDB {
     }
 
     deinit { sqlite3_close(handle) }
+
+    func unreadCount(since start: String) throws -> Int {
+        let sql = "SELECT count(*) FROM pins WHERE day >= ? AND status = 'unread'"
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw issue }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_bind_text(stmt, 1, start, -1, transient) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { throw issue }
+        return Int(sqlite3_column_int64(stmt, 0))
+    }
 
     private func exec(_ sql: String) throws {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw issue }

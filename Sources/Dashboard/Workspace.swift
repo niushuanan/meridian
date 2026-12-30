@@ -15,6 +15,9 @@ import MenuPanel
     private(set) var page = Page.token
     private let preferences: UserDefaults?
     private static let sidebarKey = "sidebarCollapsed"
+    private static let agentNameKey = "agentDisplayName"
+    private(set) var agentName: String
+    var agentNameDraft: String?
     var sidebarCollapsed: Bool {
         didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
     }
@@ -29,6 +32,7 @@ import MenuPanel
     init(profile: URL?, root: URL?, now: Date = Date(), preferences: UserDefaults? = nil) {
         sample = root == nil
         self.preferences = root == nil ? nil : preferences
+        agentName = self.preferences?.string(forKey: Self.agentNameKey) ?? Page.agent.title
         sidebarCollapsed = self.preferences?.bool(forKey: Self.sidebarKey) ?? false
         token = TokenState(root: root, preferences: preferences)
         let codex = profile?.appending(path: ".codex")
@@ -84,14 +88,14 @@ import MenuPanel
         let shown = delivery.windowVisible
         let showAgent = shown && page == .agent
         if agentPageVisible != showAgent { agentPageVisible = showAgent }
+        let pipeline = shown && page == .pipeline
+        if delivery.visible != pipeline { delivery.visible = pipeline }
         guard running else { return }
         token.setVisible(shown && page == .token)
         memory.active = shown && page == .memory
         if memory.active {
             if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
         } else if shown { memory.readBadge() }
-        let pipeline = shown && page == .pipeline
-        if delivery.visible != pipeline { delivery.visible = pipeline }
         delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
         board.setVisible(shown && page == .board)
         if shown { board.refreshBadgeIfNeeded() }
@@ -172,6 +176,7 @@ import MenuPanel
             if page == .agent, !agent.floating {
                 agent.recorder.cancel()
                 agent.expanded = false
+                agent.presetMenuOpen = false
                 if agent.stage == .listening { agent.interrupt() }
             }
             page = target
@@ -194,6 +199,21 @@ import MenuPanel
             }
         case .memory: break
         }
+    }
+
+    func title(for page: Page) -> String {
+        page == .agent ? agentName : page.title
+    }
+
+    func saveAgentName() {
+        guard let draft = agentNameDraft else { return }
+        agentNameDraft = nil
+        let name = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
+        let title = name.isEmpty ? Page.agent.title : name
+        guard title != agentName else { return }
+        agentName = title
+        if title == Page.agent.title { preferences?.removeObject(forKey: Self.agentNameKey) }
+        else { preferences?.set(title, forKey: Self.agentNameKey) }
     }
 
     func badge(for page: Page) -> String {
@@ -266,7 +286,7 @@ import MenuPanel
             if event.keyCode == 53 { memory.cancelConfirmation(); return true }
             return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
-        if page == .agent && agent.routing.presented && !commands.visible {
+        if page == .agent, agentNameDraft == nil, agent.routing.presented, !commands.visible {
             if event.keyCode == 53 {
                 if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
                 if agent.routing.editing != nil { agent.routing.finishAlias(save: false) }
@@ -275,7 +295,8 @@ import MenuPanel
             }
             if !event.modifierFlags.contains(.command) { return false }
         }
-        if page == .agent, !agent.floating, !agent.routing.presented, !commands.visible, agent.shortcut(event) { return true }
+        if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented,
+           !commands.visible, agent.shortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""
@@ -302,8 +323,8 @@ import MenuPanel
             if page == .token && token.filtersOpen { token.filtersOpen = false; return true }
         }
         if page == .board {
-            let typing = event.window?.firstResponder is NSTextView
-            if !typing || event.keyCode == 53 { return board.shortcut(event) }
+            if board.tool == nil, (event.window?.firstResponder as? NSTextView)?.isFieldEditor == true { return false }
+            return board.shortcut(event)
         }
         if page == .pipeline {
             let typing = event.window?.firstResponder is NSTextView

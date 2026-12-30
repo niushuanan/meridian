@@ -102,12 +102,6 @@ import WorkbenchCore
     }
 
     private func workRecords(_ name: String, _ args: Record) throws -> Record {
-        let activeOnly = router && name == "meridian_work_list" && args.text("state") != WorkState.done.rawValue
-        var histories = try activeOnly ? app.ledger.activeHistories() : app.ledger.histories()
-        if router && name == "meridian_work_inspect" {
-            histories = histories.filter { $0.first?.taskID == args.text("id") }
-        }
-        let book = FactorySnapshot(histories)
         let project = args.text("project")
         let items: [WorkItem]
         if name == "meridian_digest" {
@@ -121,11 +115,14 @@ import WorkbenchCore
                       (-999...0).contains(offset) else { throw Failure.usage }
                 window = DigestWindow(period, offset: offset)
             }
-            items = book.summary(window, project: project)
+            items = try FactorySnapshot(app.ledger.histories()).summary(window, project: project)
         } else if name == "meridian_work_inspect" {
-            items = book.tasks.filter { $0.id == args.text("id") }
+            let id = args.text("id")
+            var histories = try app.ledger.histories()
+            if router { histories = histories.filter { $0.first?.taskID == id } }
+            items = FactorySnapshot(histories).tasks.filter { $0.id == id }
         } else {
-            items = try app.workList(book, project: project, state: args["state"] as? String,
+            items = try app.workList(project: project, state: args["state"] as? String,
                                      stage: args["stage"] as? String)
         }
         // Filter by the full task state before hiding events from out-of-scope conversations.
@@ -134,7 +131,7 @@ import WorkbenchCore
             guard let item = visible(task) else { return nil }
             var row: Record = ["id": item.id, "project": Output.safe(item.project), "title": Output.safe(item.title),
                                "state": task.state.rawValue, "progress": task.latest.progress,
-                               "stage": item.latest.stage.rawValue, "stageLabel": item.latest.stage.label,
+                               "stage": task.latest.stage.rawValue, "stageLabel": task.latest.stage.label,
                                "note": Output.safe(item.latest.note), "ask": Output.safe(item.latest.ask),
                                "deliverable": Output.safe(item.deliverable)]
             if router {

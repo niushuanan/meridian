@@ -9,12 +9,13 @@ package actor QuickRouter {
     private var wording: Slot?
 
     private enum Prefix: Sendable {
-        case route(RoutingIndex)
+        case route(RoutingIndex, [RouterPreset])
         case polish([String])
 
         func change(from old: Self) -> String? {
             switch (self, old) {
-            case (.route(let next), .route(let first)): next.changes(from: first)
+            case (.route(let next, let presets), .route(let first, let previous)):
+                presets == previous ? next.changes(from: first) : nil
             case (.polish(let next), .polish(let first)): first == next ? "" : nil
             default: nil
             }
@@ -22,10 +23,11 @@ package actor QuickRouter {
 
         func open(_ bridge: HarnessBridge) async throws -> String {
             switch self {
-            case .route(let index):
-                try await bridge.open(purpose: .route, instruction: routeRules + "\n对话索引\n" + index.prefix).id
+            case .route(let index, let presets):
+                let options = presets.isEmpty ? "" : "\n可用预设\n" + RouterPresetStore.modelInput(presets)
+                return try await bridge.open(purpose: .route, instruction: routeRules + options + "\n对话索引\n" + index.prefix).id
             case .polish(let terms):
-                try await bridge.open(purpose: .polish, instruction: polishRules + "\n术语表\n" + RoutingIndex.json(terms)).id
+                return try await bridge.open(purpose: .polish, instruction: polishRules + "\n术语表\n" + RoutingIndex.json(terms)).id
             }
         }
     }
@@ -52,18 +54,19 @@ package actor QuickRouter {
         return (Slot(opening: Task { try await prefix.open(bridge) }, prefix: prefix), "")
     }
 
-    package func prepare(snapshot: ContextSnapshot) {
-        placement = reserve(.route(snapshot.index), placement).0
+    package func prepare(snapshot: ContextSnapshot, presets: [RouterPreset] = []) {
+        placement = reserve(.route(snapshot.index, presets), placement).0
         wording = reserve(.polish(snapshot.contextualStrings), wording).0
     }
 
-    package func route(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil) async -> RoutePlan {
+    package func route(_ text: String, snapshot: ContextSnapshot, audio: VoiceAudio? = nil,
+                       presets: [RouterPreset] = []) async -> RoutePlan {
         let hints = snapshot.hints(for: text)
         let clues = hints.map { item in
             [item.client.rawValue, item.conversationId] + (item.active ? [] : [item.fullSummary])
         }
         let prompt = "本地检索线索\n" + RoutingIndex.json(clues) + "\n本轮输入\n" + text
-        let reply = try? await response(.route(snapshot.index), prompt, audio: audio)
+        let reply = try? await response(.route(snapshot.index, presets), prompt, audio: audio)
         let fallback = snapshot.fallback(for: text, hints: hints)
         var choices = [RouteChoice]()
         var row = [String: Any]()
@@ -71,26 +74,43 @@ package actor QuickRouter {
             row = object(Data(reply[start...end].utf8)) ?? [:]
         }
         let entries = row["candidates"] as? [[String: Any]] ?? []
-        for value in entries.sorted(by: { ($0.number("rank") ?? 4) < ($1.number("rank") ?? 4) }).prefix(3) {
+        let ranked = entries.sorted { ($0.number("rank") ?? 4) < ($1.number("rank") ?? 4) }
+        let title = String(Evidence.redact(row.text("recommendedTitle").trimmingCharacters(in: .whitespacesAndNewlines)).prefix(22))
+        var presetId: String?
+        for (index, value) in ranked.prefix(3).enumerated() {
             let id = value.text("conversationId")
             guard let client = WorkClient(rawValue: value.text("client").lowercased()),
                   RouterScope.clients.contains(client), value.text("action") == (id.isEmpty ? "new" : "send"),
-                  let candidate = await snapshot.resolve(client: client, conversationId: id,
+                  var candidate = await snapshot.resolve(client: client, conversationId: id,
                       projectId: value.text("projectId"), folderPath: value.text("folderPath")),
                   !choices.contains(where: { $0.target.key == candidate.key }) else { continue }
+            candidate.topic = Self.topic(value.text("topic"))
+            if candidate.isNew && candidate.topic.isEmpty { candidate.topic = Self.topic(title) }
+            if index == 0 {
+                let preset = row.text("recommendedPresetId").trimmingCharacters(in: .whitespacesAndNewlines)
+                presetId = presets.first { $0.id == preset && $0.matches(candidate) }?.id
+            }
             choices.append(RouteChoice(candidate, entry: value, defaults: row))
         }
         let matched = !choices.isEmpty
-        for item in fallback where choices.count < 3 && !choices.contains(where: { $0.target.key == item.key }) {
+        for var item in fallback where choices.count < 3 && !choices.contains(where: { $0.target.key == item.key }) {
+            if matched && item.isNew && item.topic.isEmpty { item.topic = Self.topic(title) }
             choices.append(RouteChoice(item))
         }
         var plan = RoutePlan(choices: choices, matched: matched)
         guard matched else { return plan }
-        let title = row.text("recommendedTitle").trimmingCharacters(in: .whitespacesAndNewlines)
-        plan.title = String(Evidence.redact(title).prefix(22))
+        plan.title = title
+        plan.presetId = presetId
         plan.mode = row.text("recommendedExecutionMode") == "plan" ? "plan" : "execute"
         plan.uncertain = !["", "none"].contains(row.text("ambiguity"))
         return plan.checked(against: hints)
+    }
+
+    private static func topic(_ raw: String) -> String {
+        let line = Evidence.redact(raw).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let short = String(line.prefix(14))
+        guard short.count >= 6, short.contains(where: { ("一"..."龥").contains($0) }) else { return "" }
+        return short
     }
 
     // Start both audio requests immediately. Use the finished transcript to check the match locally, without another ACP turn.
@@ -155,12 +175,14 @@ package actor QuickRouter {
     保留对话索引，更新覆盖同一客户端和 ID 的旧条目。任务和协作记录先移除 remove 项再添加 add 项。每轮独立判断用户意图。
     检索线索给出客户端、对话 ID 和较早对话的完整摘要。原音没有文字线索时，可用听到的关键词查证。
     早期记录为 客户端|对话ID|目录|主线|关键词。结合项目备注、对话摘要、任务进展与检索线索选出三个不同目标。
-    优先承接相关对话。新开发默认交给 Antigravity 新对话。用户点名客户端时尊重指定。
+    优先承接相关对话。新开发默认交给 Antigravity 新对话。只有用户明确指定 Codex 线程或该客户端时才首选 Codex。
+    每条候选生成 6–14 字中文 topic。send 概括原对话，new 概括本次新主题。去掉寒暄、路径和指令前缀。
+    若有可用预设，只针对第一候选，按本轮意图、hint 和 folders 目录限制选择 recommendedPresetId，不适用或只是提问时填 null。
     有歧义可用 meridian_search_rooms、meridian_search_context、meridian_read_transcript、meridian_work_list、meridian_work_inspect 查证。
     只返回 JSON。按置信度降序给出每项命中依据和风险。照录真实 ID、路径，send 必须带 conversationId，new 时留空。
     {"candidates":[{"rank":1,"client":"antigravity","action":"send","conversationId":"","projectId":"","folderPath":"",
-    "confidence":0.9,"reason":"","evidenceTier":"unique_topic_match","intentRisk":"normal_edit"}],
-    "ambiguity":"none","recommendedTitle":"8至22字任务标题","recommendedExecutionMode":"execute"}
+    "topic":"6至14字简短主题","confidence":0.9,"reason":"","evidenceTier":"unique_topic_match","intentRisk":"normal_edit"}],
+    "ambiguity":"none","recommendedTitle":"8至22字任务标题","recommendedExecutionMode":"execute","recommendedPresetId":null}
     evidenceTier 取 explicit_target、tool_verified、unique_topic_match、active_continuation、weak_guess。
     intentRisk 取 read_or_discuss、normal_edit、high_impact，删除或发布等为 high_impact。听不清或有歧义时 ambiguity 用 unclear。
     client 仅 antigravity 或 codex。按本轮最后一次更正判断意图。仅要方案用 plan，直接修改用 execute。

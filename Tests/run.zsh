@@ -55,7 +55,7 @@ for rule in NavIcons:100 Theme:150 Controls:170 Segments:100 SelectMenu:160 Data
     file="$design/${rule%:*}.swift"
     [[ -f "$file" ]] && (( $(wc -l < "$file") <= ${rule##*:} )) || { print -u2 "设计原语缺失或超行 $rule"; exit 1; }
 done
-for item in NavIcon Hairline StatsStrip StackedBarChart AlignedBarRow QuotaBar SectionFold TracklessSeg InsetSeg ActionButton ToggleSwitch SelectMenu TwoToneHeadline; do
+for item in NavIcon Hairline StatsStrip StackedBarChart AlignedBarRow QuotaBar SectionFold InsetSeg ActionButton ToggleSwitch SelectMenu TwoToneHeadline; do
     /usr/bin/grep -qF "struct $item" "$design"/*.swift || { print -u2 "缺少 $item"; exit 1; }
 done
 surfaces=(Sources/Dashboard/**/*.swift Sources/MenuPanel/*.swift Sources/Resident/*.swift)

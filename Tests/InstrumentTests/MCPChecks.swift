@@ -105,6 +105,9 @@ extension Core {
             let done = try call("work_list", ["state": "done"])["tasks"] as? [Row]
             equal(done?.map { $0.text("id") }, ["ongoing"])
             equal(done?.first?.text("state"), "done")
+            let delivered = try call("work_list", ["stage": "08"])["tasks"] as? [Row]
+            equal(delivered?.map { $0.text("id") }, ["ongoing"])
+            equal(delivered?.first?.text("stage"), "delivered")
             let closed = (try call("work_inspect", ["id": "ongoing"])["tasks"] as? [Row])?.first
             equal(closed?.text("state"), "done")
             equal(closed?.number("progress"), 100)
@@ -126,7 +129,8 @@ extension Core {
         equal((options?["hours"] as? Row)?["enum"] as? [Int], DigestWindow.supportedHours)
         let workList = tools?.first { $0.text("name") == "meridian_work_list" }
         let fields = (workList?["inputSchema"] as? Row)?["properties"] as? Row
-        equal((fields?["stage"] as? Row)?["enum"] as? [String], WorkStage.allCases.map(\.rawValue))
+        let numbers = ["01", "02", "03", "04", "05", "06", "07", "08"]
+        equal((fields?["stage"] as? Row)?["enum"] as? [String], WorkStage.allCases.map(\.rawValue) + numbers)
         let active = try call("work_list", ["project": "limix-wt-ui", "stage": "check"])
         let current = (active["tasks"] as? [Row])?.first
         let media = current?["media"] as? [[String: String]]
@@ -152,7 +156,12 @@ extension Core {
         let item = (archive["tasks"] as? [Row])?.first
         equal((item?["media"] as? [Row])?.first?.text("caption"), "关键 截图")
         equal(item?.text("state"), "done")
-        equal(item?.text("stage"), "other")
+        equal(item?.text("stage"), "delivered")
+        let delivered = try call("work_list", ["stage": "delivered"])["tasks"] as? [Row]
+        let numbered = try call("work_list", ["stage": "08"])["tasks"] as? [Row]
+        equal(delivered?.first?.text("state"), "done")
+        equal(numbered?.map { $0.text("id") }, delivered?.map { $0.text("id") })
+        equal(numbered?.allSatisfy { $0.text("stage") == "delivered" && $0.text("state") == "done" }, true)
         equal(item?.text("ask"), "")
         let questions = item?["questions"] as? [Row] ?? []
         equal(questions.map { $0.text("ask") }, ["先试一家店好吗？", "已隐藏"])

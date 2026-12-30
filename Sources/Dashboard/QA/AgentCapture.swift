@@ -28,11 +28,11 @@ extension Scenes {
         [
             RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample",
                             conversationId: "board", lastUserQuestion: "继续",
-                            updatedAt: Date().addingTimeInterval(-720), title: "监控画板 · 调整每日简报卡片间距"),
+                            updatedAt: Date().addingTimeInterval(-720), title: "监控画板 · 调整每日简报卡片间距", topic: "简报卡片间距调整"),
             RouterCandidate(client: .codex, folderPath: "/Preview/Workspace", conversationId: "editor",
                             lastUserQuestion: "好", updatedAt: Date().addingTimeInterval(-1680),
-                            title: "对话编辑器 · 修复长代码块的滚动回弹"),
-            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample")
+                            title: "对话编辑器 · 修复长代码块的滚动回弹", topic: "长代码块滚动回弹"),
+            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample", topic: "监控画板每日简报")
         ]
     }
 
@@ -130,19 +130,14 @@ extension Capture {
         agent.flight.receipt = Scenes.receipt
         agent.stage = .dispatched
         agent.pose = .dispatching
+        agent.flight.start = Date()
         agent.poster = 0.22
         try await shot("dispatch")
-        guard let destination = frame(window, "page-\(Page.pipeline.rawValue)") else { throw Problem("缺少交付流水线入口") }
-        let flight = agent.flight
-        let mid = (window.frame.width + Theme.sidebarWidth) / 2
-        try require(abs(flight.origin.x - mid) <= 1 && destination.contains(flight.pipeline),
-                    "派发动画未对准胶囊或侧栏，起点 \(flight.origin)，终点 \(flight.pipeline)")
-        agent.flight.start = Date()
-        agent.flight.poster = 0.42
+        agent.poster = 0.42
         try await shot("flight")
+        agent.flight.start = nil
         agent.reset()
         agent.poster = 3.8
-        agent.flight.start = nil
         var dispatch = WorkUpdate()
         dispatch.title = "调整每日简报卡片间距"
         dispatch.client = .antigravity
@@ -151,7 +146,7 @@ extension Capture {
         let first = try dispatch.event(after: [], at: Scenes.now)
         model.delivery.data = FactorySnapshot(model.delivery.data.tasks.map(\.events) + [[first]])
         agent.flight.landing = true
-        agent.flight.arrived = Date()
+        agent.flight.arrived = true
         try await shot("delivered")
         agent.flight.clear()
 
@@ -161,8 +156,9 @@ extension Capture {
         agent.pose = .listening
         agent.rms = 0.74
         let panel = AgentHudPanel(agent)
+        agent.panel = panel
         panel.show()
-        defer { panel.hide() }
+        defer { agent.stop() }
         guard let host = panel.contentView else { throw Problem("悬浮窗未加载") }
         try require(!panel.isKeyWindow && !panel.isMainWindow, "聆听时不应切走键盘焦点")
         isolatePointer(in: panel)

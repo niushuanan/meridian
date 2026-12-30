@@ -20,6 +20,7 @@ struct PromptCapsule: View {
                         }
                     }
                     .controlID("agent-editor")
+                if !state.issue.isEmpty { issueLine.controlID("agent-issue") }
                 footer
             }
         }
@@ -34,6 +35,11 @@ struct PromptCapsule: View {
                     .insetWell(radius: 18, color: HudPalette.surface.opacity(0.9)).allowsHitTesting(false)
             }
         }
+        .background {
+            if state.presetMenuOpen {
+                Color.clear.contentShape(Rectangle()).onTapGesture { state.presetMenuOpen = false }
+            }
+        }
         .offset(x: recoil ? -4 : 0)
         .onChange(of: state.retry) { _, retry in
             if retry && !reduced {
@@ -43,30 +49,26 @@ struct PromptCapsule: View {
         }
     }
 
+    @ViewBuilder private var issueLine: some View {
+        let message = Text(state.issue).ui(11.5, .medium, HudPalette.warning)
+            .lineLimit(1).modifier(EdgeFade()).frame(height: 16)
+            .help([state.issue, state.pending?.reference ?? ""].joined(separator: "\n"))
+        if state.needsMicrophone {
+            Button {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+            } label: { message }
+            .buttonStyle(.plain).focusEffectDisabled()
+        } else { message }
+    }
+
     private var footer: some View {
         HStack(spacing: 5) {
-            if !state.issue.isEmpty {
-                Button {
-                    if state.needsMicrophone {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                    }
-                } label: {
-                    Text(state.issue).ui(11.5, .medium, HudPalette.warning)
-                        .lineLimit(1).modifier(EdgeFade()).frame(height: 20)
-                }
-                .buttonStyle(.plain).focusEffectDisabled()
-                .help([state.issue, state.pending?.reference ?? ""].joined(separator: "\n"))
-            } else if state.stage == .dispatched {
-                if state.flight.receipt?.taskID.isEmpty == true {
-                    Text("任务卡未保存").ui(11.5, .medium, HudPalette.warning)
-                }
-            } else {
-                PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
-                PromptTool(symbol: "mic", label: "继续口述", action: state.listen)
-                if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
-                else if !state.attachments.isEmpty {
-                    Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
-                }
+            PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
+            PromptTool(symbol: "mic", label: "继续口述", action: state.listen)
+            PresetTrigger(state: state)
+            if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
+            else if !state.attachments.isEmpty {
+                Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
             }
             Spacer(minLength: 2)
             if state.editing && state.issue.isEmpty { Text("⇧↩ 换行").ui(10.5, .regular, HudPalette.muted) }
@@ -96,7 +98,6 @@ private struct SendAction: View {
     @State private var hovered = false
 
     private var label: String {
-        if state.stage == .dispatched { return state.flight.receipt?.queued == true ? "已排队" : "✓ 已发出" }
         if state.sending { return "正在派发" }
         if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
@@ -110,7 +111,7 @@ private struct SendAction: View {
         if case .unknown(.codex, _, let thread, _) = state.pending, let link = CodexLink(thread) {
             Button("查看对话") { NSWorkspace.shared.open(link.url) }
                 .ui(11.5, .semibold, HudPalette.soft).buttonStyle(.plain).focusEffectDisabled()
-        } else if state.canSend {
+        } else if state.canSend && !state.presetMenuOpen {
             Button(action: state.send) { pill.contentShape(Capsule()) }
                 .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
                 .controlID("agent-send")
@@ -121,7 +122,7 @@ private struct SendAction: View {
 
     private var pill: some View {
         let ready = state.canSend
-        let color = state.stage == .dispatched ? HudPalette.success : ready ? .white : HudPalette.muted
+        let color = ready ? Color.white : HudPalette.muted
         return HStack(spacing: 5) {
             if state.streaming { MatchingArc(state: state, compact: true) }
             Text(label).ui(11.5, .semibold, color)

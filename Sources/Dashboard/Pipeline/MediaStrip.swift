@@ -13,6 +13,7 @@ struct MediaTile: View {
     var selected = false
     var previewOnHover = false
     let open: () -> Void
+    @Environment(Workspace.self) private var workspace
     @Environment(\.factoryAnimating) private var animating
     @State private var player = MediaPlayer()
     @State private var hovered = false
@@ -20,6 +21,7 @@ struct MediaTile: View {
     private var moving: Bool { previewOnHover && hovered && animating && file.kind == .gif }
 
     var body: some View {
+        let visible = workspace.page == .pipeline && workspace.delivery.windowVisible
         Button(action: open) {
             VStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.inset)
@@ -40,7 +42,7 @@ struct MediaTile: View {
                     .overlay {
                         let edge = selected ? Theme.graphite : hovered ? Theme.muted : Theme.line
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(edge, lineWidth: selected ? 1.5 : Theme.pixel)
+                            .strokeBorder(edge, lineWidth: Theme.pixel)
                     }
                 if caption {
                     Text(file.caption).ui(11.5, selected ? .medium : .regular, selected ? Theme.ink : Theme.control)
@@ -50,9 +52,8 @@ struct MediaTile: View {
         }
         .buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("查看" + file.caption).help(file.caption)
         .onHover { hovered = $0 }
-        .task(id: moving) {
-            guard !Task.isCancelled else { return }
-            let active = moving
+        .onChange(of: visible ? moving : nil, initial: true) { _, mode in
+            guard let active = mode else { player.clear(); return }
             player.load(file, pixels: Int(width * 2), animate: active, autoplay: active)
         }
         .onDisappear { player.clear() }

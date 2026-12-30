@@ -11,6 +11,8 @@ extension AgentState {
         if stage != .idle { snapshot = nil }
         flight.clear()
         expanded = false
+        presetMenuOpen = false
+        reloadPresets()
         issue = ""
         retry = false
         needsMicrophone = false
@@ -19,9 +21,9 @@ extension AgentState {
         pose = .waking
         guard profile != nil else { return }
         let job = beginSnapshot()
-        let opening = voice.start(onSpeech: { [router] in
+        let opening = voice.start(onSpeech: { [router, presets] in
             let snapshot = await job.value
-            if !job.isCancelled { await router?.prepare(snapshot: snapshot) }
+            if !job.isCancelled { await router?.prepare(snapshot: snapshot, presets: presets) }
         }) { [weak self] level, seconds in
             self?.rms = level
             self?.recordingSeconds = seconds

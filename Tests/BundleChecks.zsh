@@ -16,6 +16,8 @@ for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
     [[ -n "$value" && "$value" == "$(plutil -extract "$key" raw Packaging/App.plist)" ]]
 done
 otool -l "$bundle/Contents/Helpers/MeridianDashboard" | grep 'sectname __info_plist' >/dev/null
+cmp -s Packaging/Bloub-LICENSE.txt "$bundle/Contents/Resources/Bloub-LICENSE.txt"
+cmp -s Packaging/Router/presets.json "$bundle/Contents/Resources/Router/presets.json"
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"

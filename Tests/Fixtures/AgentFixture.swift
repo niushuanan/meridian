@@ -1,6 +1,14 @@
 import Foundation
+@testable import WorkbenchCore
 
 enum AgentFixture {
+    static func scopedPreset() throws -> RouterPreset {
+        let sample = #"""
+        {"id":"web-check","name":"检查网页","folderMatch":["acme-web"],"suffix":"检查网页的布局和交互。"}
+        """#
+        return try JSONDecoder().decode(RouterPreset.self, from: Data(sample.utf8))
+    }
+
     static func install(at home: URL) throws -> URL {
         let bin = home.appending(path: ".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -67,7 +75,7 @@ enum AgentFixture {
             assert prefix
             if role == "route" and "对话索引" in prefix or role == "polish" and "术语表" in prefix:
                 with open("prefixes","a") as out: print(json.dumps([role,sid,prefix],ensure_ascii=False),file=out)
-            sessions[sid] = dict(role=role, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
+            sessions[sid] = dict(role=role, prefix=prefix, values=dict(model="gemini-4-neon", thought_level="high", mode="plan"))
             answer(i, sessionId=sid, configOptions=options(sid))
         elif method == "session/set_config_option":
             assert p["configId"] in sessions[sid]["values"]
@@ -113,6 +121,22 @@ enum AgentFixture {
                 other = dict(rank=2, client="antigravity", action="send", conversationId="c1", confidence=.21,
                              reason="主题相似",evidenceTier="weak_guess",intentRisk="normal_edit")
                 chunk(sid, json.dumps(dict(candidates=[item,other], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
+            if role == "route" and text.endswith("匹配排班任务"):
+                prefix = sessions[sid]["prefix"]
+                options_json = json.loads(prefix.split("可用预设\n")[1].splitlines()[0])
+                assert [option["id"] for option in options_json] == ["weekly"]
+                assert options_json[0]["hint"] == "按周整理排班" and "可用预设" not in text
+                assert "只在发送时追加" not in prefix + text
+                if text.endswith("原音匹配排班任务"):
+                    assert p["prompt"][1]["mimeType"] == "audio/mp4"
+                items = [dict(rank=1,client="antigravity",action="send",conversationId="c2",topic="门店排班按周导出重构",
+                              confidence=.97, evidenceTier="explicit_target", intentRisk="read_or_discuss"),
+                         dict(rank=2,client="antigravity",action="new",projectId="p",confidence=.21,
+                              topic="  排班汇总导出页面表头在紧凑模式下的留白  "),
+                         dict(rank=3,client="antigravity",action="send",conversationId="c1",topic="跟进排班数据核对")]
+                chunk(sid, json.dumps(dict(candidates=items, recommendedPresetId="weekly")))
                 answer(prompts.pop(sid), stopReason="end_turn")
                 continue
             if role == "command" and text.endswith("same question"):

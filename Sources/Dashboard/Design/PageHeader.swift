@@ -55,17 +55,17 @@ struct PageHeader<Controls: View>: View {
             let inset: CGFloat = (page == .pipeline || page == .board) ? (compact ? 12 : 20) : 24
             HStack(spacing: compact ? 8 : 12) {
                 if collapsed {
-                    let pages = Page.allCases.map { SelectOption($0, $0.title, detail: model.badge(for: $0)) }
+                    let pages = Page.allCases.map { SelectOption($0, model.title(for: $0), detail: model.badge(for: $0)) }
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
                         .controlID("page-switcher")
                         .overlay {
-                            if page == .agent { FlightDestination(agent: model.agent, compact: true) }
+                            if page == .agent { ArrivalDestination(flight: model.agent.flight) }
                         }
                 } else {
                     if page == .accounts {
                         BrandSymbol(brand: .codex).frame(width: 18, height: 18).allowsHitTesting(false)
                     }
-                    Text(page.title).ui(14, .semibold).fixedSize().allowsHitTesting(false)
+                    Text(model.title(for: page)).ui(14, .semibold).fixedSize().allowsHitTesting(false)
                         .scrollTargetFrame("page-title")
                 }
                 controls(compact)

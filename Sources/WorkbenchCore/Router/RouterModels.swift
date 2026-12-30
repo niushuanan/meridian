@@ -7,7 +7,8 @@ package struct RouterCandidate: Equatable, Sendable {
     package internal(set) var lastUserQuestion, meridianTaskId: String
     package let updatedAt: Date
     package let title: String
-    package internal(set) var alias = ""
+    package var topic: String
+    package internal(set) var alias: String
     var summary: ConversationSummary?
 
     var key: String { client.rawValue + ":" + (isNew ? folderPath : conversationId) }
@@ -20,7 +21,7 @@ package struct RouterCandidate: Equatable, Sendable {
 
     package init(client: WorkClient, folderPath: String, projectId: String = "", conversationId: String = "",
                  lastUserQuestion: String = "", meridianTaskId: String = "", updatedAt: Date = .distantPast,
-                 title: String = "", alias: String = "") {
+                 title: String = "", alias: String = "", topic: String = "") {
         self.client = client
         self.folderPath = folderPath
         self.projectId = projectId
@@ -30,14 +31,28 @@ package struct RouterCandidate: Equatable, Sendable {
         self.updatedAt = updatedAt
         self.title = title
         self.alias = alias
+        self.topic = topic
     }
 
     package var folderName: String { (folderPath as NSString).lastPathComponent }
     package var isNew: Bool { conversationId.isEmpty }
     package var action: String { isNew ? "new" : "send" }
-    package var displayLabel: String {
-        let prefix = client.name + " / " + folderName
-        return isNew ? prefix + " / 新对话" : prefix + " - " + summaryText.prefix(64)
+    package var displayTopic: String {
+        if !topic.isEmpty { return topic }
+        if isNew { return "" }
+        if let summary { return String(summary.headline.prefix(14)) }
+        return title.isEmpty || title == folderName ? "继续当前对话" : String(title.prefix(14))
+    }
+
+    package var destination: String {
+        guard isNew else { return displayTopic }
+        return displayTopic.isEmpty ? "新对话" : "新对话 · " + displayTopic
+    }
+
+    package var displayLabel: String { client.name + " / " + folderName + " / " + destination }
+    package var preview: String {
+        let detail = isNew || fullSummary.isEmpty ? displayLabel : fullSummary
+        return lastUserQuestion.isEmpty || lastUserQuestion == detail ? detail : detail + "\n" + lastUserQuestion
     }
 
     // Only a local record supplies the actual path and binding used for delivery.

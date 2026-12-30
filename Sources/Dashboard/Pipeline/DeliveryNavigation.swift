@@ -6,6 +6,9 @@ extension DeliveryState {
     var filteredStage: Int? {
         guard tab == .factory, layout == 0 else { return nil }
         let matches = queue
+        if filter == .done || (filter == nil && matches.isEmpty && !completedToday.isEmpty) {
+            return WorkStage.allCases.firstIndex(of: .delivered)
+        }
         return WorkStage.allCases.firstIndex { stage in matches.contains { $0.latest.stage == stage } }
     }
 

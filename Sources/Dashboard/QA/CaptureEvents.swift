@@ -87,12 +87,12 @@ extension Capture {
         try await click(window, x: point.x, y: point.y)
     }
 
-    static func click(_ window: NSWindow, x: CGFloat, y: CGFloat) async throws {
+    static func click(_ window: NSWindow, x: CGFloat, y: CGFloat, count: Int = 1) async throws {
         func mouse(_ type: NSEvent.EventType) -> NSEvent {
             let location = NSPoint(x: x, y: window.frame.height - y)
             return NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                                     context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
         }
         NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
         NSApp.sendEvent(mouse(.leftMouseDown))
@@ -101,17 +101,23 @@ extension Capture {
 
     static func drag(_ window: NSWindow, chart: String, to fraction: CGFloat) async throws {
         guard let rect = frame(window, "scrub-" + chart) else { throw Problem("未找到图表 \(chart)") }
-        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
-            let location = CGPoint(x: rect.minX + rect.width * x, y: window.frame.height - rect.midY)
+        func point(_ x: CGFloat) -> CGPoint { CGPoint(x: rect.minX + rect.width * x, y: rect.midY) }
+        try await drag(window, from: point(0.25), to: point(fraction))
+    }
+
+    static func drag(_ window: NSWindow, from start: CGPoint, to end: CGPoint) async throws {
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            let location = CGPoint(x: point.x, y: window.frame.height - point.y)
             return NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
         try await focusForGesture(window)
-        NSApp.postEvent(event(.leftMouseUp, fraction), atStart: true)
-        NSApp.postEvent(event(.leftMouseDragged, fraction), atStart: true)
-        NSApp.postEvent(event(.leftMouseDragged, 0.46), atStart: true)
-        NSApp.sendEvent(event(.leftMouseDown, 0.25))
+        let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        NSApp.postEvent(event(.leftMouseUp, end), atStart: true)
+        NSApp.postEvent(event(.leftMouseDragged, end), atStart: true)
+        NSApp.postEvent(event(.leftMouseDragged, middle), atStart: true)
+        NSApp.sendEvent(event(.leftMouseDown, start))
         try await settle(window)
     }
 

@@ -27,11 +27,17 @@ import SwiftUI
                     try testVoice()
                     try await testQuotaRefresh(work)
                     try await testNavigation()
+                    try await testDispatchFilms(work)
+                    try await testWorkSprites(work)
                     try await Capture.agent(work)
+                    try await testPresetPicker(work)
                     try await testAgent(work)
                     try await testBoardInterface(captureTo: work)
                     try await testWindowChrome(output: work)
+                    try await checkInsetSegments(work)
                     try await testPipelineToolbar()
+                    try await testDeliveryKeys()
+                    try await testTitleAlignment()
                     exit(0)
                 }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -55,9 +61,11 @@ import SwiftUI
                     try testVoice()
                     try await testVisibility(work)
                     try await testNavigation()
+                    try await testPresetPicker(work)
                     try await testAgent(work)
                     try await testBoardInterface()
                     try await testWindowChrome()
+                    try await checkInsetSegments(nil)
                     try await testClicks()
                     try await testControls()
                     try await testRotations()
@@ -98,10 +106,9 @@ import SwiftUI
         let model = Scenes.make()
         let controller = DashboardWindow(model)
         let window = controller.window
-        let previous = NSWorkspace.shared.frontmostApplication
-        defer { if NSApp.isActive { previous?.activate() } }
         controller.show(activate: false)
-        try await Capture.focusForGesture(window)
+        window.makeKey()
+        Capture.isolatePointer(in: window)
         try await Capture.settle(window)
         try require(window.frame.size == DashboardWindow.standard && window.minSize == DashboardWindow.compact,
                     "Default \(window.frame) · host \(controller.host.frame) · minimum \(window.minSize)")

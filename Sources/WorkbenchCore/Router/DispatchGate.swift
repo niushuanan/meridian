@@ -33,6 +33,7 @@ package struct RoutePlan: Sendable {
     package let matched: Bool
     package var title = ""
     package var mode = "execute"
+    package var presetId: String?
     var uncertain = false
     package var candidates: [RouterCandidate] { choices.map(\.target) }
     func checked(against hints: [RouterCandidate]) -> Self {
