@@ -78,9 +78,10 @@ extension AgentState {
             if !event.isARepeat { send() }
             return true
         }
-        if stage == .listening || (stage == .composing && !editing && !locked) {
+        if stage == .idle || stage == .listening || (stage == .composing && !editing && !locked) {
             guard let text = event.characters, text.rangeOfCharacter(from: .controlCharacters) == nil,
-                  !text.isEmpty, !event.modifierFlags.contains(.function) else { return false }
+                  !text.isEmpty, !event.modifierFlags.contains(.function),
+                  stage != .idle || !text.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
             inputKeys.append(event)
             manual()
             return true

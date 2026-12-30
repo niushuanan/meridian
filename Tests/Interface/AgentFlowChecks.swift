@@ -17,6 +17,10 @@ extension InterfaceChecks {
         model.commands.close()
         try await Capture.click(panel, "agent-editor")
         try require(panel.acceptsKeys, "Click did not restore HUD keyboard input")
+        NSApp.sendEvent(key("k", code: 40, cmd: true, panel))
+        try require(model.commands.visible && !panel.acceptsKeys, "Command shortcut failed with the panel editor focused")
+        model.commands.close()
+        try await Capture.click(panel, "agent-editor")
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
         try require(!panel.acceptsKeys && !state.focusRequested && panel.firstResponder !== state.editor &&
                     state.prompt == draft && !state.sending, "Application switch did not pause the panel")

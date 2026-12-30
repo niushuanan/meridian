@@ -36,6 +36,10 @@ extension HarnessChecks {
             try require(!follow.title.isEmpty && follow.candidates.first == codex && follow.mode == "plan",
                         "未能定位点名的 Codex 线程或保留方案限定。")
             log("PASS 续问 · 已定位明确指定的 Codex 对话并选择计划模式")
+            let change = await router.route(more + "\n更正，直接修改代码。", snapshot: snapshot)
+            try require(!change.title.isEmpty && change.candidates.first == codex && change.mode == "execute",
+                        "修改后的指令仍沿用旧的执行建议。")
+            log("PASS 改写 · 在同一条 Codex 对话中按最终指令更新执行模式")
             if let wav {
                 let clip = try Data(contentsOf: URL(fileURLWithPath: wav))
                 let phrase = await router.polish("", wav: clip)

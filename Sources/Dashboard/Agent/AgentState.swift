@@ -185,8 +185,8 @@ import WorkbenchCore
         }
         stage = .composing
         pose = .readyToConfirm
-        focusRequested = focus
-        if focus { panel?.makeKey() }
+        focusRequested = focus && panel?.acceptsKeys != false
+        if focusRequested { panel?.makeKey() }
         if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
         else if locating == nil { routeBusy = false }
     }
@@ -262,8 +262,7 @@ import WorkbenchCore
         preview = ""
         prompt = ""
         issue = ""
-        title = ""
-        mode = "execute"
+        clearSuggestion()
         attachments = []
         candidates = []
         selected = 0

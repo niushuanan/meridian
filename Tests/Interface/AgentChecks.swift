@@ -36,6 +36,12 @@ extension InterfaceChecks {
         press("\u{1B}", 53)
         try require(state.recorder.binding.label == "⌥ Space" && !state.recorder.recording, "Cancel changed the binding")
 
+        press("b", 11)
+        try await Capture.settle(window)
+        try require(state.prompt == "b" && state.stage == .composing && !state.floating,
+                    "Typing on the idle page did not open the draft directly")
+        state.reset()
+        try await Capture.settle(window)
         try await Capture.click(window, "agent-hero")
         try require(state.stage == .listening && !state.floating, "Page opened the desktop HUD")
         press("A", 0)

@@ -53,7 +53,15 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
         window.setContentSize(size)
         window.center()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown]) { [weak self] event in
-            guard let self, event.window === window else { return event }
+            guard let self else { return event }
+            if let panel = model.agent.panel, event.window === panel, event.type == .keyDown,
+               event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+               event.charactersIgnoringModifiers == "k", window.isVisible && !window.isMiniaturized {
+                model.showCommands()
+                window.makeKey()
+                return nil
+            }
+            guard event.window === window else { return event }
             if model.agent.recorder.consume(event) { return nil }
             if event.type == .flagsChanged { return event }
             if event.type == .leftMouseDown {

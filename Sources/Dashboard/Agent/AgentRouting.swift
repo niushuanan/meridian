@@ -63,8 +63,8 @@ extension AgentState {
                 guard case .edit = input, router != nil,
                       text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else { return }
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                guard !pinned, !expanded, prompt == text else { return }
-                routeBusy = true
+                guard !pinned, prompt == text else { return }
+                routeBusy = !expanded
                 wav = nil
             }
             guard let router else {

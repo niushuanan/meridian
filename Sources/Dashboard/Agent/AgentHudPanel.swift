@@ -78,6 +78,7 @@ import SwiftUI
 
     func pause() {
         acceptsKeys = false
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         state.focusRequested = false
         state.inputKeys.removeAll()
         state.expanded = false
@@ -93,7 +94,7 @@ import SwiftUI
             let handled = MainActor.assumeIsolated {
                 let panel = Unmanaged<AgentHudPanel>.fromOpaque(ref!).takeUnretainedValue()
                 if type != .keyDown {
-                    if let tap = panel.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    if panel.acceptsKeys, let tap = panel.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                     return false
                 }
                 guard panel.acceptsKeys, !panel.isKeyWindow, !panel.state.held, let key = NSEvent(cgEvent: event) else { return false }
@@ -109,9 +110,10 @@ import SwiftUI
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+        if !acceptsKeys, event.type == .leftMouseDown || event.type == .rightMouseDown {
             acceptsKeys = true
-            if tap == nil && state.profile != nil { watchKeys() }
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            else if state.profile != nil { watchKeys() }
         }
         if event.type == .keyDown, acceptsKeys {
             if state.shortcut(event) { return }
