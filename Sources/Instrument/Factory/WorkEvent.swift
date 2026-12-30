@@ -27,7 +27,7 @@ package enum WorkState: String, Codable, Sendable, CaseIterable {
 }
 
 package enum WorkStage: String, Codable, Sendable, CaseIterable {
-    case code, check, deploy, verify, ok, tokyo, ci, other
+    case code, check, deploy, verify, ok, tokyo, ci, delivered, other
 
     private var details: (number: String, label: String, hint: String, alias: String?, progress: Int) {
         switch self {
@@ -38,6 +38,7 @@ package enum WorkStage: String, Codable, Sendable, CaseIterable {
         case .ok: ("05", "确认拍板", "等你确认", nil, 80)
         case .tokyo: ("06", "送审预检", "东京 5 项", "东京预检", 90)
         case .ci: ("07", "合入交付", "串行合入与发布", "ci合入", 95)
+        case .delivered: ("08", "已交付", "今日已收工", "已收工", 100)
         case .other: ("外轨", "外轨", "汇报与日常事务", nil, 15)
         }
     }
@@ -56,7 +57,7 @@ package enum WorkStage: String, Codable, Sendable, CaseIterable {
 
     // Older rows without a stored stage share the step vocabulary, not the writer's transition rules.
     package static func infer(step: String, state: WorkState?, previous: Self? = nil) -> Self {
-        if let exact = Self(input: step), exact != .other { return exact }
+        if let exact = Self(input: step), exact != .other, exact != .delivered { return exact }
         let text = step.filter { !$0.isWhitespace }.lowercased()
         if state == .needsYou && (text.contains("确认合入") || text.contains("验收拍板")) { return .ok }
         if text.contains("东京预检") || text.contains("送审预检") { return .tokyo }
@@ -137,10 +138,14 @@ extension WorkEvent: DecodableWithConfiguration {
         state = try row.decode(WorkState.self, forKey: .state)
         step = try row.decode(String.self, forKey: .step)
         let prior = previous?.taskID == taskID ? previous?.stage : nil
-        stage = try row.decodeIfPresent(WorkStage.self, forKey: .stage) ?? WorkStage.infer(step: step, state: state, previous: prior)
+        if state == .done { stage = .delivered }
+        else {
+            stage = try row.decodeIfPresent(WorkStage.self, forKey: .stage)
+                ?? WorkStage.infer(step: step, state: state, previous: prior)
+        }
         outcome = try row.decode(StepOutcome.self, forKey: .outcome)
         let recorded = try row.decode(Int.self, forKey: .progress)
-        progress = recorded == 0 && state != .done ? stage.defaultProgress : recorded
+        progress = state == .done || recorded == 0 ? stage.defaultProgress : recorded
         note = try row.decode(String.self, forKey: .note)
         ask = try row.decode(String.self, forKey: .ask)
         deliverable = try row.decode(String.self, forKey: .deliverable)
@@ -168,6 +173,7 @@ package struct WorkUpdate: Sendable {
     package init(currentDirectory: URL? = nil) { self.currentDirectory = currentDirectory }
 
     private func resolvedStage(after previous: WorkStage?, state: WorkState) -> WorkStage {
+        if state == .done { return .delivered }
         if stage == .other { return .other }
         let next = stage ?? WorkStage.infer(step: step ?? "", state: state, previous: previous)
         if state == .needsYou { return next == .other ? .other : .ok }
@@ -195,6 +201,7 @@ package struct WorkUpdate: Sendable {
                                 title: conversationTitle ?? old?.source.title ?? "")
         let name = WorkTitle.preferred(rawTitle, conversationTitle: source.title, previous: last?.title)
         let state = state ?? (ask == nil ? last?.state ?? .working : .needsYou)
+        if stage == .delivered && state != .done { throw Problem("请用 work done 收工，任务会自动归入 08 已交付。") }
         let stage = resolvedStage(after: last?.stage, state: state)
         let switched = workspace != nil && workspace != last?.workspace
         let newBranch = switched && !checkout.branch.isEmpty ? checkout.branch : nil

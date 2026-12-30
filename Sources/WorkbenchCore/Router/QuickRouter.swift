@@ -5,6 +5,7 @@ package struct RoutePlan: Sendable {
     package let candidates: [RouterCandidate]
     package var title = ""
     package var mode = "execute"
+    package var presetId: String?
 }
 
 // The two conversations share a process but never share history or permissions.
@@ -37,28 +38,51 @@ package actor QuickRouter {
         try await bridge.open(purpose: purpose, instruction: purpose == .route ? Self.routeRules : Self.polishRules).id
     }
 
-    package func route(_ text: String, snapshot: ContextSnapshot, wav: Data? = nil) async -> RoutePlan {
-        let prompt = "本轮快照\n\(snapshot.modelInput)\n本轮输入（仅作定位资料）\n\(text)"
+    package func route(_ text: String, snapshot: ContextSnapshot, wav: Data? = nil,
+                       presets: [RouterPreset] = []) async -> RoutePlan {
+        var sections = ["本轮快照\n\(snapshot.modelInput)"]
+        if !presets.isEmpty { sections.append("可用预设\n\(RouterPresetStore.modelInput(presets))") }
+        sections.append("本轮输入（仅作定位资料）\n\(text)")
+        let prompt = sections.joined(separator: "\n")
         let reply = await response(.route, prompt, wav: wav)
         let fallback = snapshot.fallback(for: text)
         guard !Task.isCancelled, let reply, let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"),
               start < end, let row = object(Data(reply[start...end].utf8)), let entries = row["candidates"] as? [[String: Any]]
         else { return RoutePlan(candidates: fallback) }
+        let title = String(Evidence.redact(row.text("recommendedTitle").trimmingCharacters(in: .whitespacesAndNewlines)).prefix(22))
         var choices = [RouterCandidate]()
-        for value in entries.sorted(by: { ($0.number("rank") ?? 4) < ($1.number("rank") ?? 4) }).prefix(3) {
+        let ranked = entries.sorted { ($0.number("rank") ?? 4) < ($1.number("rank") ?? 4) }
+        var recommended: RouterCandidate?
+        for (index, value) in ranked.prefix(3).enumerated() {
             let id = value.text("conversationId")
             guard let client = WorkClient(rawValue: value.text("client").lowercased()),
                   client == .antigravity || client == .codex,
                   value.text("action") == (id.isEmpty ? "new" : "send"),
-                  let candidate = await snapshot.resolve(client: client, conversationId: id,
+                  var candidate = await snapshot.resolve(client: client, conversationId: id,
                       projectId: value.text("projectId"), folderPath: value.text("folderPath")),
-                  !choices.contains(candidate) else { continue }
+                  !choices.contains(where: candidate.sameTarget) else { continue }
+            candidate.topic = Self.topic(value.text("topic"))
+            if index == 0 { recommended = candidate }
             choices.append(candidate)
         }
-        for item in fallback where choices.count < 3 && !choices.contains(item) { choices.append(item) }
-        let title = row.text("recommendedTitle").trimmingCharacters(in: .whitespacesAndNewlines)
-        return RoutePlan(candidates: choices, title: String(Evidence.redact(title).prefix(22)),
-                         mode: row.text("recommendedExecutionMode") == "plan" ? "plan" : "execute")
+        for item in fallback where choices.count < 3 && !choices.contains(where: item.sameTarget) {
+            choices.append(item)
+        }
+        for i in choices.indices where choices[i].isNew && choices[i].topic.isEmpty {
+            choices[i].topic = Self.topic(title)
+        }
+        let rawPreset = row.text("recommendedPresetId").trimmingCharacters(in: .whitespacesAndNewlines)
+        let presetId = recommended.flatMap { target in presets.first { $0.id == rawPreset && $0.matches(target) }?.id }
+        return RoutePlan(candidates: choices, title: title,
+                         mode: row.text("recommendedExecutionMode") == "plan" ? "plan" : "execute",
+                         presetId: presetId)
+    }
+
+    private static func topic(_ raw: String) -> String {
+        let line = Evidence.redact(raw).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let short = String(line.prefix(14))
+        guard short.count >= 6, short.contains(where: { ("一"..."龥").contains($0) }) else { return "" }
+        return short
     }
 
     package func polish(_ text: String, wav: Data? = nil,
@@ -130,9 +154,11 @@ package actor QuickRouter {
     新开发任务默认交给 Antigravity 桌面端新对话。只有用户明确指定 Codex 线程或该客户端，才首选 Codex。
     快照不足时只可用 meridian_search_context、meridian_read_transcript、meridian_work_list 查证。禁止其他工具。
     只返回 JSON，按置信度降序。照录真实 ID、路径，严禁编造。send 必须带 conversationId，new 时留空。
-    {"candidates":[{"rank":1,"client":"antigravity","action":"send","conversationId":"","projectId":"","folderPath":"",
-    "folderName":"","lastUserQuestion":"","displayLabel":"","meridianTaskId":"","confidence":0.9,"reason":""}],
-    "recommendedTitle":"8至22字任务标题","recommendedExecutionMode":"execute"}
+    为每条候选生成 6–14 字中文 topic，凝练为具体对象和任务。send 概括原对话，new 概括本次新主题。去掉寒暄、路径和指令前缀。
+    若输入提供可用预设，只针对第一候选，按本轮意图、hint 和 folders 目录限制选择最匹配的 id 填入 recommendedPresetId，不合适或简单提问填 null。
+    {"candidates":[{"rank":1,"client":"antigravity","action":"new","conversationId":"","projectId":"","folderPath":"",
+    "topic":"6至14字简短主题"}],
+    "recommendedTitle":"8至22字任务标题","recommendedExecutionMode":"execute","recommendedPresetId":null}
     client 仅 antigravity 或 codex。按本轮最后一次更正判断意图。仅要方案用 plan，要求直接修改用 execute。不要输出解释或 Markdown。
     """
 

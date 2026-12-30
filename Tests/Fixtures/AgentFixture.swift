@@ -1,6 +1,14 @@
 import Foundation
+@testable import WorkbenchCore
 
 enum AgentFixture {
+    static func scopedPreset() throws -> RouterPreset {
+        let sample = #"""
+        {"id":"web-check","name":"检查网页","folderMatch":["acme-web"],"suffix":"检查网页的布局和交互。"}
+        """#
+        return try JSONDecoder().decode(RouterPreset.self, from: Data(sample.utf8))
+    }
+
     static func install(at home: URL) throws -> URL {
         let bin = home.appending(path: ".local/bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
@@ -83,6 +91,16 @@ enum AgentFixture {
                 with open("routes","a") as out: print(text.splitlines()[-1], file=out)
                 item = dict(rank=1, client="antigravity", action="send", conversationId="c2")
                 chunk(sid, json.dumps(dict(candidates=[item], recommendedTitle="直接修改", recommendedExecutionMode="execute")))
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
+            if role == "route" and text.endswith("匹配排班任务"):
+                options_json = json.loads(text.split("可用预设\n")[1].splitlines()[0])
+                assert [p["id"] for p in options_json] == ["weekly"]
+                assert options_json[0]["hint"] == "按周整理排班" and "只在发送时追加" not in text
+                items = [dict(rank=1,client="antigravity",action="send",conversationId="c2",topic="门店排班按周导出重构"),
+                         dict(rank=2,client="antigravity",action="new",projectId="p",topic="  排班汇总导出页面表头在紧凑模式下的留白  "),
+                         dict(rank=3,client="antigravity",action="send",conversationId="c1",topic="跟进排班数据核对")]
+                chunk(sid, json.dumps(dict(candidates=items, recommendedPresetId="weekly")))
                 answer(prompts.pop(sid), stopReason="end_turn")
                 continue
             if role == "command" and text.endswith("same question"):

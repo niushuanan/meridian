@@ -9,7 +9,7 @@ struct FactoryOverview: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let tasks = state.queue
+        let tasks = state.overviewItems
         let stats = FactoryStats(state.items, now: state.now)
         let board = state.layout == 0
         VStack(alignment: .leading, spacing: board ? 6 : 17) {
@@ -18,7 +18,7 @@ struct FactoryOverview: View {
                 if board { PaceLine(stats: stats) }
                 else { FactoryHeading(title: state.layout == 1 ? "项目车间" : "任务状态") }
                 Spacer(minLength: 0)
-                InsetSeg(items: ["7 环节", "项目车间", "按状态"], selected: $state.layout, compact: compact)
+                InsetSeg(items: ["8 环节", "项目车间", "按状态"], selected: $state.layout, compact: compact)
             }.frame(height: board ? 36 : 28).padding(.horizontal, board ? 8 : 0)
             if tasks.isEmpty {
                 if state.filter != nil {
@@ -149,7 +149,7 @@ private struct Workshop: View {
             HStack(spacing: 8) {
                 Text(name).ui(14, .semibold).lineLimit(1).help(name)
                 Spacer(minLength: 2)
-                if let top = items.first { WorkBadge(state: top.state) }
+                if let top = items.first { WorkStamp(state: state, item: top) }
             }
             HStack(spacing: 8) {
                 if working.isEmpty, let newest {
@@ -194,12 +194,16 @@ private struct FactoryJob: View {
     @State private var hover = false
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if detailed {
+                HStack {
+                    Text(item.project).ui(11.5, .medium, Theme.ink2).lineLimit(1)
+                    Spacer(minLength: 2)
+                    WorkStamp(state: state, item: item)
+                }
+            }
             HStack(spacing: 5) {
                 Button { state.selected = item.id } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        if detailed {
-                            Text(item.project + " · " + item.state.label).ui(11, .medium, item.state.ink)
-                        }
                         Text(item.title).ui(12.5, .medium, hover ? Theme.ink : Theme.ink2)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true).help(item.title)
                     }.frame(maxWidth: .infinity, minHeight: 27, alignment: .leading).contentShape(Rectangle())

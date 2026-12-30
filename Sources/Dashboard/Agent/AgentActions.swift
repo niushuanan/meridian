@@ -5,6 +5,7 @@ import WorkbenchCore
 extension AgentState {
     func showCandidates() {
         guard !locked, !routeBusy, stage == .composing else { return }
+        presetMenuOpen = false
         if candidates.isEmpty {
             snapshot = nil
             locate(prompt, prompt.isEmpty ? .snapshot : .request(nil))
@@ -15,6 +16,29 @@ extension AgentState {
         if expanded { panel?.makeKey() }
     }
 
+    func togglePresets() {
+        guard !locked, stage == .composing else { return }
+        expanded = false
+        highlighted = nil
+        if !presetMenuOpen { reloadPresets() }
+        presetMenuOpen.toggle()
+        if presetMenuOpen { panel?.makeKey() }
+    }
+
+    func selectPreset(_ id: String?) {
+        guard !locked else { return }
+        selectedPresetID = id
+        presetPinned = true
+        presetMenuOpen = false
+        pose = .bubblePop(.prompt)
+    }
+
+    func openPresetsFile() {
+        guard let file = presetStore.file else { return }
+        presetMenuOpen = false
+        if !NSWorkspace.shared.open(file) { presetIssue = "无法打开 presets.json" }
+    }
+
     func select(_ index: Int) {
         guard !locked, candidates.indices.contains(index) else { return }
         stopLocating()
@@ -23,7 +47,9 @@ extension AgentState {
         retry = false
         issue = ""
         expanded = false
+        presetMenuOpen = false
         highlighted = nil
+        reconcilePreset()
         pose = .bubblePop(.route)
     }
 
@@ -49,7 +75,8 @@ extension AgentState {
             return true
         }
         if event.keyCode == 53 {
-            if expanded { expanded = false; highlighted = nil }
+            if presetMenuOpen { presetMenuOpen = false }
+            else if expanded { expanded = false; highlighted = nil }
             else if stage != .idle { dismiss() }
             else { return false }
             return true
@@ -61,6 +88,10 @@ extension AgentState {
         if event.keyCode == 48, stage == .composing {
             showCandidates()
             return true
+        }
+        if presetMenuOpen {
+            presetMenuOpen = false
+            if event.keyCode == 36 || event.keyCode == 76 { return true }
         }
         if expanded {
             let current = highlighted ?? selected
@@ -90,16 +121,17 @@ extension AgentState {
     }
 
     func send() {
-        guard canSend, let target, !expanded, editor?.hasMarkedText() != true else { return }
+        guard canSend, let target, !expanded, !presetMenuOpen, editor?.hasMarkedText() != true else { return }
         guard let dispatcher else { issue = "预览中不会发送。"; return }
         if !floating { flight.previousCount = flight.activeCount() }
         sending = true
         issue = ""
         retry = false
+        let chosenPreset = activePreset
         shipment = Task {
             do {
                 let receipt = try await dispatcher.send(target, prompt: prompt, attachments: attachments,
-                                                        title: title, mode: mode, pending: pending)
+                                                        title: title, mode: mode, preset: chosenPreset, pending: pending)
                 guard !Task.isCancelled else { return }
                 delivered(receipt)
             } catch {
@@ -119,17 +151,10 @@ extension AgentState {
         pending = nil
         stage = .dispatched
         panel?.pause()
-        let showReceipt = floating && (receipt.queued || receipt.taskID.isEmpty)
-        pose = showReceipt ? .bubblePop(.prompt) : .dispatching
-        let delay = flight.launch(receipt, floating: floating)
-        closing = Task {
-            do {
-                if showReceipt {
-                    try await Task.sleep(for: .milliseconds(2900))
-                    pose = .dispatching
-                }
-                try await Task.sleep(for: delay)
-            } catch { return }
+        panel?.ignoresMouseEvents = true
+        pose = .dispatching
+        flight.launch(receipt, hud: panel) { [weak self] in
+            guard let self else { return }
             if floating { dismiss() } else { reset() }
         }
     }

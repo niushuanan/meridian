@@ -1,13 +1,29 @@
 import SwiftUI
 
+enum SpriteGlaze: Int, CaseIterable {
+    case cobalt = 0x647BEE, amber = 0xE89B2D, coral = 0xDF5E5E, mist = 0x8E99AD, sage = 0x3FA06F
+    case mint = 0x18B9A4, orange = 0xF27D3B
+
+    var ink: CGColor {
+        CGColor(srgbRed: Double(rawValue >> 16) / 255, green: Double((rawValue >> 8) & 255) / 255,
+                blue: Double(rawValue & 255) / 255, alpha: 1)
+    }
+}
+
 @MainActor enum SpriteRenderer {
     static let extent = 3.05
     static let bodyWidth = 2.16
-    // Crop only the transparent margin on the two shared tiles, keeping the hero sharp at 2×.
+    // The hero and miniatures share the same outline, highlights and eye projection.
     private static let tile = CGRect(x: -1.18, y: -1.18, width: 2.36, height: 2.36)
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let hero = bake(mini: false)
     private static let icon = bake(mini: true)
+    private static let amber = bake(mini: true, glaze: .amber)
+    private static let coral = bake(mini: true, glaze: .coral)
+    private static let mist = bake(mini: true, glaze: .mist)
+    private static let sage = bake(mini: true, glaze: .sage)
+    private static let mint = bake(mini: true, glaze: .mint)
+    private static let orange = bake(mini: true, glaze: .orange)
     static let restIcon = still(saturation: 1)
     static let mutedIcon = still(saturation: 0.88)
     private static let highlight = gradient([0, 0.58, 1], [white(0.98), white(0.651), white(0)])
@@ -42,7 +58,7 @@ import SwiftUI
         return Image(nsImage: image)
     }
 
-    private static func bake(mini: Bool) -> Image {
+    private static func bake(mini: Bool, glaze: SpriteGlaze = .cobalt) -> Image {
         let side = mini ? 64 : 384
         let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                           space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -50,7 +66,7 @@ import SwiftUI
         c.translateBy(x: CGFloat(side) / 2, y: CGFloat(side) / 2)
         c.scaleBy(x: unit, y: unit)
         c.addPath(CloudGeometry.outline)
-        c.setFillColor(color(0.3922, 0.4824, 0.9333, 1))
+        c.setFillColor(glaze.ink)
         c.fillPath()
         c.setLineJoin(.round)
         c.addPath(CloudGeometry.outline)
@@ -107,6 +123,41 @@ import SwiftUI
                            with: .radialGradient(bounce, center: center, startRadius: 0, endRadius: 0.85))
             }
         }
+        eyes(&c, pose, size)
+    }
+
+    private static func miniature(_ glaze: SpriteGlaze) -> Image {
+        switch glaze {
+        case .cobalt: icon
+        case .amber: amber
+        case .coral: coral
+        case .mist: mist
+        case .sage: sage
+        case .mint: mint
+        case .orange: orange
+        }
+    }
+
+    // A miniature has its own margin for motion. A planted foot needs just the vertical scale.
+    static func mini(_ context: GraphicsContext, pose: SpritePose, glaze: SpriteGlaze, size: Double,
+                     from: SpriteGlaze? = nil, mix: Double = 1) {
+        var c = context
+        let width = pose.scale * (1 + pose.squash), height = pose.scale / (1 + pose.squash)
+        c.translateBy(x: pose.x, y: pose.y + 0.926 * (1 - height) * pose.ground)
+        c.rotate(by: .degrees(pose.turn))
+        c.scaleBy(x: width, y: height)
+        if let from, mix < 1 {
+            c.draw(miniature(from), in: tile)
+            var cover = c
+            cover.opacity *= mix
+            cover.draw(miniature(glaze), in: tile)
+        } else {
+            c.draw(miniature(glaze), in: tile)
+        }
+        eyes(&c, pose, size)
+    }
+
+    private static func eyes(_ c: inout GraphicsContext, _ pose: SpritePose, _ size: Double) {
         let eyes = SpriteFace.eyes(pose, size: size)
         let path = CGMutablePath()
         eyes.left.append(to: path)

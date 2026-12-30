@@ -59,7 +59,7 @@ struct PageHeader<Controls: View>: View {
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
                         .controlID("page-switcher")
                         .overlay {
-                            if page == .agent { FlightDestination(agent: model.agent, compact: true) }
+                            if page == .agent { ArrivalDestination(flight: model.agent.flight) }
                         }
                 } else {
                     if page == .accounts {

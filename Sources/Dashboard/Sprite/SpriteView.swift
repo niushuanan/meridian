@@ -31,7 +31,7 @@ private struct SpriteSurface: View {
 
     var body: some View {
         if input.visible, input.poster == nil, !reduced, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let resting = input.phase == .idle && !input.hovered && input.pointer == nil
+            let resting = input.phase == .dispatching || (input.phase == .idle && !input.hovered && input.pointer == nil)
             TimelineView(.animation(minimumInterval: resting ? 1.0 / 30 : nil)) { _ in
                 let now = CACurrentMediaTime()
                 SpriteDrawing(size: input.size, pose: motion.frame(input, at: now), time: now)

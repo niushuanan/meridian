@@ -68,7 +68,9 @@ extension Core {
         equal(try ledger.append(entry).progress, 95)
         entry.rework = false
         entry.state = .done
-        equal(try ledger.append(entry, closing: true).progress, 100)
+        let delivered = try ledger.append(entry, closing: true)
+        equal(delivered.stage, .delivered)
+        equal(delivered.progress, 100)
 
         var explicit = WorkUpdate()
         explicit.id = "manual"

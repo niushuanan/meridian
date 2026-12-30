@@ -14,7 +14,7 @@ struct DecisionDrawer: View {
                 Text(item.project).ui(13.5, .semibold).lineLimit(1)
                 Spacer(minLength: 2)
                 StageCaption(stage: item.latest.stage)
-                WorkBadge(state: item.state)
+                WorkStamp(state: state, item: item)
                 ActionButton("", icon: "xmark") { state.selected = nil }.controlLabel("关闭任务详情")
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
                 .background { WindowHandle() }.ruled()
@@ -83,8 +83,7 @@ struct DecisionDrawer: View {
                     Text(step.mark).ui(12.5, .bold, step.tone)
                     if step.outcome == .rejected { Text("打回").ui(11.5, .medium, Theme.failed) }
                     Spacer()
-                    let end = state.tab == .digest ? min(state.now, state.summaryWindow.end) : state.now
-                    Text(FactoryStyle.elapsed(step.seconds(at: end))).ui(11.5, .regular, Theme.muted)
+                    Text(step.stamp(at: state.elapsedThrough)).ui(11.5, .regular, Theme.muted)
                 }
                 Text(step.note).ui(12, .regular, Theme.control).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)

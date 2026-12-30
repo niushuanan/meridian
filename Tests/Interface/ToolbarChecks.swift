@@ -125,7 +125,8 @@ extension InterfaceChecks {
             }
             try await Capture.click(window, "focus-done")
             try require(state.tab == .factory && state.queue.count == 2 &&
-                        state.queue.allSatisfy { $0.state == .done }, "Today filter includes old deliveries")
+                        state.stageFocus == WorkStage.allCases.firstIndex(of: .delivered) &&
+                        state.queue.allSatisfy { $0.state == .done && $0.latest.stage == .delivered }, "Today filter includes old deliveries")
             try await Capture.click(window, "focus-done")
             print("PASS Toolbar · \(Int(size.width))×\(Int(size.height)) · four tabs and three filters · 44pt")
         }

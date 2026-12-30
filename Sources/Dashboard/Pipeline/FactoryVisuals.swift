@@ -33,6 +33,13 @@ extension WorkState {
     }
 }
 
+extension WorkItem {
+    func stamp(at now: Date) -> String {
+        if state == .done { return elapsed >= 1 ? FactoryStyle.elapsed(elapsed) : Display.date(latest.date, "HH:mm") }
+        return FactoryStyle.elapsed(visits.last?.seconds(at: now) ?? 0)
+    }
+}
+
 enum FactoryStyle {
     static let motion = Animation.spring(duration: 0.32, bounce: 0.08)
     static let amberEdge = Color(nsColor: NSColor(rgb: 0xE6CFAF))
@@ -61,14 +68,6 @@ struct StageCaption: View {
     var body: some View {
         Text(stage == .other ? stage.label : stage.number + " " + stage.label)
             .ui(11.5, .medium, Theme.muted).fixedSize()
-    }
-}
-
-struct WorkBadge: View {
-    let state: WorkState
-    var body: some View {
-        Text(state.label).ui(11.5, .medium, state.ink).fixedSize()
-            .padding(.horizontal, 7).frame(height: 21).insetWell(radius: 6, color: state.wash)
     }
 }
 
@@ -189,20 +188,28 @@ struct WorkMeter: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         HStack(spacing: 9) {
-            HStack(spacing: 2) {
-                ForEach(0..<5, id: \.self) { segment in
-                    GeometryReader { bounds in
-                        let fraction = min(1, max(0, Double(event.progress - segment * 20) / 20))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.segTrack)
-                            Capsule().fill(event.state.ink).frame(width: bounds.size.width * fraction)
-                        }
-                    }
-                }
-            }.frame(height: 4.5)
-            Text("\(event.progress)%").ui(11.5, .medium, Theme.control)
+            if event.state == .done {
+                Capsule().fill(Theme.done).frame(height: 4.5)
+            } else {
+                segments
+            }
+            Text("\(event.progress)%").ui(11.5, .medium, event.state == .done ? event.state.ink : Theme.control)
                 .contentTransition(reduced ? .identity : .numericText()).fixedSize()
         }.animation(reduced ? nil : .easeInOut(duration: 0.36), value: event.progress)
+    }
+
+    private var segments: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<5, id: \.self) { segment in
+                GeometryReader { bounds in
+                    let fraction = min(1, max(0, Double(event.progress - segment * 20) / 20))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.segTrack)
+                        Capsule().fill(event.state.ink).frame(width: bounds.size.width * fraction)
+                    }
+                }
+            }
+        }.frame(height: 4.5)
     }
 }
 

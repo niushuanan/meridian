@@ -152,7 +152,7 @@ extension InterfaceChecks {
         try require(!model.shortcut(key("\u{f703}", code: 124, cmd: false, window)), "Workshop consumed an arrow")
         try await Capture.click(window, "focus-needs_you")
         try require(state.layout == 1 && state.filter == .needsYou, "Workshop lost its filter")
-        try await Capture.click(window, "7 环节")
+        try await Capture.click(window, "8 环节")
         try await Capture.settle(window)
         guard let restored = Capture.frame(window, "column-ok"), let card = Capture.frame(window, "stage-work-0") else {
             throw Problem("Filtered decision was offscreen after returning from the workshop")
@@ -169,12 +169,15 @@ extension InterfaceChecks {
         model.handle(Message.destination(URL(string: "meridian://digest?period=week&offset=-1&project=limix-wt-ui")!)!)
         try require(state.summaryWindow.granularity == .week && state.offset == -1 && state.project == "Limix",
                     "Weekly summary link")
+        try require(state.elapsedThrough == state.summaryWindow.end && state.elapsedThrough < state.now,
+                    "上周的任务耗时没有停在周末")
         for hours in [1, 3, 6, 12, 24] {
             let url = URL(string: "meridian://digest?hours=\(hours)&project=Limix")!
             model.handle(Message.destination(url)!)
             let summary = state.summaryWindow
             try require(state.tab == .digest && summary.rollingHours == hours && summary.end == state.now &&
                         summary.end.timeIntervalSince(summary.start) == Double(hours * 3600) &&
+                        state.elapsedThrough == state.now &&
                         state.offset == 0 && state.project == "Limix", "Rolling summary link \(hours)h")
         }
         model.handle(PanelAction.task("work-4").message!)

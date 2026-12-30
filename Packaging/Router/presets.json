@@ -1,0 +1,32 @@
+[
+  {
+    "id": "standard-dev",
+    "name": "规范软件开发流程",
+    "icon": "workflow",
+    "summary": "UI/UX 先行 · 独立复审 · 实测验收 · 规范合入",
+    "routingHint": "当用户希望按完整工程流程交付功能、改进体验或修复问题时选用。",
+    "folderMatch": [],
+    "suffix": "请按项目的开发流程完成这项任务。\n\n1. 明确用户要完成的操作和验收标准。涉及界面时先给出 UI/UX 设计，确认后再开发。\n2. 实现功能并做自检，安排独立复审，修复确认的问题。\n3. 在测试环境按用户的实际操作路径验收，记录结果和必要的截图。\n4. 汇报变更和影响，获准后按项目规范提交评审，等检查通过再合入。"
+  },
+  {
+    "id": "ui-ux-first",
+    "name": "先出 UI/UX 设计图",
+    "icon": "design",
+    "summary": "先用 Google Flow 生成有逻辑、高级感的 UI/UX 设计图",
+    "routingHint": "当用户要求先设计界面、先出前端 UI/UX 视觉图、暂不直接写代码时选用，适用于所有目录。",
+    "folderMatch": [],
+    "preferredClient": "antigravity",
+    "suffix": "先用 Google Flow 对可能出现的前端图生成精致的 UI、UX 图吧。要求产出的顺序、思路要有逻辑，符合整体产品风格。高级感满满。"
+  },
+  {
+    "id": "turbo-direct",
+    "name": "狂暴直干",
+    "icon": "turbo",
+    "summary": "跳过出图直奔开发 · Codex 狂暴模式完成大部分工作",
+    "routingHint": "适用于桌面全部文件夹。当用户要跳过出图直接开发、强调最快速度或点名 Codex Fast+Persistent 狂暴推进时选用；可直发 Codex 或发给 Antigravity 转派 Codex。",
+    "folderMatch": [],
+    "suffix": "Fast+persistent 模式。Codex 完成大部分工作。",
+    "codexSpeedTier": "fast",
+    "codexPersistent": true
+  }
+]

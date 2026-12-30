@@ -3,7 +3,7 @@ import CoreGraphics
 
 private struct SpriteEye {
     var width = 0.216, height = 0.453
-    var bend = 0.0, dy = 0.0, oval = 0.0
+    var bend = 0.0, dy = 0.0, oval = 0.0, tilt = 0.0
 
     init(_ pose: SpritePose, side: Double, gain: Double) {
         func blend(_ fraction: Double, _ w: Double, _ h: Double, _ rise: Double, _ shift: Double, _ round: Double) {
@@ -16,6 +16,11 @@ private struct SpriteEye {
         if side < 0 { blend(pose.curious, 0.366, 0.510, 0, 0, 0.66) }
         else { blend(pose.curious, 0.195, 0.245, 0, -0.055, 0.78) }
         blend(pose.surprise, 0.422, 0.422, 0, 0.04, 1)
+        blend(pose.focus, 0.245, 0.218, 0, 0.005, 0.84)
+        if side < 0 {
+            blend(pose.unsure, 0.397, 0.142, 0, -0.109, 0)
+            tilt = -18 * pose.unsure
+        } else { blend(pose.unsure, 0.244, 0.382, 0, 0.058, 0.25) }
         blend(pose.drowsy, 0.420, 0.144, -0.050, 0.115, 0)
         // Keep the eyes upright through a small smile, then curl them as the lids close.
         let arch = min(1, 0.4 * pose.smile + 0.65 * SpriteClips.ease(pose.smile, 0.43, 0.70))
@@ -81,6 +86,7 @@ enum SpriteFace {
     static func eyes(_ pose: SpritePose, size: Double) -> (left: SpriteCurve, right: SpriteCurve) {
         let gain = 0.24 / (1 + pow(size / 80, 2.2))
         var gap = 0.535 + 0.07 * pose.curious + 0.227 * pose.surprise + 0.109 * pose.drowsy
+        gap += -0.085 * pose.focus + 0.049 * pose.unsure
         gap += (0.674 - gap) * pose.smile + 0.035 * pose.lift
         gap *= 1 + 0.6 * gain
         let yaw = pose.yaw * .pi / 180, pitch = pose.pitch * .pi / 180, roll = pose.roll * .pi / 180
@@ -97,7 +103,7 @@ enum SpriteFace {
             let transform = CGAffineTransform(a: acrossX, b: acrossY, c: downX * open, d: downY * open,
                                               tx: downX * eye.dy, ty: downY * eye.dy + side * rightY * gap / 2)
             var curve = eye.curve()
-            curve.transform(transform)
+            curve.transform(transform.rotated(by: eye.tilt * .pi / 180))
             return curve
         }
         var left = projected(-1), right = projected(1)
