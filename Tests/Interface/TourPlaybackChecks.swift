@@ -22,6 +22,11 @@ extension OnboardingChecks {
         }
         func advance(_ time: Double, _ name: String) async throws {
             demo.advance(to: time)
+            if demo.beat.event == .projects {
+                try await waitForControl(window, "factory-projects") {
+                    Capture.frame(window, "column-review") == nil && Capture.frame(window, "decision-drawer") == nil
+                }
+            }
             try await Capture.settle(window)
             try shot(name + "-wide")
             try unchanged()
