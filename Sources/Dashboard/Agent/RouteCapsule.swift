@@ -5,6 +5,8 @@ import WorkbenchCore
 struct AgentCapsules: View {
     let state: AgentState
     let room: CGFloat
+    var width: CGFloat? = nil
+    var ceiling: CGFloat = 248
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -26,13 +28,13 @@ struct AgentCapsules: View {
                 .allowsHitTesting(!state.expanded)
                 .accessibilityHidden(state.expanded)
         }
-        .frame(width: state.floating ? 448 : 480)
+        .frame(width: width ?? 448)
         .overlay(alignment: .topLeading) {
             if state.presetMenuOpen {
                 GeometryReader { area in
                     let below = room - area.size.height - 12
                     // The page has free canvas above the capsule. The desktop panel ends just above it.
-                    let above = state.floating ? area.size.height - routeHeight : 248
+                    let above = state.floating ? area.size.height - routeHeight : ceiling + area.size.height - 48
                     let upwards = below < min(208, above)
                     PresetDropdown(state: state, limit: upwards ? above : below)
                         .fixedSize()
@@ -69,7 +71,8 @@ private struct RouteCapsule: View {
                         AgentLogo(agent: state.routing.agents.identity(row.client))
                         RouteLabel(row: row, agent: state.routing.agents.identity(row.client), compact: false)
                     } else {
-                        let tip = state.floating ? "请在助手页的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
+                        let name = state.workspace?.agentName ?? Page.agent.title
+                        let tip = state.floating ? "请在 \(name) 的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
                         let missing = state.routing.agents.isEmpty ? "请在系统设置中启用可派发的 Agent" : "找不到可用的对话，点击重新查找"
                         Text(needsScope ? tip : missing).ui(12.5, .medium, HudPalette.muted)
                         Spacer()

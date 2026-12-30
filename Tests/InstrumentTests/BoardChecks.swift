@@ -42,7 +42,7 @@ extension Core {
         try require(snap.shouldShowWelcome, "First day visit with unread pins shows welcome")
         let today = snap.canvasEntries(day: snap.today, environment: "")
         try require(today.map(\.id) == [savedFE.id], "Today's pins")
-        try require(today.first?.labels(limit: 3) == ["客户集群", "42 次 昨日触发", "18.4s 平均等待"], "Metric chips")
+        try require(today.first?.signal(limit: 2) == "42 次 昨日触发 · 18.4s 平均等待", "Metric values and units")
         try require(snap.canvasEntries(day: nil, environment: "线上主站").map(\.id) == [savedBE.id], "Weekly environment")
         try require(try ledger.unreadCount(since: snap.weekStart) == snap.unreadCount, "Sidebar and canvas disagree")
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-29")
@@ -52,10 +52,10 @@ extension Core {
 
         try ledger.update(savedBE.id) { $0.status = .declined; $0.declinedReason = "不叠多余弹窗" }
         equal(try ledger.pins(status: .declined).map(\.declinedReason), ["不叠多余弹窗"])
-        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today, memories: false)
+        let scoped = try ledger.canvasPins(since: snap.weekStart, day: snap.today)
         let displayed = BoardSnapshot(pins: scoped, runs: [], now: now).canvasEntries(day: nil, environment: "")
         try require(scoped.count == 2 && displayed.map(\.id) == [savedFE.id], "Excluded declined and historical pins")
-        equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29", memories: true).count, 4)
+        equal(try ledger.canvasPins(since: snap.weekStart, day: "2026-11-29").count, 4)
 
         try checkAggregation(in: dir, now: now)
         try checkVerifiedDays(BoardLedger(root: dir.appending(path: "verified")), now: now)
@@ -130,13 +130,13 @@ extension Core {
         try board.update(pin.id) { $0.status = .verifying }
         let resolved = try board.verify(id: pin.id, cleared: true, now: now)
         equal([resolved.firstDay, resolved.day, resolved.verifiedDay], [pin.day, pin.day, "2026-12-29"])
-        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28", memories: false)
+        let pins = try board.canvasPins(since: "2026-12-23", day: "2026-12-28")
         let snap = BoardSnapshot(pins: pins, runs: [], now: now)
         equal(snap.verifiedCount(day: snap.today, environment: "主站"), 1)
         equal(snap.verifiedCount(day: snap.today, environment: "客户机"), 0)
         equal(snap.verifiedCount(day: pin.day, environment: ""), 0)
         equal(snap.verifiedCount(day: nil, environment: ""), 1)
-        equal(try board.canvasPins(since: "2027-01-01", day: snap.today, memories: false), [resolved])
+        equal(try board.canvasPins(since: "2027-01-01", day: snap.today), [resolved])
         var legacy = resolved
         legacy.verifiedDay = ""
         equal(BoardSnapshot(pins: [legacy], runs: []).verifiedCount(day: pin.day, environment: ""), 1)
@@ -156,9 +156,30 @@ extension Core {
         try require(snap.inspection(day: old.day, environment: "")?.id == old.id, "Missing historical inspection")
         try require(snap.inspection(day: snap.today, environment: "主站") == nil, "Another environment leaked")
         try require(snap.inspection(day: yesterday.day, environment: "客户机")?.id == retry.id, "Retry did not clear failure")
-        try require(snap.inspection(day: yesterday.day, environment: "")?.id == yesterday.id, "Partial retry hid failure")
-        try require(snap.inspection(day: nil, environment: "")?.id == active.id &&
+        let missed = snap.inspection(day: yesterday.day, environment: "")
+        try require(missed?.id == yesterday.id && missed?.environments == ["主站"], "Partial retry hid failure or retained a recovered target")
+        try require(snap.inspection(day: nil, environment: "", now: now)?.id == active.id &&
                     snap.inspection(day: nil, environment: "主站")?.id == yesterday.id, "Weekly scope or priority")
+        let completed = BoardRun(id: "latest", day: snap.today, environments: ["客户机"], windows: [],
+                                 status: "done", startedAt: now.addingTimeInterval(120))
+        let newer = BoardSnapshot(pins: [], runs: [active, completed], now: now)
+        equal(newer.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(180))?.id, "latest")
+        equal(snap.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(14401)), nil)
+        var partial = active
+        partial.environments.append("主站")
+        let mixed = BoardSnapshot(pins: [], runs: [completed, partial], now: now)
+        equal(mixed.inspection(day: snap.today, environment: "客户机", now: now)?.id, "latest")
+        equal(mixed.inspection(day: snap.today, environment: "主站", now: now)?.id, partial.id)
+        var morning = active, afternoon = completed
+        morning.windows = ["08:00–10:00"]
+        afternoon.windows = ["14:00–16:00"]
+        var split = BoardSnapshot(pins: [], runs: [morning, afternoon], now: now)
+        equal(split.inspection(day: snap.today, environment: "客户机", now: now)?.id, morning.id)
+        equal(split.inspection(day: snap.today, environment: "", now: now.addingTimeInterval(14401))?.id, afternoon.id)
+        split.runs[1].windows.append(contentsOf: afternoon.windows)
+        equal(split.inspection(day: snap.today, environment: "", now: now)?.id, morning.id)
+        split.runs[0].windows.append(contentsOf: morning.windows)
+        equal(split.inspection(day: snap.today, environment: "", now: now)?.id, afternoon.id)
     }
 
     private func checkLegacyPins(_ ledger: BoardLedger, fixture: ContextFixture) throws {
@@ -211,16 +232,42 @@ extension Core {
             try Data(json.utf8).write(to: folder.appending(path: "sidecar.json"))
         }
         let initial = try schedule.read()
+        try require(initial.unassessed.count == 1 && initial.unassessed.first?.contains("monthly") == true, "月度任务没有出现在排班清单")
+        equal(initial.preview(hour: 4, minute: 0).unassessed, initial.unassessed)
         equal(initial.conflicts.map(\.id), ["sync"])
         equal(initial.preview(hour: 2, minute: 30).conflictHint, "")
+        let behind = initial.preview(hour: 5, minute: 5)
+        equal(behind.conflicts.map(\.id), ["sync"])
+        equal(behind.suggestion?.time, "05:35")
+        equal((behind.record["slots"] as? [[String: Any]])?.first?["conflicts"] as? Bool, true)
+        let midnight = BoardScheduleState(hour: 0, minute: 5, timeZone: initial.timeZone,
+            slots: [.init(id: "night", name: "夜间同步", hour: 23, minute: 35, timeZone: initial.timeZone)])
+        equal(midnight.conflicts.count, 1)
+        equal(midnight.suggestion?.time, "00:10")
         equal(initial.preview(hour: 3, minute: 0).conflictHint, initial.conflictHint)
         equal(try schedule.read().time, "03:00")
         equal(try run("schedule", "--time", "02:30").text("conflictHint"), "")
-        equal(try run("schedule").text("time"), "02:30")
-        let file = profile.appending(path: ".gemini/config/sidecars/daily-monitor-board/sidecar.json")
+        let enabled = try run("schedule")
+        equal(enabled.text("time"), "02:30")
+        equal(enabled["enabled"] as? Bool, true)
+        equal(enabled["unassessed"] as? [String], initial.unassessed)
+        let file = schedule.file
         let changed = object(try Data(contentsOf: file))
         equal(changed?["args"] as? [String], ["CRON_TZ=Asia/Shanghai 30 2 * * *", "unchanged"])
         equal(changed?.number("keep"), 42)
+        try FileManager.default.moveItem(at: file, to: schedule.pausedFile)
+        let paused = try run("schedule")
+        equal(paused["enabled"] as? Bool, false)
+        equal(paused.text("time"), "02:30")
+        equal(paused["unassessed"] as? [String], initial.unassessed)
+        let rescheduled = try run("schedule", "--time", "06:45")
+        equal(rescheduled["enabled"] as? Bool, false)
+        equal(try run("schedule").text("time"), "06:45")
+        equal(file.exists, false)
+        let kept = object(try Data(contentsOf: schedule.pausedFile))
+        equal(kept?["args"] as? [String], ["CRON_TZ=Asia/Shanghai 45 6 * * *", "unchanged"])
+        equal(kept?.number("keep"), 42)
+        try FileManager.default.moveItem(at: schedule.pausedFile, to: file)
         var template = changed!
         template["display_name"] = "每日 02:00 监控画板深度巡检"
         template["description"] = "每天 02:00（Asia/Shanghai）启动 2–3 小时的只读巡检。复检昨日修复。"
@@ -231,7 +278,8 @@ extension Core {
         let migrated = object(try Data(contentsOf: file))!
         let args = migrated["args"] as! [String]
         equal(Array(args.prefix(3)), ["10 9 * * *", "agentapi", "--"])
-        try require(!migrated.text("display_name").contains("02:00") && !migrated.text("description").contains("02:00") &&
+        try require(migrated.text("display_name") == "每日监控看板深度巡检" &&
+                    args[3].hasPrefix("按当前排班启动监控看板深度巡检。") && !migrated.text("description").contains("02:00") &&
                     args[3].contains("meridian board schedule --json") && args[3].hasSuffix("只读取证。") &&
                     !args[3].contains("05:00") && !args[3].contains("02:00"), "Schedule copy kept a fixed window")
         equal(try run("routes").number("count"), 2)

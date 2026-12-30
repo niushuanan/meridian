@@ -17,25 +17,9 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
         return progress.map { "处理中 \($0)%" } ?? "处理中"
     }
 
-    // Keep source values and units intact. A short summary can supply missing metrics.
-    package func labels(limit: Int) -> [String] {
-        var result = [String]()
-        func include(_ value: String) {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, !result.contains(trimmed) { result.append(trimmed) }
-        }
-        include(pin.environment)
-        for metric in pin.metrics where result.count < limit {
-            let label = metric.value + " " + metric.label
-            include(label.count <= 18 || limit > 3 ? label : metric.value)
-        }
-        if result.count < limit {
-            for part in pin.summary.split(whereSeparator: { "·，；\n".contains($0) }) where result.count < limit {
-                let label = part.trimmingCharacters(in: .whitespacesAndNewlines)
-                if label.count <= 18, !pin.metrics.contains(where: { label.contains($0.value) }) { include(label) }
-            }
-        }
-        return result
+    package func signal(limit: Int) -> String {
+        let values = pin.metrics.prefix(limit).map { $0.value + " " + $0.label }
+        return values.isEmpty ? (pin.summary.isEmpty ? pin.evidence : pin.summary) : values.joined(separator: " · ")
     }
 }
 
@@ -55,7 +39,7 @@ package struct BoardSnapshot: Equatable, Sendable {
         let first = ([earliestDay].compactMap { $0 } + pins.map(\.day) + runs.map(\.day))
             .filter { !$0.isEmpty }.min()
         self.earliestDay = first.map { min($0, current) } ?? current
-        self.runs = runs
+        self.runs = runs.sorted { $0.startedAt > $1.startedAt }
         self.seenWelcomeDay = seenWelcomeDay
         self.configuredEnvironments = configuredEnvironments
         // Delivery updates must not reorder a review in progress.
@@ -79,7 +63,7 @@ package struct BoardSnapshot: Equatable, Sendable {
 
     package var environments: [String] {
         var list = configuredEnvironments
-        for entry in entries where !entry.pin.environment.isEmpty && !list.contains(entry.pin.environment) {
+        for entry in entries where entry.status != .declined && !entry.pin.environment.isEmpty && !list.contains(entry.pin.environment) {
             list.append(entry.pin.environment)
         }
         return list
@@ -104,6 +88,17 @@ package struct BoardSnapshot: Equatable, Sendable {
         return date >= weekStart && date <= today
     }
 
+    package func coverage(day: String?, environment: String) -> Int {
+        var names = [String]()
+        for run in runs where run.status == "done" && includes(run.day, day: day) {
+            for name in run.environments where !names.contains(name) { names.append(name) }
+        }
+        for entry in entries where includes(entry.pin.day, day: day) && !entry.pin.environment.isEmpty {
+            if !names.contains(entry.pin.environment) { names.append(entry.pin.environment) }
+        }
+        return environment.isEmpty ? names.count : (names.contains(environment) ? 1 : 0)
+    }
+
     package func verifiedCount(day: String?, environment: String) -> Int {
         entries.count { entry in
             let pin = entry.pin
@@ -112,30 +107,40 @@ package struct BoardSnapshot: Equatable, Sendable {
         }
     }
 
-    package func canvasEntries(day: String?, environment: String, includeDeclined: Bool = false) -> [BoardPinEntry] {
+    package func canvasEntries(day: String?, environment: String) -> [BoardPinEntry] {
         entries.filter { entry in
             let pin = entry.pin
-            return (includeDeclined || entry.status != .declined) && (environment.isEmpty || pin.environment == environment)
+            return entry.status != .declined && (environment.isEmpty || pin.environment == environment)
                 && includes(pin.day, day: day)
         }
     }
 
-    package func inspection(day: String?, environment: String) -> BoardRun? {
+    package func inspection(day: String?, environment: String, now: Date = Date()) -> BoardRun? {
         var latest: BoardRun?
         var failure: BoardRun?
-        var completed = [String: [String]]()
-        // Newest first. A successful retry clears a failure only for the same day and environment.
+        var completed = [String: [String: [String]]]()
+        // A retry supersedes only the time windows it covered for each environment on that day.
         for run in runs where includes(run.day, day: day) {
             guard environment.isEmpty || run.environments.contains(environment) else { continue }
-            if run.status == "running" { return run }
-            if latest == nil { latest = run }
-            if failure != nil { continue }
+            let targets = environment.isEmpty ? run.environments : [environment]
+            let windows = run.windows.isEmpty ? [BoardRun.yesterday] : run.windows
             if run.status == "done" {
-                completed[run.day, default: []].append(contentsOf: run.environments)
-            } else if run.status == "failed" {
-                let targets = environment.isEmpty ? run.environments : [environment]
-                if targets.contains(where: { completed[run.day]?.contains($0) != true }) { failure = run }
+                for name in targets { completed[run.day, default: [:]][name, default: []].append(contentsOf: windows) }
+            } else {
+                let pending = targets.filter { name in
+                    let covered = completed[run.day]?[name] ?? []
+                    return !windows.allSatisfy(covered.contains)
+                }
+                guard targets.isEmpty || !pending.isEmpty else { continue }
+                var remaining = run
+                remaining.environments = pending
+                if run.status == "running" {
+                    guard now.timeIntervalSince(run.startedAt) <= 4 * 3600 else { continue }
+                    return failure ?? remaining
+                }
+                if run.status == "failed", failure == nil { failure = remaining }
             }
+            if latest == nil { latest = run }
         }
         return failure ?? latest
     }

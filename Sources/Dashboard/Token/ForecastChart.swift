@@ -6,6 +6,7 @@ import WorkbenchCore
 
 struct ForecastChart: View {
     @Bindable var state: TokenState
+    @Environment(\.tourShowcase) private var demo
     let report: AuditReport
     let compact: Bool
     private var mode: Int { state.forecastView }
@@ -55,9 +56,9 @@ struct ForecastChart: View {
             else if buckets.isEmpty {
                 Notice(title: "暂无完整的分时记录", detail: "可切回趋势查看汇总用量。").frame(height: 100)
             } else {
-                StackedBarChart(buckets: buckets, format: format)
+                StackedBarChart(buckets: buckets, format: format, externalHover: demo?.chartHover)
             }
-        }.padding(.horizontal, 14).padding(.vertical, 12).surfaceCard()
+        }.padding(.horizontal, 14).padding(.vertical, demo == nil ? 12 : 6).surfaceCard(edge: demo == nil ? Theme.line : .clear)
     }
 
     private func format(_ value: Double) -> String {

@@ -50,7 +50,7 @@ extension Meridian {
             let rows = try boardLedger.pins(day: args["day"], status: status).filter {
                 (kind == nil || $0.kind == kind) && (env.isEmpty || $0.environment == env)
             }
-            let text = rows.isEmpty ? "监控画板还没有匹配的节点。" : rows.map {
+            let text = rows.isEmpty ? "监控看板还没有匹配的节点。" : rows.map {
                 "\($0.id)  \($0.day)  \($0.severity.label) · \($0.kind.label) · \($0.environment)  [\($0.status.label)]  \($0.title)"
             }.joined(separator: "\n")
             return ["pins": rows.map(\.record), "count": rows.count, "text": text]
@@ -64,6 +64,7 @@ extension Meridian {
 
         case "schedule":
             let schedule = BoardSchedule(profile: profile)
+            let paused = schedule.isPaused
             let state: BoardScheduleState
             if let raw = args["time"] {
                 let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
@@ -71,10 +72,13 @@ extension Meridian {
                       let hour = Int(parts[0]), let minute = Int(parts[1]) else { throw Failure.usage }
                 state = try schedule.updateTime(hour: hour, minute: minute)
             } else {
-                state = try schedule.read()
+                state = try schedule.read(paused: paused)
             }
             var out = state.record
-            out["text"] = ["每日 \(state.time)（\(state.timeZone)）", state.conflictHint]
+            out["enabled"] = !paused
+            let status = paused ? "已暂停" : "已启用"
+            let other = state.unassessed.isEmpty ? "" : "未参与每日冲突检查　" + state.unassessed.joined(separator: "、")
+            out["text"] = ["\(status) · 每日 \(state.time)（\(state.timeZone)）", state.conflictHint, other]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
             return out
 
@@ -89,7 +93,7 @@ extension Meridian {
 
         case "act":
             guard let id = args["id"], let pin = try boardLedger.pin(id: id) else {
-                throw Problem("找不到指定的监控画板节点。")
+                throw Problem("找不到指定的监控看板节点。")
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
             let production = args.has("confirm-prod") ? pin.prodAction : ""

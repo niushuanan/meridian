@@ -1,6 +1,6 @@
 ---
 name: meridian
-description: 用同一任务 ID 汇报进展、交接和验收，按本机设置选择 Agent、基座和协作流程。也可查询用量、内存、账号和监控画板。
+description: 用同一任务 ID 汇报进展、交接和验收，按本机设置选择 Agent、基座和协作流程。也可查询用量、内存、账号和监控看板。
 ---
 
 接到开发、调研、设计、文档或运维任务时，在下列节点打卡。纯问答、只读复审或禁用工具时跳过。每次用一句话写清实际进展，不贴日志、隐私或密钥。
@@ -21,7 +21,7 @@ description: 用同一任务 ID 汇报进展、交接和验收，按本机设置
 
 任务用 `meridian work list --json`，播报用 `meridian work feed --hours 3`，周报用 `meridian digest week`，打开流水线用 `meridian open pipeline`。
 配置、迁移、增减 Agent 或同步 Skill 前读 `references/configure.md`。诊断用 `meridian config doctor --json`。
-巡检、上板或处理画板派单前读 `references/monitor-board.md`。打开画板用 `meridian open board`。
+巡检、上板或处理看板派单前读 `references/monitor-board.md`。打开看板用 `meridian open board`。
 用量用 `meridian token summary --range today --json`，内存用 `meridian memory --top 10 --json`。
 账号用 `meridian accounts list --json`，切换策略用 `meridian accounts policy --json`。遇到额度或切换问题先读 `references/account-switching.md`，运行中的 Codex 只查不切。
 找不到命令时试 `~/.local/bin/meridian --version`。

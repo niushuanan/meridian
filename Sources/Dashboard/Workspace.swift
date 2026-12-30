@@ -21,7 +21,7 @@ import WorkbenchCore
     var agentName: String { config.value.agentDisplayName ?? Page.agent.title }
     var agentNameDraft: String?
     var sidebarCollapsed: Bool {
-        didSet { if !tourActive { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) } }
+        didSet { preferences?.set(sidebarCollapsed, forKey: Self.sidebarKey) }
     }
     @ObservationIgnored private var clock: Task<Void, Never>?
     @ObservationIgnored private var accountRead: Task<Void, Never>?
@@ -31,7 +31,6 @@ import WorkbenchCore
     // The mounted sprite only needs enter/leave events, even when other pages switch rapidly.
     private(set) var agentPageVisible = false
     var tourActive: Bool { tour.active }
-    var displayedPage: Page { tour.targetPage ?? page }
     var visiblePrimaryPages: [Page] { config.value.sidebar.compactMap(Page.fromConfigID) }
     var homePage: Page {
         if config.value.home == "settings" { return .settings }
@@ -69,12 +68,12 @@ import WorkbenchCore
         tour.workspace = self
         commands.connect(to: config.value.runtime.provider(for: .interactive))
         if autoOnboarding || config.store != nil { page = homePage }
-        config.onChange = { [weak self] next in self?.applyConfiguration(next) }
+        config.onChange = { [weak self] previous, next in self?.applyConfiguration(previous, next) }
         if autoOnboarding { startOnboarding(replay: false) }
     }
 
-    private func applyConfiguration(_ next: WorkbenchConfig) {
-        applyVisibility()
+    private func applyConfiguration(_ previous: WorkbenchConfig, _ next: WorkbenchConfig) {
+        if previous.sidebar != next.sidebar { applyVisibility() }
         token.usage = next.usage
         delivery.configure(next)
         board.configure(next)

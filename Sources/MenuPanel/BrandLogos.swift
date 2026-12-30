@@ -10,7 +10,7 @@ package extension WorkClient {
 
 package enum BrandLogos: String, CaseIterable, Sendable {
     case openAI = "OpenAI", codex = "Codex", claude = "Claude", claudeCode = "Claude Code", anthropic = "Anthropic"
-    case gemini = "Gemini", google = "Google", deepSeek = "DeepSeek", fish = "DSH Fish", zhipu = "智谱 GLM"
+    case gemini = "Gemini", google = "Google", deepSeek = "DeepSeek", fish = "DeepSeek Harness", zhipu = "智谱 GLM"
     case kimi = "Kimi", limix = "Limix", antigravity = "Antigravity", workBuddy = "WorkBuddy", zCode = "Z Code"
     case openCode = "OpenCode", qwen = "Qwen", grok = "Grok", miniMax = "MiniMax", hunyuan = "腾讯混元"
     case nvidia = "NVIDIA", stepFun = "阶跃星辰", mimo = "小米 MiMo", meta = "Meta", mistral = "Mistral AI"
@@ -158,7 +158,7 @@ package enum BrandLogos: String, CaseIterable, Sendable {
         case .claudeCode: return BrandArtwork(layers: [paint(P.claudecode, 0xD97757, evenOdd: true)])
         case .anthropic: return BrandArtwork(layers: [paint(P.anthropic, 0xD97757, evenOdd: true)])
         case .deepSeek: return BrandArtwork(layers: [paint(P.deepseek, 0x4D6BFE)])
-        case .fish: return BrandArtwork(width: 23.16, height: 17.04, layers: [paint(P.fish, 0x4D6BFE)])
+        case .fish: return BrandArtwork(width: 23.16, height: 17.04, layers: [paint(P.fish, ink)])
         case .zhipu: return BrandArtwork(layers: [paint(P.zai, ink, evenOdd: true)])
         case .openCode: return BrandArtwork(layers: [paint(P.opencode, ink, evenOdd: true)])
         case .qwen: return BrandArtwork(layers: [paint(P.qwen, 0x082DFF)])

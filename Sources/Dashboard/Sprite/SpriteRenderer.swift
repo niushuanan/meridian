@@ -59,7 +59,7 @@ enum SpriteGlaze: Int, CaseIterable {
     }
 
     private static func bake(mini: Bool, glaze: SpriteGlaze = .cobalt) -> Image {
-        let side = mini ? 64 : 384
+        let side = mini ? 64 : 640
         let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                           space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let unit = CGFloat(side) / tile.width

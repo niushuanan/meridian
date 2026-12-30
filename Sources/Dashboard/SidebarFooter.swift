@@ -9,6 +9,7 @@ struct SidebarFooter: View {
     let onReplayTour: () -> Void
     @State private var settingsHovered = false
     @State private var replayHovered = false
+    @State private var infoOpen = false
 
     var body: some View {
         let accounts = model.accounts
@@ -21,7 +22,6 @@ struct SidebarFooter: View {
                 settings
                 replay
             }
-            .tourAnchor(.toolbar, active: model.tourActive)
             .scrollTargetFrame("sidebar-tools")
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
@@ -44,20 +44,55 @@ struct SidebarFooter: View {
         }
         .focusEffectDisabled().controlID("sidebar-settings")
         .accessibilityAddTraits(isSettingsSelected ? [.isSelected] : [])
-        .onHover { settingsHovered = $0 }
+        .onHover($settingsHovered)
     }
 
     private var replay: some View {
-        Button(action: onReplayTour) {
-            Text("i").font(.system(size: 16, weight: .medium, design: .monospaced))
-                .foregroundStyle(replayHovered ? Theme.ink : Theme.control)
-                .frame(width: 28, height: 28)
-                .insetWell(radius: Theme.rowRadius, color: replayHovered ? Theme.pillHover : .clear)
-                .contentShape(Rectangle())
+        Button { infoOpen.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(replayHovered || infoOpen ? Theme.ink : Theme.muted)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
         }
         .focusEffectDisabled().controlID("sidebar-tour-replay")
-        .accessibilityLabel("重播新手指引").help("重播新手指引")
-        .onHover { replayHovered = $0 }
+        .accessibilityLabel("指引与关于 Meridian").help("新手指引与关于 Meridian")
+        .onHover($replayHovered)
+        .background {
+            if infoOpen {
+                SelectAnchor(width: 190, close: { infoOpen = false }) {
+                    VStack(spacing: 0) {
+                        SidebarInfoAction(title: "重播新手指引") {
+                            infoOpen = false
+                            onReplayTour()
+                        }.controlID("sidebar-tour-start")
+                        SidebarInfoAction(title: "关于 Meridian", version: "v8.0") {
+                            infoOpen = false
+                            NSApp.orderFrontStandardAboutPanel(nil)
+                        }.controlID("sidebar-about")
+                    }.padding(5).frame(width: 190).floatingPanel(radius: 9)
+                }
+            }
+        }
+    }
+}
+
+private struct SidebarInfoAction: View {
+    let title: String
+    var version: String?
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).ui(12.5)
+                Spacer(minLength: 0)
+                if let version { Text(version).ui(11.5, .regular, Theme.muted) }
+            }
+            .padding(.horizontal, 9).frame(height: 31)
+            .insetWell(radius: 6, color: hovered ? Theme.pill : .clear)
+            .contentShape(Rectangle())
+        }
+        .onHover($hovered)
     }
 }
 

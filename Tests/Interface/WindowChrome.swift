@@ -77,6 +77,9 @@ extension InterfaceChecks {
                         "Timeline did not reclaim the sidebar: \(queue), \(feed)")
             try await clickTop("交付总览")
             try require(model.delivery.tab == .factory, "Overview missed the upper half of the tab")
+            try await waitForControl(window, "column-code") {
+                Capture.frame(window, "attention-queue") == nil
+            }
             try await shot("03-overview-collapsed")
             let pages = model.visiblePrimaryPages + [.settings]
             for next in [Page.memory, .accounts, .token, .pipeline, .settings] {
@@ -100,7 +103,16 @@ extension InterfaceChecks {
             try await shortcut(String(pipeline + 1), 18)
             try require(model.page == .pipeline, "A business shortcut could not leave settings")
             try await clickTop("搜索或提问")
-            try require(model.commands.visible && window.firstResponder is NSTextView, "Search did not focus the command bar")
+            try require(model.commands.visible, "Search did not open the command bar")
+            try await waitForControl(window, "搜索或提问") { window.firstResponder is NSTextView }
+            guard let editor = window.firstResponder as? NSTextView else { throw Problem("Missing command editor") }
+            editor.insertText("监控看板", replacementRange: editor.selectedRange())
+            try await Capture.settle(window)
+            try require(model.commands.query == "监控看板" && model.choices.first?.action == .page(.board),
+                        "Search did not match the monitor board")
+            try await shot("06-search-board")
+            try await shortcut("\u{1B}", 53, command: false)
+            try require(model.commands.visible && model.commands.query.isEmpty, "Escape did not clear the query")
             try await shortcut("\u{1B}", 53, command: false)
             try require(!model.commands.visible && model.sidebarCollapsed && model.delivery.tab == .factory,
                         "Search or navigation lost the collapsed overview")
@@ -194,7 +206,7 @@ extension InterfaceChecks {
                     "Name length, persistence or sample isolation")
         live.agentNameDraft = "   "
         live.saveAgentName()
-        try require(reopen().agentName == "Super Agent", "Blank name did not restore the default")
+        try require(reopen().agentName == "Commander", "Blank name did not restore the default")
     }
 
     private func checkHeader(_ window: NSWindow, collapsed: Bool) throws {

@@ -7,7 +7,7 @@ import MenuPanel
 @Observable @MainActor final class CommandState {
     let client: HarnessBridge?
     private(set) var provider: RuntimeProvider?
-    var providerName: String { provider?.name ?? "AI 基座" }
+    var providerName: String { provider?.name ?? "AI 引擎" }
     private var previewIssue: String { "当前预览无法连接 \(providerName)。" }
     var options = [HarnessModel.neon]
     var option = HarnessModel.neon

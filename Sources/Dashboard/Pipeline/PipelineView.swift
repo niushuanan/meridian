@@ -4,6 +4,7 @@ import WorkbenchCore
 import MenuPanel
 
 struct PipelineView: View {
+    @Environment(\.tourShowcasing) private var demo
     let state: DeliveryState
     @Environment(Workspace.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -30,7 +31,7 @@ struct PipelineView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .accessibilityHidden(state.inspected != nil)
                 if let item = state.inspected {
-                    Theme.ink.opacity(0.055).contentShape(Rectangle()).onTapGesture { state.selected = nil }
+                    Theme.ink.opacity(demo ? 0 : 0.055).contentShape(Rectangle()).onTapGesture { state.selected = nil }
                         .transition(.opacity).accessibilityHidden(true)
                     DecisionDrawer(state: state, item: item)
                         .frame(width: Theme.inspectorWidth)

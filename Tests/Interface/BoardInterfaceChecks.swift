@@ -5,6 +5,7 @@ import AppKit
 
 extension InterfaceChecks {
     func testBoardInterface(captureTo folder: URL? = nil) async throws {
+        try await checkIgnoreLedger(URL(filePath: FileManager.default.currentDirectoryPath).appending(path: "ignored-fixture"))
         try await checkReviewSurface(folder)
         try await checkBoardDispatch(folder)
         print("PASS Board UI · brief, 64 cards, navigation, media, reports, routes, production scope, receipts, schedule and delivery")
@@ -44,6 +45,8 @@ extension InterfaceChecks {
         try require(model.page == .board && state.briefOpen, "Unread findings missed the brief")
         try checkBoardHeader(window)
         try snap("board-01-brief")
+        try await checkBoardGrid(state, window, snap: snap)
+        try await Capture.click(window, "每日简报")
         try await Capture.click(window, "前一天")
         try require(Capture.frame(window, "board-quiet") != nil && state.cards.isEmpty, "Today's brief obscured another day")
         try snap("board-02-quiet")
@@ -54,7 +57,7 @@ extension InterfaceChecks {
         try snap("board-02c-uninspected")
         state.environment = ""
         try await Capture.settle(window)
-        try await Capture.click(window, ["轮盘审阅", "每日简报"])
+        try await Capture.click(window, ["审阅看板", "每日简报"])
         try require(state.mode == .brief && state.cards.isEmpty, "Quiet day ignored the selected review mode")
         try await Capture.click(window, "board-quiet-sprite")
         try require(state.tool == nil, "Quiet sprite should not trigger collection")
@@ -85,7 +88,7 @@ extension InterfaceChecks {
         try require(state.selectedDay == state.snapshot.today && state.briefOpen, "Today lost the brief")
         try await waitForControl(window, "board-brief-polling")
         try await Capture.click(window, "board-brief-polling")
-        try require(state.current?.id == "polling" && state.mode == .carousel, "Brief selected \(state.current?.id ?? "none") in \(state.mode), key \(window.isKeyWindow)")
+        try require(state.current?.id == "polling" && state.mode == .review && state.layout == .carousel, "Brief selected \(state.current?.id ?? "none") in \(state.mode), key \(window.isKeyWindow)")
         try await checkMonitorChanges(model, window)
         for size in [Capture.wide, DashboardWindow.compact] {
             window.setContentSize(size)
@@ -97,8 +100,15 @@ extension InterfaceChecks {
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
         try await Capture.click(window, "board-image")
-        try require(Capture.frame(window, "board-image-full") != nil, "Thumbnail did not open the large image")
+        try require(state.preview?.path == image.path, "点击缩略图未打开预览")
+        try await waitForControl(window, "board-image-full")
         try snap("board-05-image")
+        let close = try headerFrame(window, "board-image-close")
+        try require(close.width == 34 && close.height == 34 && close.minX > window.frame.width - 60, "大图关闭按钮位置错误")
+        try await Capture.click(window, "board-image-close")
+        try require(state.preview == nil, "大图关闭按钮无效")
+        try await Capture.click(window, "board-image")
+        try await waitForControl(window, "board-image-full")
         model.setWindowVisible(false)
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-image-full") == nil && Capture.frame(window, "board-image") == nil,
@@ -129,22 +139,17 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-carousel-skip")
         try require(state.current?.id == "polling" && state.cards.filter { $0.status == .unread }.last?.id == "covers",
                     "Skip must move exactly one pending item to the back")
-        try await Capture.click(window, "board-carousel-decline")
-        try await boardText("保留现有交互", in: window)
-        try await boardKey(window, 124)
-        try require(state.current?.id == "polling", "An editor allowed navigation")
-        try await Capture.click(window, "board-editor-submit")
-        try require(state.current?.id == "tunnel" && !state.cards.contains { $0.id == "polling" }, "Decline did not advance")
-        try await Capture.click(window, ["board-memories", "board-restore-polling"])
-        try require(state.current?.id == "polling" && state.current?.status == .unread, "Restore did not reopen the discovery")
+        try await checkIgnore(state, window, snap: snap)
         model.navigate(.token)
         try await Capture.settle(window)
         try FileManager.default.removeItem(at: image)
         model.navigate(.board)
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-image") == nil, "Off-page image was cached after its file disappeared")
-        try await checkBoardFilters(state, window, date: date)
+        try await checkBoardFilters(state, window, date: date, snap: snap)
+        try await checkPartialFailure(state, window, snap: snap)
         try await checkManyCards(model, window, date: date)
+        try await checkIgnoreReason(state, window)
     }
 
     private func checkMonitorChanges(_ model: Workspace, _ window: NSWindow) async throws {
@@ -176,7 +181,7 @@ extension InterfaceChecks {
     }
 
     private func checkBoardHeader(_ window: NSWindow) throws {
-        let ids = ["board-mode", "board-dates", "board-env-filter", "board-memories", "board-schedule", "board-collect-trigger"]
+        let ids = ["board-mode", "board-dates", "board-env-filter", "board-schedule", "board-collect-trigger"]
         var right = Theme.sidebarWidth
         for id in ids {
             let frame = try headerFrame(window, id)
@@ -194,12 +199,17 @@ extension InterfaceChecks {
         let route = try headerFrame(window, "board-route")
         let end = try headerFrame(window, "board-carousel-position")
         let center = (window.frame.width + Theme.sidebarWidth) / 2
-        try require(abs(card.midX - center) <= 1 && abs(route.midX - center) <= 1 && card.contains(steps) &&
-                    card.contains(image) && !steps.intersects(image) && max(steps.maxY, image.maxY) < start.minY &&
-                    start.maxY < route.minY && route.maxY < end.minY && end.maxY < window.frame.height,
-                    "Card, steps, thumbnail or footer clipped: \(card) \(steps) \(image) \(start) \(route) \(end)")
+        let title = try headerFrame(window, "board-title")
+        let metric = try headerFrame(window, "board-metric-0")
+        let details = try headerFrame(window, "board-dossier")
+        try require(abs(card.midX - center) <= 1 && card.width <= 700 && card.contains(steps) &&
+                    card.contains(image) && card.contains(route) && !steps.intersects(image) &&
+                    max(steps.maxY, image.maxY) < route.minY && route.maxY < start.minY && end.maxY <= card.minY &&
+                    abs(title.minX - metric.minX) <= 1 && abs(start.minX - title.minX) <= 1 &&
+                    details.maxY < title.minY && start.maxY < window.frame.height,
+                    "卡内布局失衡 \(card) \(steps) \(image) \(start) \(route) \(end)")
         let side = try headerFrame(window, "board-carousel-next")
-        try require(abs(side.height / card.height - 0.94) < 0.01 && side.minX > card.maxX, "Side card scale or gap: \(side)")
+        try require(side.minX > card.maxX && side.height > 200, "相邻卡片点击区域失效 \(side)")
     }
 
     private func checkManyCards(_ model: Workspace, _ window: NSWindow, date: Date) async throws {
@@ -233,9 +243,10 @@ extension InterfaceChecks {
         try await boardKey(window, 123)
         try require(state.current?.id == "many-11", "Command bar leaked an arrow event")
         model.commands.close()
+        try await Capture.settle(window)
     }
 
-    private func checkBoardFilters(_ state: BoardState, _ window: NSWindow, date: Date) async throws {
+    private func checkBoardFilters(_ state: BoardState, _ window: NSWindow, date: Date, snap: (String) throws -> Void) async throws {
         state.snapshot.configuredEnvironments += (1...12).map { "测试站 \($0)" }
         try await Capture.settle(window)
         try await Capture.click(window, "board-env-filter")
@@ -247,10 +258,14 @@ extension InterfaceChecks {
         try require(state.environment.isEmpty && state.cards.count == 6, "Environment reset failed")
         try await Capture.click(window, "前一天")
         state.snapshot.runs.insert(BoardRun(id: "failed", day: "2026-12-29", environments: ["Limix 主站"],
-                                            windows: [], status: "failed"), at: 0)
+                                            windows: [], status: "failed", note: "连接日志服务超时"), at: 0)
         try await Capture.settle(window)
-        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil,
-                    "A failed inspection appeared healthy")
+        try require(Capture.frame(window, "board-failed") != nil && Capture.frame(window, "board-quiet") == nil &&
+                    Capture.frame(window, "Limix 主站 · 连接日志服务超时") != nil, "失败空态没有显示账本中的原因")
+        try snap("board-failed-empty")
+        try await Capture.click(window, "board-quiet-collect")
+        try require(state.collectEnvs == ["Limix 主站"] && state.tool == .collector, "失败空态没有定位到补采环境")
+        try await boardKey(window, 53)
         state.environment = "Linlee 客户机"
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-uninspected") != nil, "Inspection status leaked across environments")

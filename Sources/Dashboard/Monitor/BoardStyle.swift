@@ -3,12 +3,7 @@ import Instrument
 import WorkbenchCore
 
 enum BoardPalette {
-    static let canvas = Color(nsColor: NSColor(rgb: 0xFAFAFC))
     static let sage = Color(nsColor: NSColor(rgb: 0x34694F))
-    static let sageWash = Color(nsColor: NSColor(rgb: 0xE1F3E8))
-
-    static let caution = Color(nsColor: NSColor(rgb: 0xFFCB50))
-    static let glow = Color(nsColor: NSColor(rgb: 0x8294FA))
 }
 
 extension BoardSeverity {
@@ -51,20 +46,5 @@ struct BoardWrap: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         _ = layout(bounds.width, subviews, origin: bounds.origin)
-    }
-}
-
-struct BoardLabels: View {
-    let entry: BoardPinEntry
-
-    var body: some View {
-        BoardWrap(spacing: 8) {
-            ForEach(entry.labels(limit: 4), id: \.self) { label in
-                Text(label).ui(12, .medium, Theme.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.pill, in: Capsule())
-            }
-        }
     }
 }

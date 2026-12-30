@@ -4,19 +4,19 @@ import Darwin
 
 final class BoardDB {
     private let handle: OpaquePointer
-    private var issue: Problem { Problem("监控画板账本读写失败 · " + String(cString: sqlite3_errmsg(handle))) }
+    private var issue: Problem { Problem("监控看板账本读写失败 · " + String(cString: sqlite3_errmsg(handle))) }
 
     init(_ file: URL, writing: Bool) throws {
         if writing {
             let fd = open(file.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw Problem("无法创建监控画板账本。") }
+            guard fd >= 0 else { throw Problem("无法创建监控看板账本。") }
             close(fd)
         }
         var ptr: OpaquePointer?
         guard sqlite3_open_v2(file.path, &ptr, writing ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
               let ptr else {
             sqlite3_close(ptr)
-            throw Problem("无法打开监控画板账本。")
+            throw Problem("无法打开监控看板账本。")
         }
         handle = ptr
         sqlite3_busy_timeout(handle, 3000)

@@ -11,7 +11,7 @@ import WorkbenchCore
     private(set) var syncing = false
     let store: ConfigStore?
     @ObservationIgnored var clipboard = NSPasteboard.general
-    @ObservationIgnored var onChange: ((WorkbenchConfig) -> Void)?
+    @ObservationIgnored var onChange: ((WorkbenchConfig, WorkbenchConfig) -> Void)?
     @ObservationIgnored private var observers = [NSObjectProtocol]()
     @ObservationIgnored private var active = false
     @ObservationIgnored private var detectTask: Task<Void, Never>?
@@ -67,9 +67,10 @@ import WorkbenchCore
             error = ""
             if next != value {
                 if next.agents != value.agents || next.runtime != value.runtime { health = nil }
+                let previous = value
                 value = next
                 if let store, store.root.path == LedgerPulse.root.path { WorkbenchConfig.present(next) }
-                onChange?(next)
+                onChange?(previous, next)
                 refreshHealthIfNeeded()
             }
             return true
@@ -80,9 +81,9 @@ import WorkbenchCore
     }
 
     @discardableResult
-    func save(_ edit: (inout WorkbenchConfig) throws -> Void) -> Bool {
+    func save(syncSchedule: Bool = false, _ edit: (inout WorkbenchConfig) throws -> Void) -> Bool {
         update {
-            if let store { return try store.update(edit) }
+            if let store { return try store.update(syncSchedule: syncSchedule, edit) }
             return try value.edited(edit)
         }
     }
@@ -128,7 +129,7 @@ import WorkbenchCore
     func copySetupPrompt() {
         copy("""
         请帮我配置 Meridian。先运行 meridian config detect --json 和 meridian config show --json。
-        补齐本机可用的 AI 基座和 Agent，保留已有设置，密钥只填环境变量名。
+        补齐本机可用的 AI 引擎和 Agent，保留已有设置，密钥只填环境变量名。
         把变更写成 JSON，传给 meridian config apply --stdin --dry-run --json 预检。通过后去掉 --dry-run，用同一份 JSON 写入。
         最后运行 meridian skill install --target all --json 和 meridian skill check --target all --json，告诉我结果。
         """)

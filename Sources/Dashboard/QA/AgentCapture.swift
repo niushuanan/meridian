@@ -28,11 +28,11 @@ extension Scenes {
         [
             RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample",
                             conversationId: "board", lastUserQuestion: "继续",
-                            updatedAt: Date().addingTimeInterval(-720), title: "监控画板 · 调整每日简报卡片间距", topic: "简报卡片间距调整"),
+                            updatedAt: Date().addingTimeInterval(-720), title: "监控看板 · 调整每日简报卡片间距", topic: "简报卡片间距调整"),
             RouterCandidate(client: .codex, folderPath: "/Preview/Workspace", conversationId: "editor",
                             lastUserQuestion: "好", updatedAt: Date().addingTimeInterval(-1680),
                             title: "对话编辑器 · 修复长代码块的滚动回弹", topic: "长代码块滚动回弹"),
-            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample", topic: "监控画板每日简报")
+            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample", topic: "监控看板每日简报")
         ]
     }
 
@@ -43,7 +43,7 @@ extension Scenes {
         agent.candidates = destinations
         agent.routeBusy = false
         agent.promptBusy = false
-        agent.prompt = "把监控画板每日简报卡片的内部间距从 14pt 收紧到 10pt，保持 0.5pt 冷灰细线和白底风格不变。请参考附图。"
+        agent.prompt = "把监控看板每日简报卡片的内部间距从 14pt 收紧到 10pt，保持 0.5pt 冷灰细线和白底风格不变。请参考附图。"
     }
 
     static let receipt = DispatchReceipt(client: .antigravity, folderName: "Meridian", conversationID: "board",
@@ -68,10 +68,32 @@ extension Capture {
             try await settle(window)
             try save(root, directory, "agent-" + name)
         }
+        func checkStage(_ control: String? = nil) throws {
+            guard let hero = frame(window, "agent-hero") else { throw Problem("找不到精灵") }
+            let page = window.frame.width - Theme.sidebarWidth
+            let expectedY = Theme.headerHeight + (window.frame.height - Theme.headerHeight) * 0.46
+            try require(hero.size == CGSize(width: 252, height: 252) && abs(hero.midY - expectedY) < 1,
+                        "精灵尺寸或垂直基线发生变化")
+            guard let control else {
+                try require(abs(hero.midX - Theme.sidebarWidth - page / 2) < 1, "待机精灵没有居中")
+                return
+            }
+            guard let panel = frame(window, control) else { throw Problem("找不到精灵右侧面板") }
+            let pulse = control == "agent-listening"
+            let gap: CGFloat = page < 820 ? 20 : 28
+            let width: CGFloat = pulse ? 162 : page < 820 ? 448 : 480
+            try require(abs(panel.minX - hero.midX - 120 - gap) < 1 && panel.width == width &&
+                        abs(panel.minY - hero.midY + (pulse ? 22 : 96)) < 1 && panel.maxX <= window.frame.width,
+                        "精灵右侧的波形或输入框偏离锚点")
+        }
         try await shot("home")
+        try checkStage()
         try await click(window, "agent-scope")
         try require(agent.routing.presented, "未打开路由范围")
         try await shot("scope")
+        try checkStage()
+        try require(frame(window, "scope-add") != nil && frame(window, "scope-available") != nil,
+                    "路由浮层缺少添加目录入口或可用目录")
         try await click(window, "scope-edit-0")
         try require(agent.routing.editing != nil, "项目备注不能编辑")
         try await shot("scope-edit")
@@ -86,8 +108,6 @@ extension Capture {
         try await settle(window)
         try await click(window, "scope-toggle-0")
         try require(agent.routing.overview.scope.folders.first?.enabled == false, "路由目录没有停用")
-        try await click(window, "scope-disabled")
-        try require(agent.routing.expanded, "未能展开停用目录")
         try await click(window, "scope-toggle-0")
         try require(agent.routing.overview.scope.folders.first?.enabled == true, "路由目录不能重新启用")
         try await click(window, "Codex")
@@ -96,10 +116,11 @@ extension Capture {
                     "另一端的同名目录被改写")
         window.setContentSize(DashboardWindow.compact)
         try await shot("scope-compact")
+        try checkStage()
         guard let bounds = frame(window, "scope-panel") else { throw Problem("找不到路由范围弹窗") }
-        try require(bounds.minY >= Theme.headerHeight && bounds.minY < Theme.headerHeight + 20 &&
-                    bounds.maxY < window.frame.height && window.frame.width - bounds.maxX < 32,
-                    "路由范围没有停在顶栏按钮下方")
+        try require(bounds.minY >= Theme.headerHeight && bounds.maxY < window.frame.height &&
+                    abs(bounds.midX - (window.frame.width + Theme.sidebarWidth) / 2) < 1,
+                    "路由范围没有居中覆盖精灵")
         try await click(window, x: Theme.sidebarWidth + 28, y: 120)
         try require(!agent.routing.presented, "点击弹窗外部未关闭路由范围")
         window.setContentSize(DashboardWindow.standard)
@@ -109,7 +130,14 @@ extension Capture {
         agent.poster = 0.86
         agent.rms = 0.71
         try await shot("listening")
+        try checkStage("agent-listening")
         Scenes.composed(agent)
+        try await shot("commander")
+        try checkStage("agent-route")
+        try await click(window, "sidebar-tour-replay")
+        try await shot("info")
+        try await click(window, x: 300, y: 100)
+        try require(SelectSurface.current(in: window) == nil, "未关闭侧栏信息菜单")
         let picture = directory.appending(path: "agent-home.png")
         let files = [
             RouterAttachment(url: picture, name: "界面参考.png", mimeType: "image/png", bytes: 0),
@@ -126,6 +154,7 @@ extension Capture {
         try require(agent.target?.isNew == true && !agent.expanded, "候选无法切换到新对话")
         window.setContentSize(DashboardWindow.compact)
         try await shot("confirm-compact")
+        try checkStage("agent-route")
         window.setContentSize(DashboardWindow.standard)
         agent.flight.receipt = Scenes.receipt
         agent.stage = .dispatched
@@ -193,7 +222,7 @@ extension Capture {
                     "复核时不应清空或移动原候选")
         Scenes.composed(agent)
         let prompt = agent.prompt
-        agent.prompt = "把监控画板每日简报卡片的内部间距从 14pt 收紧到 10pt。"
+        agent.prompt = "把监控看板每日简报卡片的内部间距从 14pt 收紧到 10pt。"
         try await hud("plain")
         let upper = CGPoint(x: 50, y: host.bounds.height - 42)
         let lower = CGPoint(x: 50, y: host.bounds.height - 98)

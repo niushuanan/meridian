@@ -7,14 +7,15 @@ extension BoardSchedule {
         guard (0..<24).contains(hour), (0..<60).contains(minute) else {
             throw Problem("请填写 00:00 到 23:59 之间的时间。")
         }
-        let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read().timeZone)
+        let paused = isPaused
+        let time = MonitorScheduleConfig(hour: hour, minute: minute, timeZone: try read(paused: paused).timeZone)
         let store = ConfigStore(profile: profile)
-        if store.file.exists, try store.load().monitor.schedule != time {
-            try store.update { $0.monitor.schedule = time }
+        if !paused && store.file.exists {
+            try store.update(syncSchedule: true) { $0.monitor.schedule = time }
         } else {
-            try PrivateFile.replace(file, with: updatedData(time))
+            try PrivateFile.replace(paused ? pausedFile : file, with: updatedData(time, paused: paused))
         }
-        return try read()
+        return try read(paused: paused)
     }
 }
 
@@ -108,7 +109,7 @@ package struct BoardDispatcher: Sendable {
         let board = BoardLedger(root: root)
         if !dryRun {
             guard let current = try board.pin(id: pin.id), current.status == .unread else {
-                throw Problem("这条发现已处理或已移除，请刷新画板。")
+                throw Problem("这条发现已处理或已移除，请刷新看板。")
             }
             if let waiting = BoardPendingDispatch.queued(current, config: ConfigFile(profile: profile).value, profile: profile) {
                 return try await checkReceipt(for: waiting)
@@ -196,10 +197,10 @@ package struct BoardDispatcher: Sendable {
             update.conversationTitle = receipt.route.conversationTitle
             update.workspace = receipt.route.workspace
             update.state = .working
-            update.step = "监控画板立项"
+            update.step = "监控看板立项"
             update.media = pending.media
             update.stage = try ConfigFile(root: root).read()?.workflow.entry
-            update.note = pending.note.isEmpty ? receipt.summary : "画板补充意见：\(pending.note)"
+            update.note = pending.note.isEmpty ? receipt.summary : "看板补充意见：\(pending.note)"
             try factory.append(update, skipIf: matches) { _ in try link(receipt) }
             return receipt
         } catch let pending as BoardPendingDispatch { throw pending }
@@ -220,7 +221,7 @@ package struct BoardDispatcher: Sendable {
                                          dryRun: Bool = false) async throws -> BoardDispatchReceipt {
         let envs = environments.isEmpty ? Self.configuredEnvironments(profile: profile) : environments
         guard !envs.isEmpty else { throw Problem("请先在监控配置中启用采集环境。") }
-        let title = "监控画板采集 · " + envs.joined(separator: "、")
+        let title = "监控看板采集 · " + envs.joined(separator: "、")
         let target = try destination(BoardRoutePlan(workspace: workspacePath), dryRun: dryRun, collect: true)
         if dryRun {
             return BoardDispatchReceipt(mode: "dry-run", title: title, taskID: "", runID: "dryrun",
@@ -310,7 +311,7 @@ package struct BoardDispatcher: Sendable {
             "Meridian 任务 ID：\(taskID)。按 meridian 技能沿用 --id \(taskID) 打卡，不重复开单。" +
                 "首次打卡时若尚未立项，须同时带上 --project、--title、--client 和 --conversation（当前对话 ID）。",
             "生产边界：\(boundary)",
-            "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按画板方案执行" : userNote)"
+            "用户补充意见（生产边界内最高优先级）：\(userNote.isEmpty ? "按看板方案执行" : userNote)"
         ]
         if !pin.dossierPath.isEmpty { lines.append("先用 read_file 读取研究包 \(pin.dossierPath)，再对照源码核实。") }
         lines.append("\(pin.title) · \(pin.severity.label) · \(pin.environment) · \(pin.day) · \(plan.workspace)")

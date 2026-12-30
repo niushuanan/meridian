@@ -36,7 +36,7 @@ import SwiftUI
         let below = max(Theme.headerHeight + 4, top + anchor.height + 6)
         let above = aboveTrailing || (below + 272 > parent.bounds.height && top > 272)
         let left = Self.leftEdge(anchor: anchor, width: width, windowWidth: parent.bounds.width,
-                                 sidebarWidth: sidebarWidth, alignRight: aboveTrailing)
+                                 sidebarWidth: anchor.midX < sidebarWidth ? 0 : sidebarWidth, alignRight: aboveTrailing)
         let list = ZStack(alignment: above ? .bottomLeading : .topLeading) {
             Color.clear
             options

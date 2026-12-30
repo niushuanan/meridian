@@ -61,6 +61,7 @@ enum SpriteClips {
                               yaw: 12 - 32 * glance, pitch: 8, roll: -4 - 6 * glance,
                               blink: blink(p, 1.86) + blink(p, 5.93))
         case .waking:
+            if !floating { return listening(t, level) }
             let listen = listening(max(0, t - 0.42), level)
             guard t < 0.42 else { return listen }
             let drop = ease(t, 0, 0.14), rebound = ease(t, 0.14, 0.235), settle = ease(t, 0.235, 0.32)
@@ -80,13 +81,13 @@ enum SpriteClips {
         case .thinking:
             return thinking(t)
         case .readyToConfirm:
-            return ready(t, floating)
+            return ready(t)
         case .bubblePop(let slot):
-            return pop(t, slot, floating)
+            return pop(t, slot)
         case .dragHover:
             return SpritePose(scale: 1.078, squash: -0.032 + 0.009 * sin(6 * .pi * t), lift: 0.45, curious: 0.62)
         case .catchDrop:
-            var p = ready(t, floating)
+            var p = ready(t)
             let catchItem = pulse(t, 0, 0.12, 0.12, 0.32), bounce = pulse(t, 0.12, 0.32, 0.32, 0.52)
             p.y = 0.055 * catchItem - 0.085 * bounce
             p.squash += 0.135 * catchItem - 0.055 * bounce
@@ -133,14 +134,14 @@ enum SpriteClips {
                           roll: -3.5 + 7 * scan, blink: eyes, curious: 0.34)
     }
 
-    private static func ready(_ t: Double, _ floating: Bool) -> SpritePose {
+    private static func ready(_ t: Double) -> SpritePose {
         SpritePose(x: 0.03, turn: 3.2, scale: 1.028, squash: -0.018 * wave(t / 3.8), ground: 1,
-                   yaw: floating ? 15 : 0, pitch: floating ? 4 : -9,
+                   yaw: 15, pitch: 4,
                    blink: blink(t.truncatingRemainder(dividingBy: 5.1), 3.7), lift: 0.18, smile: 0.30)
     }
 
-    private static func pop(_ t: Double, _ slot: SpritePhase.Slot, _ floating: Bool) -> SpritePose {
-        var p = ready(t, floating)
+    private static func pop(_ t: Double, _ slot: SpritePhase.Slot) -> SpritePose {
+        var p = ready(t)
         let route = slot == .route
         let glance = pulse(t, 0, 0.12, 0.32, 0.48), follow = pulse(t, 0.32, 0.48, 0.48, 0.62)
         let nod = pulse(t, 0.08, 0.19, 0.21, 0.36)

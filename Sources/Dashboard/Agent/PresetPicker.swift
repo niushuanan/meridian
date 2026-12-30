@@ -81,7 +81,6 @@ struct PresetTrigger: View {
         let tint = preset == nil ? HudPalette.muted : preset?.speedLabel == nil ? HudPalette.soft : HudPalette.warning
         Button(action: state.togglePresets) {
             HStack(spacing: 5) {
-                PresetGlyph(icon: preset?.icon ?? "none")
                 Text(preset?.name ?? (state.presetIssue.isEmpty ? "无预设后缀" : "检查预设"))
                     .ui(11.5, .medium, tint).lineLimit(1)
                 Image(systemName: "chevron.down").ui(8.5, .semibold, tint)
@@ -89,7 +88,7 @@ struct PresetTrigger: View {
                     .animation(reduced ? nil : .easeOut(duration: 0.18), value: state.presetMenuOpen)
             }
             .padding(.horizontal, 8).frame(height: 24)
-            .insetWell(radius: 7, color: tint.opacity(active ? 0.23 : 0.13))
+            .insetWell(radius: 7, color: active ? HudPalette.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-preset")

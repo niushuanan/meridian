@@ -4,14 +4,13 @@ import Instrument
 import WorkbenchCore
 
 @Observable @MainActor final class BoardState {
-    enum Tool { case collector, memories, schedule }
-    enum Mode: Int { case brief, carousel }
-    enum Editor { case note, reason }
+    enum Tool { case collector, environments, schedule }
+    enum Mode: Int { case brief, review }
+    enum Layout { case carousel, grid }
 
     let profile: URL?
     let ledger: BoardLedger?
     private let factory: FactoryLedger?
-    private let scheduler: BoardSchedule?
     @ObservationIgnored weak var workspace: Workspace?
     private(set) var config: WorkbenchConfig
     var workspacePath: String { config.monitor.defaultWorkspace }
@@ -19,7 +18,7 @@ import WorkbenchCore
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var requestedPin: String?
-    @ObservationIgnored private var scheduleStamp: FileStamp?
+    @ObservationIgnored var scheduleStamp: FileStamp?
     @ObservationIgnored private var badgeStamp: FileStamp?
     @ObservationIgnored private var badgeStart = ""
     private(set) var visible = false
@@ -38,13 +37,17 @@ import WorkbenchCore
         didSet { if environment != oldValue { resetReview() } }
     }
     var tool: Tool?
-    var mode = Mode.carousel
+    var mode = Mode.review
+    var layout = Layout.carousel
+    var fromGrid = false
+    var gridFilter = BoardGridFilter.all
     var selection: String?
     var position = 0
     var deferred = [String]()
-    var editor: Editor?
+    var editingNote = false
+    var ignored: Ignored?
+    @ObservationIgnored var undoTimer: Task<Void, Never>?
     var notes = [String: String]()
-    var reasons = [String: String]()
     var routes = [String: BoardRoutePlan]()
     var dossierOpen = false
     var preview: WorkMedia?
@@ -54,18 +57,18 @@ import WorkbenchCore
     var sending = false
     var collecting = false
     var schedule: BoardScheduleState?
-    private(set) var scheduleIssue = ""
+    var pausedSchedule: BoardScheduleState?
+    var scheduleIssue = ""
     var notice = ""
     var noticeError = false
     var collectEnvs: [String]
     var collectWindows = [BoardRun.yesterday]
-    var customWindow = ""
+    var customWindow: BoardRange?
 
     init(root: URL?, profile: URL?, now: Date = Date()) {
         self.profile = profile
         ledger = root.map(BoardLedger.init)
         factory = root.map(FactoryLedger.init)
-        scheduler = profile.map { BoardSchedule(profile: $0) }
         let value = root.map { ConfigFile(root: $0).value } ?? WorkbenchConfig()
         config = value
         collectEnvs = value.monitor.environments
@@ -105,7 +108,7 @@ import WorkbenchCore
     }
 
     var scoped: [BoardPinEntry] {
-        snapshot.canvasEntries(day: selectedDay, environment: environment, includeDeclined: true)
+        snapshot.canvasEntries(day: selectedDay, environment: environment)
     }
 
     // Move skipped discoveries behind the remaining work, keeping delivered cards reachable.
@@ -115,7 +118,7 @@ import WorkbenchCore
         for id in deferred {
             if let i = pending.firstIndex(where: { $0.id == id }) { pending.append(pending.remove(at: i)) }
         }
-        return pending + entries.filter { $0.status != .declined && $0.status != .unread }
+        return pending + entries.filter { $0.status != .unread }
     }
 
     var current: BoardPinEntry? {
@@ -123,7 +126,7 @@ import WorkbenchCore
         return entries.first { $0.id == selection } ?? entries.first
     }
 
-    var briefOpen: Bool { mode == .brief && cards.first?.status == .unread }
+    var briefOpen: Bool { mode == .brief && !cards.isEmpty }
 
     func setVisible(_ active: Bool) {
         guard visible != active else { return }
@@ -147,6 +150,7 @@ import WorkbenchCore
         refreshTask?.cancel()
         refreshTask = nil
         noticeTask?.cancel()
+        finishIgnore()
         notice = ""
         visible = false
     }
@@ -158,12 +162,17 @@ import WorkbenchCore
         let start = BoardClock.shifted(BoardClock.dayKey(zone: config.monitor.zone), by: -6)
         guard initialBadge == nil || badgeStamp != stamp || badgeStart != start else { return }
         refreshTask = Task {
-            let count = await Task.detached(priority: .utility) { try? ledger.unreadCount(since: start) }.value
+            let result = await Task.detached(priority: .utility) { try ledger.unreadCount(since: start) }.result
             guard !Task.isCancelled else { return }
             refreshTask = nil
-            initialBadge = count
-            badgeStamp = stamp
-            badgeStart = start
+            switch result {
+            case .success(let count):
+                initialBadge = count
+                badgeStamp = stamp
+                badgeStart = start
+            case .failure(let error):
+                NSLog("无法刷新监控看板待审数量，保留上次结果。%@", error.localizedDescription)
+            }
         }
     }
 
@@ -171,13 +180,12 @@ import WorkbenchCore
         guard visible, let ledger, let factory else { return }
         refreshTask?.cancel()
         let day = selectedDay ?? snapshot.today
-        let memories = tool == .memories
         let requested = requestedPin
         let zone = config.monitor.zone
         refreshTask = Task {
             defer { if !Task.isCancelled { refreshTask = nil } }
             do {
-                var loaded = try await Self.read(ledger, factory, zone, day, memories, requested)
+                var loaded = try await Self.read(ledger, factory, zone, day, requested)
                 guard !Task.isCancelled else { return }
                 loaded.configuredEnvironments = config.monitor.environments
                 if snapshot.today != loaded.today, selectedDay == snapshot.today {
@@ -198,7 +206,7 @@ import WorkbenchCore
                     requestedPin = nil
                     if loaded.entries.contains(where: { $0.id == requested }) { openPin(requested) }
                     else { flash("找不到这条发现", isError: true) }
-                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, selection == nil, !sending {
+                } else if loaded.shouldShowWelcome, selectedDay == loaded.today, selection == nil, tool == nil, !sending {
                     showBrief()
                 } else if let selection, !sending, !cards.contains(where: { $0.id == selection }) {
                     resetReview()
@@ -211,11 +219,11 @@ import WorkbenchCore
     }
 
     nonisolated private static func read(_ ledger: BoardLedger, _ factory: FactoryLedger, _ zone: TimeZone,
-                                        _ day: String, _ memories: Bool, _ requested: String?) async throws -> BoardSnapshot {
+                                        _ day: String, _ requested: String?) async throws -> BoardSnapshot {
         let today = BoardClock.dayKey(zone: zone)
         let week = BoardClock.shifted(today, by: -6)
         let selected = try requested.flatMap { try ledger.pin(id: $0)?.day } ?? day
-        let pins = try ledger.canvasPins(since: week, day: selected, memories: memories)
+        let pins = try ledger.canvasPins(since: week, day: selected)
         let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
         return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
                                  latest: factory.latest(for: ids),
@@ -227,8 +235,7 @@ import WorkbenchCore
     func showBrief() {
         closePanels()
         selection = nil
-        let first = cards.first
-        mode = first == nil || first?.status == .unread ? .brief : .carousel
+        mode = .brief
     }
 
     func markBriefSeen(duringTour tourActive: Bool) {
@@ -242,7 +249,7 @@ import WorkbenchCore
 
     func closePanels() {
         tool = nil
-        editor = nil
+        editingNote = false
         production = nil
         preview = nil
         dossierOpen = false
@@ -252,43 +259,13 @@ import WorkbenchCore
         closePanels()
         selection = nil
         deferred.removeAll()
+        gridFilter = .all
+        fromGrid = false
     }
 
     func toggle(_ next: Tool) {
         tool = tool == next ? nil : next
-        if tool == .memories { reload() }
-        if tool == .schedule { refreshSchedule() }
-    }
-
-    func refreshSchedule(ifChanged: Bool = true) {
-        guard let scheduler else { return }
-        let stamp = FileStamp(scheduler.file)
-        if ifChanged && stamp == scheduleStamp, schedule != nil || !scheduleIssue.isEmpty { return }
-        scheduleStamp = stamp
-        guard stamp != nil else {
-            schedule = nil
-            scheduleIssue = config.monitor.schedule == nil ? "本机尚未启用自动巡检。" : "本机未找到巡检任务，排班尚未生效。"
-            return
-        }
-        do {
-            schedule = try scheduler.read()
-            scheduleIssue = ""
-        } catch {
-            schedule = nil
-            scheduleIssue = error.localizedDescription
-        }
-    }
-
-    func saveSchedule(hour: Int, minute: Int) {
-        guard let scheduler else { return }
-        do {
-            schedule = try scheduler.updateTime(hour: hour, minute: minute)
-            workspace?.config.reload()
-            tool = nil
-        } catch {
-            refreshSchedule(ifChanged: false)
-            flash(error.localizedDescription, isError: true)
-        }
+        if tool == .schedule { refreshSchedule(ifChanged: false) }
     }
 
     func selectDay(_ day: String?) {
@@ -302,17 +279,29 @@ import WorkbenchCore
         if wasOlder || (day ?? snapshot.today) < snapshot.weekStart { reload() }
     }
 
-    func openPin(_ id: String) {
+    func showGrid() {
+        closePanels()
+        mode = .review
+        layout = .grid
+        fromGrid = false
+    }
+
+    func openPin(_ id: String, fromGrid: Bool = false) {
         guard let entry = snapshot.entries.first(where: { $0.id == id }) else {
             requestedPin = id
             reload()
             return
         }
+        guard entry.status != .declined else {
+            flash("这条发现已忽略")
+            return
+        }
         if !environment.isEmpty && environment != entry.pin.environment { environment = "" }
         if !scoped.contains(where: { $0.id == id }) { selectDay(entry.pin.day) }
         closePanels()
-        if entry.status == .declined { toggle(.memories); return }
-        mode = .carousel
+        mode = .review
+        layout = .carousel
+        self.fromGrid = fromGrid
         selection = id
     }
 

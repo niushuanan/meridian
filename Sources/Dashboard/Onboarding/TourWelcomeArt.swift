@@ -10,10 +10,10 @@ struct TourWelcomeArt: View {
             let rise = layout.size.height * 0.22
             ZStack {
                 ribbons
-                window(.antigravity).rotationEffect(.degrees(-3)).offset(x: -spread, y: -rise)
-                window(.claudeCode).rotationEffect(.degrees(2)).offset(x: spread, y: -rise)
-                window(.codex).rotationEffect(.degrees(-5)).offset(x: -spread * 1.12, y: rise)
-                window(.openCode).rotationEffect(.degrees(5)).offset(x: spread * 1.12, y: rise)
+                mark(.antigravity).rotationEffect(.degrees(-3)).offset(x: -spread, y: -rise)
+                mark(.claudeCode).rotationEffect(.degrees(2)).offset(x: spread, y: -rise)
+                mark(.codex).rotationEffect(.degrees(-5)).offset(x: -spread * 1.12, y: rise)
+                mark(.fish).rotationEffect(.degrees(5)).offset(x: spread * 1.12, y: rise)
                 SpriteView(size: 88, poster: reducedMotion ? 0 : nil)
             }
         }
@@ -21,15 +21,8 @@ struct TourWelcomeArt: View {
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func window(_ brand: BrandLogos) -> some View {
-        VStack(spacing: 0) {
-            Hairline(color: Theme.lineSoft).padding(.top, 10)
-            BrandSymbol(brand: brand).frame(width: 29, height: 29)
-                .frame(maxHeight: .infinity)
-        }
-        .frame(width: 70, height: 56)
-        .insetWell(radius: 10, color: Theme.canvas.opacity(0.82))
-        .hairline(radius: 10, color: Theme.line.opacity(0.85))
+    private func mark(_ brand: BrandLogos) -> some View {
+        BrandSymbol(brand: brand).frame(width: 33, height: 33)
     }
 
     private var ribbons: some View {

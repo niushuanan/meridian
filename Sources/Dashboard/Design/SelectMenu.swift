@@ -29,6 +29,12 @@ enum SelectMetrics {
     }
 }
 
+struct SelectFooter {
+    let title: String
+    let id: String
+    let perform: () -> Void
+}
+
 struct SelectMenu<Value: Equatable>: View {
     let value: Value
     let options: [SelectOption<Value>]
@@ -38,6 +44,7 @@ struct SelectMenu<Value: Equatable>: View {
     var actions = false
     var pageTitle = false
     var onOpen: ((Bool) -> Void)?
+    var footer: SelectFooter?
     let choose: (Value) -> Void
     @State private var open = false
     @State private var hover = false
@@ -70,7 +77,7 @@ struct SelectMenu<Value: Equatable>: View {
                 if open {
                     let width = SelectMetrics.width(options.count, triggerLimit: maxWidth)
                     SelectAnchor(width: width, close: { open = false }) {
-                        OptionList(value: value, options: options, width: width, cancel: { open = false }) { next in
+                        OptionList(value: value, options: options, width: width, footer: footer, cancel: { open = false }) { next in
                             open = false
                             choose(next)
                         }
@@ -80,10 +87,11 @@ struct SelectMenu<Value: Equatable>: View {
     }
 }
 
-private struct OptionList<Value: Equatable>: View {
+struct OptionList<Value: Equatable>: View {
     let value: Value
     let options: [SelectOption<Value>]
     let width: CGFloat
+    let footer: SelectFooter?
     let cancel: () -> Void
     let choose: (Value) -> Void
     @State private var query = ""
@@ -100,7 +108,8 @@ private struct OptionList<Value: Equatable>: View {
         VStack(spacing: 0) {
             if searchable {
                 WorkbenchTextField("搜索", text: $query, height: SelectMetrics.search, plain: true, focusOnAppear: true,
-                    submit: { if let first = rows.first(where: { options[$0].enabled }) { choose(options[first].value) } },
+                    // Return may arrive before SwiftUI redraws the rows for the latest keystroke.
+                    submit: { if let first = filtered.first(where: { options[$0].enabled }) { choose(options[first].value) } },
                     cancel: cancel).padding(.horizontal, 12).ruled()
             }
             if rows.isEmpty {
@@ -115,6 +124,14 @@ private struct OptionList<Value: Equatable>: View {
                 }.scrollBounceBehavior(.basedOnSize)
                     .frame(height: SelectMetrics.row * CGFloat(min(searchable ? 7 : 8, rows.count)))
                     .padding(6)
+            }
+            if let footer {
+                Hairline()
+                ActionButton(footer.title) {
+                    cancel()
+                    footer.perform()
+                }
+                .controlID(footer.id).tourCue(.manage).padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.frame(width: width).floatingPanel().focusEffectDisabled()
     }

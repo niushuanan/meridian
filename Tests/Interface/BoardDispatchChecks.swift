@@ -51,11 +51,18 @@ extension InterfaceChecks {
         try require(try ledger.meta("welcomeSeenDay") == state.snapshot.today, "A normal visit failed to mark the brief as read")
         try await checkBoardSchedule(state, window, profile: profile, snap: snap)
         try await Capture.click(window, "board-brief-enter")
-        try require(state.current?.id == "covers" && !state.dossierOpen, "Unexpected first review")
+        guard let pin = state.current?.pin, pin.id == "covers", !state.dossierOpen else {
+            throw Problem("Unexpected first review")
+        }
+        try require(try ledger.readDossier(for: pin).contains("立即恢复原设置。"), "归档报告缺少验收与回退段落")
         try await Capture.click(window, "board-dossier")
+        try await waitForControl(window, "board-dossier-report")
+        try await waitForControl(window, "board-dossier-drawer") {
+            Capture.frame(window, "board-dossier-drawer")?.maxX == window.frame.width
+        }
         let drawer = try headerFrame(window, "board-dossier-drawer")
-        try require(drawer.width == Theme.inspectorWidth && drawer.maxX == window.frame.width &&
-                    Capture.frame(window, "board-dossier-report") != nil, "Missing full archived dossier")
+        try require(drawer.width == Theme.inspectorWidth && drawer.maxX == window.frame.width,
+                    "排查详情尺寸或右边界错误 \(drawer)")
         try snap("board-06-dossier")
         try await wheel(window, dy: -55, at: "board-dossier-drawer", expected: false)
         try require(state.current?.id == "covers", "Scrolling dossier moved the card")
@@ -65,10 +72,10 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-editor-submit")
         try require(try queueEmpty() && state.production?.note == draft, "Note bypassed production confirmation")
         try await boardKey(window, 53)
-        try require(state.production == nil && state.dossierOpen && state.editor == .note && state.notes["covers"] == draft,
+        try require(state.production == nil && state.dossierOpen && state.editingNote && state.notes["covers"] == draft,
                     "Escape discarded the draft or closed the drawer")
         try await boardKey(window, 53)
-        try require(state.editor == nil && state.dossierOpen, "Escape did not dismiss the editor first")
+        try require(!state.editingNote && state.dossierOpen, "Escape did not dismiss the editor first")
         try await boardKey(window, 53)
         try require(!state.dossierOpen && Capture.frame(window, "board-dossier-report") == nil, "Drawer retained report content")
         try await checkRoute(state, sample: sample, window: window, snap: snap)
@@ -85,7 +92,7 @@ extension InterfaceChecks {
         try require(try ledger.pin(id: "covers")?.status == .unread && state.sending, "Accepted without a receipt")
         _ = try await boardReply(bridge, conversation: "", ok: false)
         try await Capture.settle(window)
-        try require(state.noticeError && state.notice.contains("拒绝投递") && !state.sending && state.editor == .note &&
+        try require(state.noticeError && state.notice.contains("拒绝投递") && !state.sending && state.editingNote &&
                     state.notes["covers"] == draft && state.current?.id == "covers" && state.current?.status == .unread,
                     "Rejected receipt changed the review or lost the note")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
@@ -94,7 +101,7 @@ extension InterfaceChecks {
         try require(state.pendingDispatches["covers"] != nil && state.notes["covers"] == draft &&
                     Capture.frame(window, "board-carousel-start") == nil, "Uncertain receipt allowed another dispatch")
         try await Capture.click(window, "board-abandon")
-        try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editor == .note &&
+        try require(try queueEmpty() && state.pendingDispatches["covers"] == nil && state.editingNote &&
                     state.notes["covers"] == draft, "Abandonment resent the request or discarded the draft")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
         let request = object(try await boardReply(bridge, conversation: sample.ag, ok: false, mode: "agentapi-as-user"))!
@@ -102,10 +109,13 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(state.badgeText == "3" && state.cards.allSatisfy { $0.pin.linkedTaskID.isEmpty } &&
                     state.pendingDispatches["covers"]?.taskID == request.text("taskId"), "Lost the first pending task")
+        state.ignore(pin)
+        try require(try state.ignored == nil && ledger.pin(id: pin.id)?.status == .unread && state.notes[pin.id] == draft,
+                    "等待回执的发现被忽略或丢失了补充要求")
         try snap("board-07b-before-checkin")
         var checkIn = WorkUpdate()
         checkIn.id = request.text("taskId")
-        checkIn.project = "画板"
+        checkIn.project = "看板"
         checkIn.title = "核对封面"
         checkIn.client = .antigravity
         checkIn.conversation = sample.ag
@@ -148,54 +158,18 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-results") != nil, "Last receipt did not complete review")
         try await checkBoardLinks(model, window, spy: spy, delivered: delivered, approved: approved, root: root, snap: snap)
-        try await checkCollection(model, window, sample: sample, bridge: bridge, ledger: ledger)
-    }
-
-    private func checkBoardSchedule(_ state: BoardState, _ window: NSWindow, profile: URL,
-                                    snap: (String) throws -> Void) async throws {
-        func select(_ name: String, value: String) async throws {
-            try await Capture.click(window, name)
-            try await boardText(value, in: window)
-            try await boardKey(window, 36)
-        }
-        try await Capture.click(window, "board-schedule")
-        try require(Capture.frame(window, "board-schedule-clear") != nil, "Initial schedule conflict")
-        try await select("board-schedule-hour", value: "03时")
-        try require(Capture.frame(window, "board-schedule-conflict") != nil &&
-                    state.schedule?.time == "02:00", "Conflict preview wrote a change or missed the overlap")
-        try snap("board-08-schedule")
-        try await boardKey(window, 53)
-        let schedule = BoardSchedule(profile: profile)
-        try require(try schedule.read().time == "02:00", "Cancel changed the schedule")
-        try await Capture.click(window, "board-schedule")
-        try await select("board-schedule-minute", value: "30分")
-        try await Capture.click(window, "board-schedule-save")
-        try require(try schedule.read().time == "02:30" && state.schedule?.time == "02:30" &&
-                    state.config.monitor.schedule?.minute == 30 &&
-                    Capture.frame(window, "定时 02:30") != nil && state.tool == nil, "Schedule write or toolbar refresh failed")
-        let original = try Data(contentsOf: schedule.file)
-        let change = MonitorScheduleConfig(hour: 4, minute: 0, timeZone: "Asia/Shanghai")
-        try schedule.updatedData(change).write(to: schedule.file, options: .atomic)
-        state.refreshSchedule()
-        try require(state.schedule?.time == "04:00", "未回读外部排班变更")
-        try FileManager.default.removeItem(at: schedule.file)
-        state.refreshSchedule()
-        try require(state.schedule == nil && state.scheduleIssue.contains("未生效"), "没有本机调度仍显示自动巡检")
-        try original.write(to: schedule.file)
-        state.refreshSchedule()
-        state.workspace?.config.save { $0.monitor.schedule = nil }
-        try require(state.schedule == nil && !schedule.file.exists && !state.scheduleIssue.isEmpty, "清除排班后仍显示自动巡检")
+        try await checkCollection(model, window, sample: sample, bridge: bridge, ledger: ledger, snap: snap)
     }
 
     private func checkRoute(_ state: BoardState, sample: ContextFixture, window: NSWindow,
                             snap: (String) throws -> Void) async throws {
+        guard let i = state.collaborationChoices.firstIndex(of: .agSolo) else { throw Problem("Missing migrated solo workflow") }
+        try await Capture.click(window, "board-route-mode")
+        guard let menu = SelectSurface.current(in: window) else { throw Problem("协作模式没有展开") }
+        try await Capture.click(window, x: menu.optionsRect.midX, y: menu.optionsRect.minY + 6 + (CGFloat(i) + 0.5) * Theme.rowHeight)
         try await Capture.click(window, "board-route")
         try require(Capture.frame(window, "board-route-list") != nil, "No route choices")
         try await wheel(window, dy: -55, expected: false)
-        guard let flow = state.collaborationChoices.first(where: { $0 == .agSolo }) else {
-            throw Problem("Missing migrated solo workflow")
-        }
-        try await Capture.click(window, state.loopName(flow))
         try snap("board-09-route")
         try await Capture.click(window, "board-target-" + sample.ag)
         guard let plan = state.routes["covers"] else { throw Problem("Missing selected route") }
@@ -233,7 +207,7 @@ extension InterfaceChecks {
                     "Recheck card linked the wrong pipeline task")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
         try await Capture.click(window, "每日简报")
-        try require(!state.briefOpen && Capture.frame(window, "board-results") != nil, "First visit repeated or no results")
+        try require(state.briefOpen && Capture.frame(window, "board-results") != nil, "手选简报没有保留已审结果")
         try snap("board-10-completed")
         try await Capture.click(window, "board-flow-covers")
         try require(model.page == .pipeline && model.delivery.selected == delivered.linkedTaskID,
@@ -241,7 +215,7 @@ extension InterfaceChecks {
     }
 
     private func checkCollection(_ model: Workspace, _ window: NSWindow, sample: ContextFixture, bridge: URL,
-                                 ledger: BoardLedger) async throws {
+                                 ledger: BoardLedger, snap: (String) throws -> Void) async throws {
         var input = BoardPinInput()
         input.title = "新增巡检发现"
         input.route = BoardRoutePlan(workspace: sample.folder.path, conversationID: sample.codex, collab: .agSolo, agentID: "codex")
@@ -254,7 +228,7 @@ extension InterfaceChecks {
         let state = model.board
         try require(!state.visible && state.cards.count == 3, "Offscreen board loaded incoming rows")
         try await Capture.click(window, "page-\(Page.board.rawValue)")
-        try require(state.cards.count == 4 && !state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
+        try require(state.cards.count == 4 && state.briefOpen, "On return, found \(state.cards.count) items, mode \(state.mode), seen \(state.snapshot.seenWelcomeDay)")
         state.openPin(pin.id)
         try await Capture.settle(window)
         try await Capture.click(window, "board-check-receipt")
@@ -272,12 +246,13 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(state.current?.id == selected && state.collectEnvs == ["新站"] && state.tool == .collector &&
                     state.workspacePath == sample.folder.path, "Target change moved the review or closed the collection form")
+        let windowText = try await checkBoardRange(state, window, snap: snap)
         try await Capture.click(window, "board-collect-submit")
         _ = try await boardReply(bridge, conversation: sample.ag)
         try await Capture.settle(window)
         let run = try ledger.runs().first
-        try require(run?.environments == ["新站"] && run?.conversationID == sample.ag && state.tool == nil &&
-                    Capture.frame(window, "board-inspecting") != nil, "Collection lost its targets or the receipt")
+        try require(run?.environments == ["新站"] && run?.windows == [windowText] && run?.conversationID == sample.ag && state.tool == nil &&
+                    Capture.frame(window, "board-inspecting") == nil, "Collection lost its targets or the receipt")
     }
 
     private func prepareBoard(_ sample: ContextFixture, bridge: URL, ledger: BoardLedger) throws {
@@ -294,8 +269,8 @@ extension InterfaceChecks {
         try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
         let config = #"{"workspace":"\#(project.path)","targets":[{"name":"Limix 主站"}]}"#
         try Data(config.utf8).write(to: bridge.appending(path: "targets.json"))
-        for (id, name, cron) in [("daily-monitor-board", "画板深研", "0 2"), ("sync", "主干同步", "30 1"),
-                                 ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {
+        for (id, name, cron) in [("daily-monitor-board", "看板深研", "0 2"), ("sync", "主干同步", "30 1"),
+                                 ("midnight", "日结", "0 0"), ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {
             let folder = profile.appending(path: ".gemini/config/sidecars/" + id)
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
             let json = #"{"builtin":"schedule","display_name":"\#(name)","args":["CRON_TZ=Asia/Shanghai \#(cron) * * *","keep"]}"#

@@ -3,7 +3,9 @@ import Instrument
 import WorkbenchCore
 
 struct AgentPageView: View {
+    static let heroSize: CGFloat = 240
     let model: Workspace
+    @Environment(\.tourShowcasing) private var demo
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var pointer: CGPoint?
 
@@ -14,25 +16,32 @@ struct AgentPageView: View {
             PageHeader(page: .agent) { _ in
                 Spacer(minLength: 0)
                 let routing = state.routing
-                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", icon: "folder", height: 26) {
+                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
                     state.recorder.cancel()
                     if routing.presented { routing.close() }
                     else { routing.presented = true }
                 }
-                .insetWell(radius: Theme.segRadius, color: routing.presented ? Theme.pill : .clear)
-                .controlID("agent-scope")
-                HotkeyKeycap(recorder: state.recorder)
+                .controlID("agent-scope").tourCue(.scope)
+                let recorder = state.recorder
+                let tint: Color? = recorder.recording ? HudPalette.deep : recorder.saved ? Theme.done : nil
+                ActionButton(recorder.recording ? "按下新键" : recorder.binding.label,
+                             tint: tint, height: 26, action: recorder.begin)
+                    .accessibilityLabel("修改全局唤醒快捷键").help("点击修改唤醒快捷键").controlID("agent-key")
             }
             GeometryReader { area in
                 let stage: AgentState.Stage = state.floating ? .idle : state.stage
                 let active = stage != .idle
                 let showingScope = state.routing.presented && !active
-                let freeWidth = area.size.width - RouterScopePanel.width - RouterScopePanel.inset
                 let mid = area.size.width * 0.5
-                let x = showingScope ? min(mid, max(freeWidth * 0.5, freeWidth - 190)) : mid
-                let center = CGPoint(x: x, y: area.size.height * 0.46 - (active ? 54 : 0))
-                let top = center.y + (stage == .listening ? 84 : 80)
-                ZStack(alignment: .top) {
+                let compact = area.size.width < 820
+                let gap: CGFloat = compact ? 20 : 28
+                let width: CGFloat = compact ? 448 : 480
+                let x = active ? mid - (gap + (stage == .listening ? 162 : width)) / 2 : mid
+                let center = CGPoint(x: x, y: area.size.height * 0.46)
+                let leading = x + Self.heroSize / 2 + gap
+                let top = max(24, center.y - 96)
+                let still = reduced || state.poster != nil
+                ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(Rectangle()).onTapGesture {
                         guard !state.floating else { return }
                         state.presetMenuOpen = false
@@ -42,23 +51,24 @@ struct AgentPageView: View {
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
                               visible: model.agentPageVisible)
                         .position(center)
-                        .opacity(showingScope ? 0.38 : 1)
-                        .animation(reduced ? nil : .easeOut(duration: 0.16), value: showingScope)
-                    if stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
+                    if !demo && stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
                         RunningClone(flight: flight, origin: center, rise: max(70, center.y - 26), poster: state.poster)
                             .transition(.identity)
                     }
                     Group {
                         if stage == .listening {
-                            VoicePulse(state: state).transition(reduced ? .opacity.animation(.easeOut(duration: 0.16)) : .scale(scale: 0.7, anchor: .top).combined(with: .opacity))
+                            VoicePulse(state: state)
+                                .transition(still ? .identity : .scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
+                                .offset(x: leading, y: center.y - 22)
                         } else if stage == .composing {
-                            AgentCapsules(state: state, room: area.size.height - top)
-                                .transition(reduced ? .opacity.animation(.easeOut(duration: 0.16)) : .scale(scale: 0.84, anchor: .top).combined(with: .opacity))
+                            AgentCapsules(state: state, room: area.size.height - top, width: width, ceiling: top)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .transition(still ? .identity : .scale(scale: 0.84, anchor: .leading).combined(with: .opacity))
+                                .offset(x: leading, y: top)
                         }
                     }
                     .opacity(state.fading ? 0 : 1)
-                    .padding(.top, top)
-                    .animation(reduced ? nil : .easeIn(duration: 0.18), value: state.fading)
+                    .animation(still ? nil : .easeIn(duration: 0.18), value: state.fading)
                 }
                 .frame(width: area.size.width, height: area.size.height)
                 .onContinuousHover { phase in
@@ -66,7 +76,7 @@ struct AgentPageView: View {
                         pointer = CGPoint(x: p.x - center.x, y: p.y - center.y)
                     } else { pointer = nil }
                 }
-                .animation(reduced ? nil : .spring(duration: 0.38, bounce: 0.20), value: stage)
+                .animation(still ? nil : .spring(duration: 0.38, bounce: 0.16), value: stage)
                 .overlay(alignment: .bottom) {
                     if flight.arrived, let receipt = flight.receipt {
                         DispatchToast(receipt: receipt, agent: state.routing.agents.identity(receipt.client)) {
@@ -79,10 +89,9 @@ struct AgentPageView: View {
                 .animation(reduced ? nil : .easeOut(duration: 0.2), value: flight.arrived)
                 .overlay {
                     if state.routing.presented {
-                        ZStack(alignment: .topTrailing) {
-                            Color.clear.contentShape(Rectangle()).onTapGesture { state.routing.close() }
+                        ZStack {
+                            Theme.canvas.contentShape(Rectangle()).onTapGesture { state.routing.close() }
                             RouterScopePanel(state: state.routing, height: area.size.height)
-                                .padding(.top, 10).padding(.trailing, RouterScopePanel.inset)
                         }
                     }
                 }
@@ -118,17 +127,16 @@ private struct AgentHero: View {
             } else if state.expanded { state.showCandidates() }
             else { state.listen() }
         } label: {
-            SpriteView(size: 168, phase: phase, rms: active ? state.rms : 0,
+            SpriteView(size: AgentPageView.heroSize, phase: phase, rms: active ? state.rms : 0,
                        pointer: pointer,
                        hovered: hovered, pressed: pressed,
                        candidate: active && state.expanded ? state.highlighted : nil,
                        editing: active && state.editing, visible: visible, poster: state.poster)
-                .scaleEffect(active ? 124.0 / 168 : 1)
-                .frame(width: 200, height: active ? 152 : 200)
+                .frame(width: 252, height: 252)
                 .contentShape(Rectangle())
         }
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
         .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .accessibilityLabel(state.stage == .listening ? "结束聆听" : "开始聆听").controlID("agent-hero")
+        .accessibilityLabel(state.stage == .listening ? "结束聆听" : "开始聆听").controlID("agent-hero").tourCue(.hero)
     }
 }

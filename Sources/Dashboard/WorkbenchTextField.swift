@@ -52,12 +52,9 @@ struct WorkbenchTextField: View {
         }
         .padding(.horizontal, plain ? 0 : percentage ? 8 : 10)
         .frame(height: height)
-        .background {
-            if !plain {
-                RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
-                    .fill(!focused && hovered ? Theme.inset : Theme.canvas)
-                    .hairline(color: focused ? Theme.control : Theme.line)
-            }
+        .clipped()
+        .overlay(alignment: .bottom) {
+            if !plain { Hairline(color: focused ? Theme.control : hovered ? Theme.line : Theme.lineSoft) }
         }
         .onHover { hovered = $0 }
         .focusEffectDisabled()
@@ -147,6 +144,11 @@ struct WorkbenchTextField: View {
             }
         }
         func makeCoordinator() -> Coordinator { Coordinator(self) }
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: Field, context: Context) -> CGSize? {
+            guard let width = proposal.width else { return nil }
+            return CGSize(width: width, height: ceil(size * 1.5))
+        }
+
         func makeNSView(context: Context) -> Field {
             let field = Field(frame: .zero)
             field.primary = autofocus
@@ -156,7 +158,11 @@ struct WorkbenchTextField: View {
             field.focusRingType = .none
             field.drawsBackground = false
             field.usesSingleLineMode = true
-            field.lineBreakMode = .byClipping
+            field.maximumNumberOfLines = 1
+            field.clipsToBounds = true
+            field.cell?.wraps = false
+            field.cell?.isScrollable = true
+            field.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             field.setAccessibilityLabel(prompt)

@@ -4,16 +4,17 @@ import AppKit
 @testable import WorkbenchCore
 @testable import MenuPanel
 
-extension InterfaceChecks {
-    func waitForControl(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2),
-                        ready: () -> Bool = { true }) async throws {
-        let deadline = ContinuousClock.now + timeout
-        while Capture.frame(window, name) == nil || !ready() {
-            guard ContinuousClock.now < deadline else { throw Problem("Control not ready: \(name)") }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+@MainActor
+func waitForControl(_ window: NSWindow, _ name: String, timeout: Duration = .seconds(2),
+                    ready: () -> Bool = { true }) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while Capture.frame(window, name) == nil || !ready() {
+        guard ContinuousClock.now < deadline else { throw Problem("Control not ready: \(name)") }
+        try await Task.sleep(for: .milliseconds(20))
     }
+}
 
+extension InterfaceChecks {
     func checkEdges(_ rect: CGRect, _ list: CGRect, width: CGFloat, id: String) throws {
         let right = rect.midX >= (Theme.sidebarWidth + width) / 2
         let delta = right ? list.maxX - rect.maxX : list.minX - rect.minX

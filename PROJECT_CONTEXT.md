@@ -87,12 +87,17 @@ meridian digest --hours 1 --project 门店体验 --json
 
 - **程序坞**　启动后自动打开主窗。⌘W 只关主窗，程序坞和菜单栏仍可用。点程序坞图标或从 Finder、Spotlight 再打开时，已打开的主窗回到前台并保留当前页签。关窗后再开是一次新的主窗会话，默认进入 Token 观测台。⌘Q 退出两个进程。
 - 单击菜单栏 Meridian 图标打开轻面板。顶栏的 MB 表示常驻宿主的物理占用，内存分区表示整机。点图标可看“关于 Meridian”，点刷新重读本地数据。⌘O 打开主窗，⌘K 打开命令栏，退出可用底部按钮或面板内的 ⌘Q。
-- 主窗默认为 1180 × 740 pt，最小 960 × 640 pt。冷启动进入 Token 观测台。⌘1 至 ⌘6 依次打开 Super Agent、Token 观测台、Codex 账号台、监控画板、交付流水线和内存看板。⌘W 关闭主窗时，菜单栏和本地采集继续运行。
-- 双击侧栏的 Super Agent 可改名，回车或移开焦点保存，Esc 取消，留空恢复默认名。名称最多 20 个字符，标题、页面菜单、命令栏和画板同步更新。样本模式只在内存中生效。
-- 每天首次打开监控画板，有待审项时先显示「每日简报」。点一行直达对应卡片，点「进入轮盘审阅」从第一项开始。顶栏可选环境、从最早有记录的一天逐日翻看，或汇总近 7 天。点「定时」可调整每天的巡检时间，保存前会提示接下来 2.5 小时内重叠的任务。
-- 轮盘支持左右键、滚轮、横滑和点击两侧卡片。点「深研报告」查看原始证据，点缩略图看大图。「先跳过」将当前项放到待审队尾。「暂不同意」可填理由，之后可从「已避坑」恢复。
-- 在主卡下方选择项目、对话和协作方式。涉及线上操作时，确认范围后才能派发，也可以只改代码。取消或派发失败会保留补充意见。收到桌面对话回执后，可从卡片和拍板结果直接打开对话或查看交付流水线。
-- 轻敲右 Shift 开始说话，再敲一次结束。按住说话则松手结束。可在 Super Agent 页点击右上角键帽改键，或直接点击精灵。点击路由或按 Tab 选择对话，在下方微调提示词、粘贴截图或拖入文件。回车派发，⇧↩ 换行，Esc 收起候选或取消。
+- 主窗默认为 1180 × 740 pt，最小 960 × 640 pt。冷启动进入 Token 观测台。⌘1 至 ⌘6 依次打开 Commander、Token 观测台、Codex 账号台、监控看板、交付流水线和内存看板。⌘W 关闭主窗时，菜单栏和本地采集继续运行。
+- 首次使用会展示新手指引。侧栏底部的信息按钮提供「重播新手指引」和「关于 Meridian」。实景演示在独立的内存工作台中播放，使用示例项目、任务、模型价格和 350 天的示范用量，不读取真实会话，也不启动语音或派发服务。首次主动跳过或完成时只记住关闭选择。
+- 导览会循环演示可见页面。点进度段跳幕，空格暂停或继续，左右键切换，Esc 退出。开启系统「减少动态效果」后，每幕停在关键画面。路由范围和监控环境在对应页面就地调整。
+- 双击侧栏的 Commander 可改名，回车或移开焦点保存，Esc 取消，留空恢复默认名。名称最多 20 个字符，标题、页面菜单、命令栏和看板同步更新。样本模式只在内存中生效。
+- 每天首次打开监控看板，有待审项时先显示「每日简报」。按风险逐条查看，或点「进入画布」按状态筛选。点小卡聚焦，按 G 切换轮盘和画布，编辑文字时保留正常输入。轮盘支持方向键、滚轮、横滑和点击两侧预览。
+- 点「排查详情」查看原始证据和日志，点缩略图看大图。「跳过」将当前项放到待审队尾。「忽略」立即移除当前项，6 秒内可撤销或补充原因。后续巡检仍可用 CLI 查阅忽略记录。
+- 在卡内选择派发目标和协作方式。涉及线上操作时，确认范围后才能派发，也可以只改代码。取消或派发失败会保留补充意见。收到桌面对话回执后，可直接打开对话或查看交付流水线。
+- 从环境菜单或「补采」就地添加和管理监控环境。可按天回看历史或汇总近 7 天，补采时可从月历选择起止日期和时间。「定时」可暂停、恢复原任务，或按 5 分钟调整。排班表列出本机任务，并标明哪些任务没有固定的每日启动时间。与每日定时任务冲突时，可以点「建议空闲时段」预览，保存后生效。
+- 系统设置分为 AI 驱动引擎、协作工具、交付阶段、工作区与预设、体检与备份。DeepSeek Harness 默认使用 `dsh --profile acp`，切换到 CLI 时使用 `dsh --profile headless -`。已有 DeepSeek API 配置可以继续使用。
+- 在「等待我确认时归入」选择唯一的确认阶段或「无」。独立日常通道仍使用 `workflow.outside`。在工作区展开要修改的目录，停用目录默认折叠。指令预设的选用条件和附加内容支持换行，移开焦点保存，Esc 放弃本次编辑。
+- 轻敲右 Shift 开始说话，再敲一次结束。按住说话则松手结束。在 Commander 页点击精灵也能开始口述。要更换快捷键，点右上角当前的按键名称，再按下新键。点击路由或按 Tab 选择对话，在下方微调提示词、粘贴截图或拖入文件。回车派发，⇧↩ 换行，Esc 收起候选或取消。
 - 直接打字或拖入附件后输入指令也能定位对话。输入至少 6 个字、停顿约 600 毫秒后，助手会重新推荐目标。手动选过的对话保持不变。改写或追加口述会清除旧的执行建议。
 - 路由胶囊和候选列表统一显示「客户端 / 文件夹 / 主题」。路由模型为每条候选概括 6–14 字中文主题，新对话同时显示「新对话」。候选列表同时显示对话摘要，悬停查看完整摘要和原话。缺少有效主题时，优先使用摘要主线，再用已有对话的短标题。
 - 底栏预设菜单可预览发送时追加的后缀，也可选「无预设后缀」。首次从随包的 `Router/presets.json` 复制到数据目录，之后保留用户修改。编辑保存后再展开菜单即可重读。文件是 JSON 数组，每条需要唯一的 `id`、`name`、`suffix`，可加 `icon`（`workflow`、`design` 或 `turbo`）、`summary`、`routingHint`、`folderMatch` 和 `preferredClient`。留空数组即可清空预设。
@@ -129,7 +134,7 @@ meridian digest --hours 1 --project 门店体验 --json
 | --- | --- |
 | `Sources/Instrument/Factory` | `WorkProject` 识别主仓和项目别名，`WorkUpdate` 生成事件。`WorkTitle` 在写入和读取时整理任务名。`WorkStage` 随事件写入 JSON，旧事件缺该字段时只按已上报的步骤和状态在内存中归类，无需改表或回写。`FactoryLedger` 用 macOS 内置 SQLite 先建表和索引，再在一次 `BEGIN IMMEDIATE` 事务里查找任务、写入事件、提交，再发分布式通知。只读查询不会新建文件。 |
 | `Sources/WorkbenchCore/Pipeline` | `WorkItem` 把同一任务的事件串成接力过程，`FactorySnapshot` 提供队列、播报和总结，`FactoryStats` 计算效能。`ConversationActions` 负责打开客户端，`AntigravityNavigator` 只在点击时通过 macOS 辅助功能操作对话窗口。 |
-| `Sources/Instrument/Monitor`、`Sources/WorkbenchCore/Monitor` 和 `Sources/Dashboard/Monitor` | `BoardLedger` 按环境和根因聚合发现，单独记录验真日期。`BoardSchedule` 保存排班时同步清理旧版巡检模板中写死的时刻。`BoardRouting` 提供项目和对话，`BoardDispatcher` 收到 Sidecar v2 的对话 ID 后关联任务。超时后画板按原请求查询回执。画板只在展开报告时读归档正文。 |
+| `Sources/Instrument/Monitor`、`Sources/WorkbenchCore/Monitor` 和 `Sources/Dashboard/Monitor` | `BoardLedger` 按环境和根因聚合发现，单独记录验真日期。`BoardSchedule` 保存排班时同步清理旧版巡检模板中写死的时刻。`BoardRouting` 提供项目和对话，`BoardDispatcher` 收到 Sidecar v2 的对话 ID 后关联任务。超时后看板按原请求查询回执。看板只在展开报告时读归档正文。 |
 | `Sources/Dashboard/Pipeline` | `DeliveryState` 收到通知后异步读取快照。时间线、交付总览、历史、总结和抽屉共用它。打开主窗读取一次，手动刷新只读本地。 |
 | `Sources/Resident` 与 `Sources/MenuPanel` | 常驻进程用 AppKit 管理状态栏和全局热键，语音信号只唤起助手。面板打开时订阅打卡通知并查询任务最新状态，关闭后取消订阅。 |
 | `Sources/Dashboard/Agent`、`Voice`、`Sprite` | 主窗和非激活浮窗共用一份草稿、候选和附件。音频采集与识别只在助手里启动，云朵和眼睛由原生矢量绘制。 |
@@ -156,7 +161,7 @@ meridian digest --hours 1 --project 门店体验 --json
 - `meridian status --json` 查看概况，`meridian token summary --range 7d --json` 看近 7 天，`meridian token models --range 30d --top 5 --json` 看排行。`meridian memory --top 8 --json` 查看占用最高的应用。
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
 - ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
-- 在助手顶栏的「路由范围」里为 Antigravity 和 Codex 分别选择项目、编辑备注。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
+- 在 Commander 的「路由范围」里添加本机目录，按接收任务的工具分别启停目录、编辑项目备注和别名。打开浮层时精灵保持居中，点外部或按 Esc 关闭。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
 - 常驻进程每 5 分钟通知工作台检查更新。工作台未运行时调用 `meridian router sync`，完成后退出。只将新增的明确问答交给 Gemini Helium（xhigh）整理。每条摘要保留初始目标、里程碑、当前进展和关键词，展示文本最多 200 字。`Router/map.sqlite` 存放摘要、读取进度、全文索引和确认后的改选计数。
 - 工作台的命令栏、路由、转写和摘要共用一个 ACP 进程，空闲 5 分钟退出。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
 - 转写默认使用 Gemini Helium（low）。目录名、项目备注、活跃对话的关键词和本地术语会帮助识别专有名词。确认发送后，口述中被手动替换的短词可保存在 `Router/vocabulary.json`，供后续转写使用。匹配失败时仍可从本机候选中选择。
@@ -195,7 +200,7 @@ meridian digest --hours 1 --project 门店体验 --json
 
 **日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置串行编译四个目标，在隔离目录运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
 
-**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、轮盘、深研报告、排班和线上确认、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
+**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、画布、轮盘、排查详情、排班、补采、环境管理、线上确认、五幕导览、设置长文本、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
 
 **按需发版与装机**　仅在准备升级本机运行版、改动涉及打包、图标、Skill 或 `Info.plist`，或用户明确要求发版装机时，在干净的主仓 `main` 完整构建并验证一次。
 
@@ -213,4 +218,4 @@ zsh -f Tests/run.zsh
 - 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。单独构建 CLI 和宿主时应使用不同的 SwiftPM 输出目录，参考 `Tests/run.zsh`。
 - `Packaging/build.zsh` 用 `sips` 和 `iconutil` 生成五组 1×、2× 图层。128、256、512 px 的 JPEG 2000 候选图使用质量参数 99。仅 1024 px 层用 45，保留原图与其余九个图层。`Packaging/Icon.swift` 逐槽比较字节数，只有 JP2 加上 8 字节头仍小于原槽时才替换，否则保留原 PNG。AppKit 再读回 ICNS，核验十个槽位、透明边缘和中心，输出 1024 px 预览。
 - 默认测试与实拍在独立临时目录中运行，系统沙箱禁止访问真实的 Codex 目录、cc-switch 数据和账号保管库，禁止出站连接。设置 `MERIDIAN_DSH_DIR` 后，打包时的 CLI 探测和测试沙箱都会禁止读写该目录，测试还会核验读取、写入和删除权限。未设置时跳过 DSH 源码隔离检查。用 `--factory` 单独检查签名 CLI、分布式通知与菜单字段。`--capture` 通过签名包生成 [2× 实拍图](dist/QA/)，只拍摄隔离样本。客户端打开使用替身，避免真实跳转和改动剪贴板。
-- 显式传入 `--ledger` 才核对本机账本和 DSH 环回用量。`--digest` 核对各时间窗的打卡条数。`--brand-proof` 生成 20 个品牌的矢量标对照。`zsh -f Tests/live-harness.zsh --bootstrap-only` 读取本机已登录的模型列表。`zsh -f Tests/live-harness.zsh --router-only` 用虚构项目验证真实双路返回，后接一段 16 kHz PCM WAV 文件还可验证纯语音输入。无参数时验证命令栏与会话生命周期，空闲测试缩短为 2 秒。传入 `--lifecycle-only` 可实测默认的 5 分钟空闲退出。`zsh -f Tests/run.zsh --chrome` 可在临时目录生成 Super Agent 主窗和悬浮窗的 2× PNG。
+- 显式传入 `--ledger` 才核对本机账本和 DSH 环回用量。`--digest` 核对各时间窗的打卡条数。`--brand-proof` 生成 20 个品牌的矢量标对照。`zsh -f Tests/live-harness.zsh --bootstrap-only` 读取本机已登录的模型列表。`zsh -f Tests/live-harness.zsh --router-only` 用虚构项目验证真实双路返回，后接一段 16 kHz PCM WAV 文件还可验证纯语音输入。无参数时验证命令栏与会话生命周期，空闲测试缩短为 2 秒。传入 `--lifecycle-only` 可实测默认的 5 分钟空闲退出。`zsh -f Tests/run.zsh --chrome` 可在临时目录生成 Commander 主窗和悬浮窗的 2× PNG。

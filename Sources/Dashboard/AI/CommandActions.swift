@@ -83,7 +83,7 @@ extension Workspace {
             let label = commands.issue.isEmpty ? "由 \(provider.name) 查证" : "重新提问"
             matches.append(.init(action: .ask, title: label))
         } else if !matches.contains(where: { $0.action == settings.action }) {
-            matches.append(.init(action: settings.action, title: "在系统设置中选择 AI 基座"))
+            matches.append(.init(action: settings.action, title: "在系统设置中选择 AI 引擎"))
         }
         return matches
     }

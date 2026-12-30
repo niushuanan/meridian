@@ -156,19 +156,21 @@ import WorkbenchCore
     }
 
     // Exercise DSH's wire format. Both comparison curves come from the sample ledger.
-    private static func sampleForecast(_ actual: [UInt64], _ recent: [[UInt64]]) -> Forecast {
-        let remaining = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 38, 149, 153, 157, 172, 180, 177, 165, 161, 148, 138, 129, 103]
+    static func sampleForecast(_ actual: [UInt64], _ recent: [[UInt64]], remainingMillions: Int = 1870) -> Forecast {
+        let rhythm = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 38, 149, 153, 157, 172, 180, 177, 165, 161, 148, 138, 129, 103]
+        let scale = Double(remainingMillions) / Double(rhythm.reduce(0, +))
         let week = (0..<24).map { h in Double(recent.reduce(UInt64(0)) { $0 + $1[h] }) / 7 }
-        let used = actual.reduce(0, +), left = remaining.reduce(0, +) * 1_000_000
+        let used = actual.reduce(0, +), left = remainingMillions * 1_000_000
+        let total = used + UInt64(left)
         let hours: [[String: Any]] = actual.indices.map { i in
-            ["hour": i, "actual": actual[i], "remaining": remaining[i] * 1_000_000]
+            ["hour": i, "actual": actual[i], "remaining": Double(rhythm[i]) * scale * 1_000_000]
         }
         let reference: [String: Any] = [
             "yesterday": ["available": true, "date": "2026-12-24", "hours": recent[0]] as [String: Any],
             "week": ["days": 7, "hours": week] as [String: Any]
         ]
-        let all: [String: Any] = ["actual": used, "remaining": left, "total": used + UInt64(left), "hours": hours,
-                                  "comparisons": reference, "lower": 2_870_000_000, "upper": 3_540_000_000]
+        let all: [String: Any] = ["actual": used, "remaining": left, "total": total, "hours": hours,
+                                  "comparisons": reference, "lower": total - 340_000_000, "upper": total + 330_000_000]
         let fixture: [String: Any] = ["forecasts": ["all": all], "cutoffHour": 11.7, "date": "2026-12-25",
                                      "generatedAt": Int(now.timeIntervalSince1970 * 1000), "model": "sample"]
         return try! JSONDecoder().decode(Forecast.self, from: JSONSerialization.data(withJSONObject: fixture))

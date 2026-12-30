@@ -1,4 +1,5 @@
-import SwiftUI
+import AppKit
+import Observation
 import Instrument
 
 @MainActor @Observable final class WakeRecorder {
@@ -72,37 +73,6 @@ import Instrument
         feedback = Task {
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
             saved = false
-        }
-    }
-}
-
-struct HotkeyKeycap: View {
-    let recorder: WakeRecorder
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var hovered = false
-    @State private var pulse = false
-
-    var body: some View {
-        let active = recorder.recording
-        let color = active ? HudPalette.accent.opacity(pulse ? 0.68 : 0.35) : recorder.saved ? Theme.done.opacity(0.55) : Theme.line
-        Button { recorder.begin() } label: {
-            Text(active ? "按下新键" : recorder.binding.label)
-                .ui(12, .medium, active ? HudPalette.deep : hovered ? Theme.ink : Theme.ink2)
-                .padding(.horizontal, 10).frame(minWidth: 64, minHeight: 26)
-                .insetWell(radius: Theme.rowRadius, color: active ? HudPalette.accent.opacity(0.09) : hovered ? Theme.pill : Theme.inset)
-                .overlay {
-                    RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
-                        .strokeBorder(color, lineWidth: active ? 1 : Theme.pixel)
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .accessibilityLabel("修改全局唤醒快捷键").controlID("agent-key")
-        .animation(reduced ? nil : .spring(duration: 0.22, bounce: 0.3), value: recorder.binding.label)
-        .animation(reduced ? nil : .easeOut(duration: 0.22), value: recorder.saved)
-        .onChange(of: active) {
-            if active && !reduced { withAnimation(.easeInOut(duration: 0.6).repeatForever()) { pulse = true } }
-            else { pulse = false }
         }
     }
 }

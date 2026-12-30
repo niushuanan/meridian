@@ -1,7 +1,10 @@
 import SwiftUI
+import MenuPanel
 
 final class PromptText: NSTextView {
     weak var state: AgentState?
+    var setting: PromptEditor.Setting?
+    private var cancelling = false
     var streaming = false {
         didSet { if streaming != oldValue { needsDisplay = true } }
     }
@@ -54,12 +57,17 @@ final class PromptText: NSTextView {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         state?.editing = false
+        setting?.finish(cancelling ? nil : string)
+        cancelling = false
         return true
     }
 
     override func didChangeText() {
         super.didChangeText()
-        if !hasMarkedText() { state?.edited(string) }
+        if !hasMarkedText() {
+            state?.edited(string)
+            setting?.change(string)
+        }
     }
 
     override func paste(_ sender: Any?) {
@@ -67,9 +75,14 @@ final class PromptText: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
+        if setting != nil, !hasMarkedText(), event.keyCode == 53 {
+            cancelling = true
+            window?.makeFirstResponder(nil)
+            return
+        }
+        if let state, !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
             if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) }
-            else { state?.send() }
+            else { state.send() }
             return
         }
         super.keyDown(with: event)
@@ -77,7 +90,26 @@ final class PromptText: NSTextView {
 }
 
 struct PromptEditor: NSViewRepresentable {
-    let state: AgentState
+    struct Setting {
+        let title: String
+        let value: String
+        let heights: ClosedRange<CGFloat>
+        let change: (String) -> Void
+        let finish: (String?) -> Void
+    }
+
+    let state: AgentState?
+    let setting: Setting?
+
+    init(state: AgentState) {
+        self.state = state
+        setting = nil
+    }
+
+    init(setting: Setting) {
+        state = nil
+        self.setting = setting
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -96,9 +128,15 @@ struct PromptEditor: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.font = .systemFont(ofSize: 13.5)
-        editor.textColor = NSColor(HudPalette.primary)
-        editor.insertionPointColor = NSColor(HudPalette.soft)
-        editor.selectedTextAttributes = [.backgroundColor: NSColor(HudPalette.accent.opacity(0.55))]
+        if let setting {
+            editor.setting = setting
+            editor.textColor = Daylight.ink
+            editor.insertionPointColor = Daylight.ink
+        } else {
+            editor.textColor = NSColor(HudPalette.primary)
+            editor.insertionPointColor = NSColor(HudPalette.soft)
+            editor.selectedTextAttributes = [.backgroundColor: NSColor(HudPalette.accent.opacity(0.55))]
+        }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = 3.5
         editor.defaultParagraphStyle = style
@@ -110,15 +148,25 @@ struct PromptEditor: NSViewRepresentable {
         editor.autoresizingMask = [.width]
         editor.minSize = .zero
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.setAccessibilityLabel("提示词")
+        editor.setAccessibilityLabel(setting?.title ?? "提示词")
         scroll.documentView = editor
         editor.unregisterDraggedTypes()
-        state.editor = editor
+        state?.editor = editor
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? PromptText else { return }
+        if let setting {
+            editor.setting = setting
+            editor.isEditable = context.environment.isEnabled
+            if editor.string != setting.value && !editor.hasMarkedText() {
+                editor.string = setting.value
+                editor.scrollToBeginningOfDocument(nil)
+            }
+            return
+        }
+        guard let state else { return }
         editor.isEditable = !state.locked
         editor.streaming = state.streaming
         if editor.string != state.prompt, !editor.hasMarkedText() {
@@ -136,7 +184,12 @@ struct PromptEditor: NSViewRepresentable {
         container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         manager.ensureLayout(for: container)
         let textHeight = max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
-        let cap: CGFloat = state.attachments.isEmpty ? 160 : 133
+        if let limits = setting?.heights {
+            let height = min(limits.upperBound, max(limits.lowerBound, ceil(textHeight + 1)))
+            editor.minSize = NSSize(width: 0, height: height)
+            return CGSize(width: width, height: height)
+        }
+        let cap: CGFloat = state?.attachments.isEmpty == true ? 160 : 133
         let available = min(cap, proposal.height ?? cap)
         return .init(width: width, height: max(19, min(available, ceil(textHeight + 1))))
     }

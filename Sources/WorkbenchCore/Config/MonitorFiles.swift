@@ -5,7 +5,7 @@ import Instrument
 struct MonitorFiles {
     private typealias Row = [String: Any]
     let profile: URL
-    private var file: URL { DesktopBridge(profile: profile).directory.appending(path: "targets.json") }
+    var file: URL { DesktopBridge(profile: profile).directory.appending(path: "targets.json") }
 
     private func document() throws -> Row {
         guard (FileStamp(file)?.size ?? 0) > 0 else { return [:] }
@@ -60,17 +60,17 @@ struct MonitorFiles {
         return try JSONSerialization.data(withJSONObject: row, options: [.prettyPrinted, .withoutEscapingSlashes])
     }
 
-    func commit(from old: MonitorConfig, to new: MonitorConfig, _ save: () throws -> Void) throws {
+    func commit(from old: MonitorConfig, to new: MonitorConfig, syncSchedule: Bool, _ save: () throws -> Void) throws {
         var changes = [(URL, Data)]()
         if old.targets != new.targets || old.defaultWorkspace != new.defaultWorkspace || old.enabled != new.enabled {
             changes.append((file, try patched(new, previous: old)))
         }
         let schedule = BoardSchedule(profile: profile)
-        let paused = schedule.file.appendingPathExtension("paused")
+        let paused = schedule.pausedFile
         var moved: (from: URL, to: URL)?
         var written = [(URL, Data?)]()
         do {
-            if old.schedule != new.schedule {
+            if syncSchedule || old.schedule != new.schedule {
                 // Only sidecar.json runs. Keep the external job and its private arguments intact while paused.
                 if new.schedule == nil, schedule.file.exists { moved = (schedule.file, paused) }
                 if new.schedule != nil, !schedule.file.exists, paused.exists { moved = (paused, schedule.file) }

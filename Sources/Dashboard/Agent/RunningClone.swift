@@ -31,6 +31,7 @@ struct RunningClone: View {
     let rise: CGFloat
     var floating = false
     var poster: Double?
+    var destination: CGPoint?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -62,7 +63,7 @@ struct RunningClone: View {
         let run = CloneMotion(seconds: t, rise: rise, floating: floating)
         guard run.opacity > 0 else { return }
         let color = Color(cgColor: glaze.ink)
-        let radius = (floating ? 18.0 : 29.0) * run.scale
+        let radius = (floating ? 18.0 : 34.0) * run.scale
         let dust = SpriteClips.pulse(t, 0.045, 0.15, 0.22, 0.45)
         if dust > 0 {
             var puff = context
@@ -76,7 +77,12 @@ struct RunningClone: View {
         }
         var moving = context
         moving.opacity *= run.opacity
-        moving.translateBy(x: run.point.x, y: run.point.y)
+        if let destination {
+            let p = SpriteClips.ease(t, 0, CloneMotion.duration)
+            moving.translateBy(x: (destination.x - origin.x) * p,
+                               y: (destination.y - origin.y) * p - 82 * sin(.pi * p))
+            moving.scaleBy(x: -1, y: 1)
+        } else { moving.translateBy(x: run.point.x, y: run.point.y) }
         moving.scaleBy(x: radius, y: radius)
         moving.rotate(by: .degrees(run.lean))
         if t > 0.09 {

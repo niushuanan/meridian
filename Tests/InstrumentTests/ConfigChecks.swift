@@ -25,6 +25,12 @@ extension Core {
         equal(preview.home, "pipeline")
         equal(preview.onboardingDismissed, false)
         equal(profile.exists, false)
+        let app = profile.appending(path: "Applications/DeepSeek Harness.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let harness = ConfigDetect(profile: profile).agents.first { $0.id == "dsh" }
+        equal(harness?.name, "DeepSeek Harness")
+        equal(harness?.logoKey, "dsh")
+        try FileManager.default.removeItem(at: app)
         let current = try store.initialize()
         let first = FileStamp(store.file)
         equal(try store.initialize(), current)

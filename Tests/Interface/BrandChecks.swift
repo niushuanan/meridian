@@ -172,7 +172,12 @@ import SwiftUI
         try require(BrandLogos.provider("智谱 · glm-5.3") == .zhipu && BrandLogos.provider("Kimi · k3.2-flash") == .kimi &&
                     BrandLogos.resolve("Moonshot") == .kimi && BrandLogos.resolve("Z.ai") == .zhipu,
                     "Provider and legacy alias resolution")
-        for brand in [BrandLogos.openAI, .zhipu] {
+        try require(BrandLogos.resolve("DeepSeek Harness") == .fish && BrandLogos.resolve("DSH") == .fish &&
+                    BrandLogos.modelMark("deepseek-v4-pro", vendor: "DeepSeek") == .deepSeek, "Harness 和模型厂商标识混淆")
+        guard case .solid(let blue) = BrandLogos.deepSeek.artwork.layers.first?.paint, blue.rgb == 0x4D6BFE else {
+            throw Problem("DeepSeek 模型厂商应保留蓝鲸")
+        }
+        for brand in [BrandLogos.openAI, .zhipu, .fish] {
             guard case .solid(let ink) = brand.artwork.layers.first?.paint, ink.rgb == 0x18181B else {
                 throw Problem("\(brand) logo must use black brand ink")
             }
