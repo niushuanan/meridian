@@ -22,13 +22,64 @@ package enum BoardPinKind: String, Codable, Sendable, CaseIterable {
     }
 }
 
+package enum BoardSeverity: String, Codable, Sendable, CaseIterable {
+    case p0, p1, p2
+    package var label: String {
+        switch self {
+        case .p0: "线上高危"
+        case .p1: "代码隐患"
+        case .p2: "体验跃升"
+        }
+    }
+}
+
+package enum BoardCollabMode: String, Codable, Sendable, CaseIterable {
+    case agCodex = "ag-codex", agSolo = "ag-solo"
+
+    package init?(rawValue: String) {
+        switch rawValue {
+        case "ag-codex", "agCodex": self = .agCodex
+        case "ag-solo", "agSolo": self = .agSolo
+        default: return nil
+        }
+    }
+
+    package var label: String {
+        switch self {
+        case .agCodex: "AG + Codex 规范研发流"
+        case .agSolo: "Antigravity 独立执行"
+        }
+    }
+}
+
+package struct BoardRoutePlan: Codable, Equatable, Sendable {
+    package var workspace, projectID, conversationID, conversationTitle: String
+    package var collab: BoardCollabMode
+    package var isNewConversation: Bool { conversationID.isEmpty }
+
+    package init(workspace: String = "", projectID: String = "", conversationID: String = "",
+                 conversationTitle: String = "", collab: BoardCollabMode = .agCodex) {
+        self.workspace = workspace
+        self.projectID = projectID
+        self.conversationID = conversationID
+        self.conversationTitle = conversationTitle
+        self.collab = collab
+    }
+
+    package var record: [String: Any] {
+        ["workspace": workspace, "projectID": projectID, "conversationID": conversationID,
+         "conversationTitle": conversationTitle, "collab": collab.rawValue, "isNewConversation": isNewConversation]
+    }
+}
+
 package enum BoardPinStatus: String, Codable, Sendable, CaseIterable {
-    case unread, active, done, declined
+    case unread, active, verifying, done, declined
     package var label: String {
         switch self {
         case .unread: "待审阅"
         case .active: "处理中"
-        case .done: "已上线"
+        case .verifying: "待复检"
+        case .done: "已验真解决"
         case .declined: "已不同意"
         }
     }
@@ -60,6 +111,31 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
     package var status: BoardPinStatus
     package var declinedReason, userNote: String
     package var linkedTaskID, conversationID: String
+    package var severity: BoardSeverity
+    package var issueKey, firstDay: String
+    package var seenCount: Int
+    package var steps: [String]
+    package var dossierPath, prodAction: String
+    package var route: BoardRoutePlan
+    package var verificationNote: String
+    package var resolvedSteps: [String] {
+        if !steps.isEmpty { return steps }
+        return proposal.split(separator: "→").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    package func reviewStatus(_ workState: WorkState?) -> BoardPinStatus {
+        status == .active && !linkedTaskID.isEmpty && workState == .done ? .verifying : status
+    }
+
+    mutating func reopen(day: String, note: String) {
+        self.day = day
+        status = .unread
+        verificationNote = note.isEmpty ? "复检发现问题复发，已重新打开。" : note
+        linkedTaskID = ""
+        conversationID = ""
+    }
+
     // Zero lets the canvas place an axis. Saved centers use viewport units, including scrolled rows.
     package var posX, posY: Double
     package var createdAt, updatedAt: Date
@@ -71,13 +147,19 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
                  declinedReason: String = "", userNote: String = "",
                  linkedTaskID: String = "", conversationID: String = "",
                  posX: Double = 0, posY: Double = 0,
-                 createdAt: Date = Date(), updatedAt: Date = Date()) {
+                 createdAt: Date = Date(), updatedAt: Date = Date(),
+                 severity: BoardSeverity = .p1, issueKey: String = "", firstDay: String = "", seenCount: Int = 1,
+                 steps: [String] = [], dossierPath: String = "", prodAction: String = "",
+                 route: BoardRoutePlan = .init(), verificationNote: String = "") {
         self.id = id; self.day = day; self.environment = environment; self.kind = kind
         self.title = title; self.summary = summary; self.metrics = metrics
         self.evidence = evidence; self.origin = origin; self.proposal = proposal; self.modules = modules; self.rawSample = rawSample
         self.media = media; self.status = status; self.declinedReason = declinedReason
         self.userNote = userNote; self.linkedTaskID = linkedTaskID; self.conversationID = conversationID
         self.posX = posX; self.posY = posY; self.createdAt = createdAt; self.updatedAt = updatedAt
+        self.severity = severity; self.issueKey = issueKey; self.firstDay = firstDay.isEmpty ? day : firstDay
+        self.seenCount = seenCount; self.steps = steps; self.dossierPath = dossierPath
+        self.prodAction = prodAction; self.route = route; self.verificationNote = verificationNote
     }
 
     package init(from decoder: Decoder) throws {
@@ -104,6 +186,15 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
         posY = try c.decodeIfPresent(Double.self, forKey: .posY) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+        severity = try c.decodeIfPresent(BoardSeverity.self, forKey: .severity) ?? .p1
+        issueKey = try c.decodeIfPresent(String.self, forKey: .issueKey) ?? ""
+        firstDay = try c.decodeIfPresent(String.self, forKey: .firstDay) ?? day
+        seenCount = try c.decodeIfPresent(Int.self, forKey: .seenCount) ?? 1
+        steps = try c.decodeIfPresent([String].self, forKey: .steps) ?? []
+        dossierPath = try c.decodeIfPresent(String.self, forKey: .dossierPath) ?? ""
+        prodAction = try c.decodeIfPresent(String.self, forKey: .prodAction) ?? ""
+        route = try c.decodeIfPresent(BoardRoutePlan.self, forKey: .route) ?? .init()
+        verificationNote = try c.decodeIfPresent(String.self, forKey: .verificationNote) ?? ""
     }
 
     package var record: [String: Any] {
@@ -113,6 +204,9 @@ package struct BoardPin: Codable, Equatable, Sendable, Identifiable {
          "media": media.map { ["path": $0.path, "caption": $0.caption, "kind": $0.kind.rawValue] },
          "status": status.rawValue, "statusLabel": status.label, "declinedReason": declinedReason,
          "userNote": userNote, "linkedTaskID": linkedTaskID, "conversationID": conversationID,
+         "severity": severity.rawValue, "severityLabel": severity.label, "issueKey": issueKey,
+         "firstDay": firstDay, "seenCount": seenCount, "steps": steps, "resolvedSteps": resolvedSteps,
+         "dossierPath": dossierPath, "prodAction": prodAction, "route": route.record, "verificationNote": verificationNote,
          "posX": posX, "posY": posY, "createdAt": createdAt.formatted(.iso8601),
          "updatedAt": updatedAt.formatted(.iso8601)]
     }
@@ -158,6 +252,15 @@ package struct BoardPinInput: Sendable {
     package var modules = ""
     package var rawSample = ""
     package var media = [WorkMedia]()
+    package var severity: BoardSeverity = .p1
+    package var issueKey = ""
+    package var firstDay = ""
+    package var seenCount = 1
+    package var steps = [String]()
+    package var dossierSourcePath = ""
+    package var prodAction = ""
+    package var route = BoardRoutePlan()
+    package var verificationNote = ""
     package var posX, posY: Double?
     package init() {}
 }

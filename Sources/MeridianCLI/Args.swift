@@ -7,7 +7,8 @@ struct Args {
         "token": ["summary", "models", "forecast"],
         "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit"],
         "work": ["update", "done", "list", "feed", "stats"],
-        "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect"],
+        "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect",
+                  "routes", "schedule", "verify"],
         "digest": ["day", "week", "month"],
         "open": ["token", "accounts", "board", "pipeline", "digest", "memory", "commands"],
         "skill": ["check", "install"]
@@ -42,7 +43,14 @@ struct Args {
     meridian digest [day|week|month] [--offset 0|-1] [--project 名称]
     meridian digest --hours 1|3|6|12|24 [--project 名称]
     meridian memory [--top N]
-    meridian board [list|add|act|decline|restore|run-start|run-finish|memories|collect]
+    meridian board [list|decline|restore|run-start|run-finish|memories|collect|routes]
+    meridian board add --title 标题 [--severity p0|p1|p2] [--issue-key 根因] [--step 步骤，可重复]
+        [--dossier 研究包路径] [--prod-action 生产动作] [--route-workspace 目录]
+        [--route-conv 对话ID] [--route-conv-title 对话标题] [--collab ag-codex|ag-solo]
+    meridian board act --id ID [--note 补充意见] [--code-only] [--dry-run]
+    act 会一并授权卡片列明的生产动作。仅改代码请加 --code-only，预览请加 --dry-run。
+    meridian board schedule [--time HH:MM]
+    meridian board verify --id ID --result cleared|recurred [--note 复检结果]
     meridian open [token|accounts|board|pipeline|digest|memory|commands]
     meridian skill [install|check] [--target antigravity|codex|all]
     """
@@ -51,7 +59,8 @@ struct Args {
     private var options = [String: String]()
     private(set) var media = [String]()
     private(set) var metrics = [String]()
-    var hasOptions: Bool { !options.isEmpty || !media.isEmpty || !metrics.isEmpty }
+    private(set) var steps = [String]()
+    var hasOptions: Bool { !options.isEmpty || !media.isEmpty || !metrics.isEmpty || !steps.isEmpty }
     subscript(_ key: String) -> String? { options[key] }
     func has(_ key: String) -> Bool { options[key] != nil }
     func positive(_ key: String, fallback: Int) throws -> Int {
@@ -90,8 +99,12 @@ struct Args {
         case "work.stats": keys = ["days", "project"]
         case "board.list": keys = ["day", "status", "kind", "env"]
         case "board.add":
-            keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "origin", "proposal", "modules", "raw-sample", "media", "gif", "x", "y"]
-        case "board.act": keys = ["id", "note"]; flags = ["dry-run"]
+            keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "origin", "proposal",
+                    "modules", "raw-sample", "media", "gif", "x", "y", "severity", "issue-key", "step", "dossier",
+                    "prod-action", "route-workspace", "route-conv", "route-conv-title", "collab"]
+        case "board.act": keys = ["id", "note"]; flags = ["dry-run", "code-only"]
+        case "board.schedule": keys = ["time"]
+        case "board.verify": keys = ["id", "result", "note"]
         case "board.decline": keys = ["id", "reason"]
         case "board.restore": keys = ["id"]
         case "board.run-start": keys = ["env", "window", "conversation", "note"]
@@ -117,6 +130,7 @@ struct Args {
             else if keys.contains(key), let value = rest.popFirst(), !value.hasPrefix("--"), !value.isEmpty {
                 if key == "media" || key == "gif" { media.append(value) }
                 else if key == "metric" { metrics.append(value) }
+                else if key == "step" && command == "board.add" { steps.append(value) }
                 else { options[key] = value }
             } else { throw Failure.usage }
         }

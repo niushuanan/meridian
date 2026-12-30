@@ -6,11 +6,13 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
     package var pin: BoardPin
     package var progress: Int?
     package var workState: WorkState?
-    package var status: BoardPinStatus { workState == .done ? .done : pin.status }
+    package var status: BoardPinStatus { pin.reviewStatus(workState) }
 
     package var deliveryLabel: String? {
-        guard !pin.linkedTaskID.isEmpty, status == .active || status == .done else { return nil }
-        if status == .done { return "已完成" }
+        guard !pin.linkedTaskID.isEmpty else { return nil }
+        if status == .verifying { return "已合入 · 待复检" }
+        if status == .done { return status.label }
+        guard status == .active else { return nil }
         if let workState, workState != .working { return workState.label }
         return progress.map { "处理中 \($0)%" } ?? "处理中"
     }
