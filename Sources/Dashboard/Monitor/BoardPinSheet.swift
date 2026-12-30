@@ -172,7 +172,7 @@ private struct BoardProposal<Fallback: View>: View {
         let visible = workspace.page == .board && workspace.delivery.windowVisible
         VStack(alignment: .leading, spacing: 10) {
             if pin.media.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     InsetSeg(items: pin.media.map(\.caption), selected: $index, compact: true)
                 }
             }

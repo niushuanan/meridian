@@ -98,7 +98,7 @@ struct AttachmentStrip: View {
     let state: AgentState
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(state.attachments) { file in
                     AttachmentChip(file: file) { state.attachments.removeAll { $0.id == file.id } }
