@@ -22,7 +22,11 @@ struct AgentPageView: View {
                     else { routing.presented = true }
                 }
                 .controlID("agent-scope").tourCue(.scope)
-                HotkeyKeycap(recorder: state.recorder)
+                let recorder = state.recorder
+                let tint: Color? = recorder.recording ? HudPalette.deep : recorder.saved ? Theme.done : nil
+                ActionButton(recorder.recording ? "按下新键" : recorder.binding.label,
+                             tint: tint, height: 26, action: recorder.begin)
+                    .accessibilityLabel("修改全局唤醒快捷键").help("点击修改唤醒快捷键").controlID("agent-key")
             }
             GeometryReader { area in
                 let stage: AgentState.Stage = state.floating ? .idle : state.stage
