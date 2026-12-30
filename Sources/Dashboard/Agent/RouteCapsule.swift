@@ -3,6 +3,7 @@ import WorkbenchCore
 
 struct AgentCapsules: View {
     let state: AgentState
+    let room: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -16,14 +17,30 @@ struct AgentCapsules: View {
                             .transition(reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                     }
                 }
-                .zIndex(20)
+                .zIndex(state.expanded ? 2 : 0)
             PromptCapsule(state: state)
                 .opacity(state.expanded ? 0.42 : 1)
                 .allowsHitTesting(!state.expanded)
                 .accessibilityHidden(state.expanded)
         }
         .frame(width: state.floating ? 448 : 480)
+        .overlay(alignment: .topLeading) {
+            if state.presetMenuOpen {
+                GeometryReader { area in
+                    let below = room - area.size.height - 12
+                    // The page has free canvas above the capsule. The desktop panel ends just above it.
+                    let above = state.floating ? area.size.height - 40 : 248
+                    let upwards = below < min(208, above)
+                    PresetDropdown(state: state, limit: upwards ? above : below)
+                        .fixedSize()
+                        .frame(width: area.size.width, height: area.size.height, alignment: upwards ? .bottomLeading : .topLeading)
+                        .offset(x: 73, y: upwards ? -38 : area.size.height + 5)
+                }
+                .transition(.opacity)
+            }
+        }
         .animation(reduced ? nil : .spring(duration: 0.24, bounce: 0.14), value: state.expanded)
+        .animation(reduced ? nil : .spring(duration: 0.22, bounce: 0.12), value: state.presetMenuOpen)
         .animation(reduced ? nil : .spring(duration: 0.26, bounce: 0.12), value: state.attachments.count)
         .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.18), value: state.awaitingText)
     }
@@ -44,12 +61,6 @@ private struct RouteCapsule: View {
                     if let row = state.target {
                         ClientMark(client: row.client)
                         RouteLabel(row: row, compact: false)
-                        if row.isNew { Spacer(minLength: 0) }
-                        else {
-                            Text("-").ui(12.5, .regular, HudPalette.faint)
-                            Text(row.lastUserQuestion).ui(12.5, .regular, HudPalette.detail)
-                                .lineLimit(1).modifier(EdgeFade()).frame(height: 19)
-                        }
                     } else {
                         Text("找不到可用的对话，点击重新查找").ui(12.5, .medium, HudPalette.muted)
                         Spacer()
@@ -66,6 +77,7 @@ private struct RouteCapsule: View {
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
         .accessibilityLabel(state.target?.displayLabel ?? "选择对话")
+        .help(state.target?.preview ?? "")
         .onHover { hovered = $0 }
     }
 }
@@ -73,22 +85,18 @@ private struct RouteCapsule: View {
 private struct RouteLabel: View {
     let row: RouterCandidate
     let compact: Bool
-
     var body: some View {
+        let size = compact ? 12.0 : 12.5
         HStack(spacing: 6) {
-            let size = compact ? 12.0 : 12.5
             Text(row.client.name).ui(size, .semibold, HudPalette.primary).fixedSize()
             Text("/").ui(size, .regular, HudPalette.faint)
             Text(row.folderName).ui(size, .medium, HudPalette.secondary)
-                .lineLimit(1).frame(maxWidth: 140, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-            if row.isNew {
-                Text("/").ui(size, .regular, HudPalette.faint)
-                Text("新对话").ui(11, .medium, HudPalette.soft)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .insetWell(radius: 6, color: HudPalette.accent.opacity(0.18))
-            }
+                .lineLimit(1).frame(maxWidth: compact ? 100 : 118, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+            Text("/").ui(size, .regular, HudPalette.faint)
+            Text(row.destination).ui(size, .medium, HudPalette.detail).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -126,26 +134,20 @@ private struct CandidateRow: View {
         Button { state.select(index) } label: {
             HStack(alignment: .center, spacing: 10) {
                 ClientMark(client: item.client)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 5) {
-                        RouteLabel(row: item, compact: true)
-                        if !item.isNew && item.updatedAt != .distantPast {
-                            Text("·").ui(10.5, .regular, HudPalette.faint)
-                            Text(ago).ui(10.5, .regular, HudPalette.muted)
-                        }
-                    }
-                    Text(item.isNew ? "在此项目新开一段独立对话" : item.lastUserQuestion)
-                        .ui(11.5, .regular, HudPalette.muted).lineLimit(1).modifier(EdgeFade()).frame(height: 16)
+                RouteLabel(row: item, compact: true)
+                if !item.isNew && item.updatedAt != .distantPast {
+                    Text(ago).ui(10.5, .regular, HudPalette.muted).fixedSize()
                 }
                 if current { Image(systemName: "checkmark").ui(11, .semibold, HudPalette.soft) }
                 Text("\(index + 1)").ui(10.5, .medium, HudPalette.muted)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(minHeight: 46)
+            .frame(minHeight: 38)
             .insetWell(radius: 11, color: current ? HudPalette.selected : hot ? HudPalette.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-candidate-\(index)")
+        .help(item.preview).accessibilityLabel(item.displayLabel)
         .onHover { enter in
             if enter { state.highlighted = index }
             else if hot { state.highlighted = nil }

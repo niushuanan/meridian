@@ -81,6 +81,7 @@ import SwiftUI
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
         state.focusRequested = false
         state.inputKeys.removeAll()
+        state.presetMenuOpen = false
         state.expanded = false
         state.highlighted = nil
         if firstResponder is PromptText { makeFirstResponder(nil) }
@@ -172,7 +173,7 @@ struct AgentHudView: View {
                 if listen {
                     VoicePulse(state: state).padding(.top, 8)
                 } else {
-                    AgentCapsules(state: state)
+                    AgentCapsules(state: state, room: AgentHudPanel.stage.height - 16)
                         .scaleEffect(smooth && state.stage == .dispatched ? 0.97 : 1)
                         .animation(smooth ? .easeOut(duration: 0.07) : nil, value: state.stage == .dispatched)
                         .transition(.scale(scale: 0.78, anchor: .leading).combined(with: .opacity))

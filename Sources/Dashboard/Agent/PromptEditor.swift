@@ -24,6 +24,7 @@ final class PromptText: NSTextView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
+        state?.presetMenuOpen = false
         window?.makeKey()
         super.mouseDown(with: event)
     }
@@ -116,6 +117,7 @@ struct PromptEditor: NSViewRepresentable {
         manager.ensureLayout(for: container)
         let textHeight = max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
         let cap: CGFloat = state.attachments.isEmpty ? 160 : 133
-        return .init(width: width, height: min(cap, max(19, ceil(textHeight + 1))))
+        let available = min(cap, proposal.height ?? cap)
+        return .init(width: width, height: max(19, min(available, ceil(textHeight + 1))))
     }
 }

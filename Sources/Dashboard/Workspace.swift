@@ -175,6 +175,7 @@ import MenuPanel
             if page == .agent, !agent.floating {
                 agent.recorder.cancel()
                 agent.expanded = false
+                agent.presetMenuOpen = false
                 if agent.stage == .listening { agent.interrupt() }
             }
             page = target

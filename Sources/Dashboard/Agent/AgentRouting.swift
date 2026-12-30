@@ -22,6 +22,25 @@ extension AgentState {
     func clearSuggestion() {
         title = ""
         mode = "execute"
+        if !presetPinned { selectedPresetID = nil }
+    }
+
+    func reloadPresets() {
+        do {
+            presets = try presetStore.load()
+            presetIssue = ""
+        } catch {
+            presets = []
+            presetIssue = "无法读取预设，请检查 presets.json"
+        }
+        if locating == nil { reconcilePreset() }
+    }
+
+    func reconcilePreset() {
+        if selectedPresetID != nil, activePreset?.matches(target) != true {
+            selectedPresetID = nil
+            presetPinned = false
+        }
     }
 
     func edited(_ value: String) {
@@ -60,8 +79,12 @@ extension AgentState {
             case .snapshot, .edit:
                 candidates = snapshot.fallback(for: text)
                 selected = 0
+                // A provisional folder must not discard a manual choice before the router replies.
                 guard case .edit = input, router != nil,
-                      text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else { return }
+                      text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6 else {
+                    reconcilePreset()
+                    return
+                }
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
                 guard !pinned, prompt == text else { return }
                 routeBusy = !expanded
@@ -70,14 +93,17 @@ extension AgentState {
             guard let router else {
                 candidates = snapshot.fallback(for: text)
                 selected = 0
+                reconcilePreset()
                 return
             }
-            let plan = await router.route(text, snapshot: snapshot, wav: wav)
+            let plan = await router.route(text, snapshot: snapshot, wav: wav, presets: presets)
             guard !Task.isCancelled, !pinned else { return }
             candidates = plan.candidates
             title = plan.title
             mode = plan.mode
             selected = 0
+            if !presetPinned { selectedPresetID = plan.presetId }
+            reconcilePreset()
             pose = .bubblePop(.route)
         }
     }

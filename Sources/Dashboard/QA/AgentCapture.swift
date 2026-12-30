@@ -7,11 +7,11 @@ extension Scenes {
         [
             RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample",
                             conversationId: "board", lastUserQuestion: "把监控画板的每日简报卡片间距调紧凑",
-                            updatedAt: Date().addingTimeInterval(-720)),
+                            updatedAt: Date().addingTimeInterval(-720), topic: "简报卡片间距调整"),
             RouterCandidate(client: .codex, folderPath: "/Preview/Workspace", conversationId: "editor",
                             lastUserQuestion: "修复对话流式输出时长代码块的滚动回弹",
-                            updatedAt: Date().addingTimeInterval(-1680)),
-            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample")
+                            updatedAt: Date().addingTimeInterval(-1680), topic: "长代码块滚动回弹"),
+            RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian", projectId: "sample", topic: "监控画板每日简报")
         ]
     }
 

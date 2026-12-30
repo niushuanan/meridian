@@ -63,6 +63,7 @@ extension AgentState {
         guard let store, !locked else { return }
         if stage == .idle || stage == .listening { manual() }
         expanded = false
+        presetMenuOpen = false
         pose = .catchDrop
         issue = ""
         fileBatches.append((urls, image, convert))

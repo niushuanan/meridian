@@ -22,7 +22,9 @@ struct AgentPageView: View {
                 let top = center.y + (stage == .listening ? 84 : 80)
                 ZStack(alignment: .top) {
                     Color.clear.contentShape(Rectangle()).onTapGesture {
-                        if !state.floating && state.expanded { state.showCandidates() }
+                        guard !state.floating else { return }
+                        state.presetMenuOpen = false
+                        if state.expanded { state.showCandidates() }
                     }
                     AgentHero(state: state, active: active,
                               pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
@@ -32,7 +34,7 @@ struct AgentPageView: View {
                         if stage == .listening {
                             VoicePulse(state: state).transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
                         } else if stage == .composing {
-                            AgentCapsules(state: state)
+                            AgentCapsules(state: state, room: area.size.height - top)
                                 .transition(.scale(scale: 0.84, anchor: .top).combined(with: .opacity))
                         } else if stage == .dispatched, let receipt = flight.receipt {
                             HStack(spacing: 8) {
