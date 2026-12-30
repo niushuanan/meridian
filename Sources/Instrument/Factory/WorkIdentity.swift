@@ -20,7 +20,7 @@ package struct WorkClient: RawRepresentable, Codable, Equatable, Sendable {
         .init(id: "antigravity", name: "Antigravity", logoKey: "antigravity", adapter: .antigravity, skillDir: "~/.gemini/config/skills"),
         .init(id: "codex", name: "Codex", logoKey: "codex", adapter: .codex, skillDir: "~/.codex/skills"),
         .init(id: "claude-code", name: "Claude Code", logoKey: "claude-code", adapter: .claudeCode, skillDir: "~/.claude/skills"),
-        .init(id: "dsh", name: "DSH", logoKey: "dsh", adapter: .dsh, skillDir: "~/.dsh/skills"),
+        .init(id: "dsh", name: "DeepSeek Harness", logoKey: "dsh", adapter: .dsh, skillDir: "~/.dsh/skills"),
         .init(id: "opencode", name: "OpenCode", logoKey: "opencode", adapter: .openCode, skillDir: "~/.config/opencode/skills")
     ]
 }

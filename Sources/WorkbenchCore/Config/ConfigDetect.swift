@@ -27,6 +27,7 @@ package struct ConfigDetect: Sendable {
             let present = agent.adapter == .antigravity ? dir.appending(path: "skills").exists ||
                 profile.appending(path: ".gemini/antigravity").exists : dir.exists
             return present || FileManager.default.isExecutableFile(atPath: local.path) ||
+                profile.appending(path: "Applications/\(agent.name).app").exists ||
                 (profile == home && (executable(command) != nil || URL(fileURLWithPath: "/Applications/\(agent.name).app").exists))
         }
     }
