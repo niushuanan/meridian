@@ -22,6 +22,7 @@ resident="$app/Contents/MacOS/Meridian"
 cli="$app/Contents/MacOS/meridian"
 dashboard="$app/Contents/Helpers/MeridianDashboard"
 library="$app/Contents/Frameworks/libInstrument.dylib"
+core="$app/Contents/Frameworks/libWorkbenchCore.dylib"
 
 resources="$app/Contents/Resources"
 icons="$stage/AppIcon.iconset"
@@ -82,14 +83,13 @@ target_objects Resident MenuPanel
 link_program Resident "$resident"
 # On a case-insensitive volume the lower-case entry already points to the host.
 if [[ -e "$cli" ]]; then cli="$app/Contents/Helpers/meridian"; fi
-core="$stage/libWorkbenchCore.a"
 target_objects WorkbenchCore
-xcrun libtool -static -o "$core" $objects
+$linker -emit-library -module-name WorkbenchCore -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libWorkbenchCore.dylib \
+    $objects "$library" -o "$core"
 target_objects MeridianCLI
 link_program MeridianCLI "$cli" "$core"
-unlink "$core"
-target_objects Dashboard MenuPanel WorkbenchCore
-link_program Dashboard "$dashboard" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+target_objects Dashboard MenuPanel
+link_program Dashboard "$dashboard" "$core" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
     -Xlinker "$PWD/Packaging/DashboardInfo.plist"
 
 mkdir -p "$resources/Router" "$resources/Skills/meridian/references"
@@ -115,11 +115,11 @@ done
 for image in $moduleIcons; do
     cmp -s "$image" "$resources/Icons/${image:t}"
 done
-for file in "$library" "$resident" "$dashboard" "$cli"; do
+for file in "$library" "$core" "$resident" "$dashboard" "$cli"; do
     xcrun strip -S -x "$file"
 done
 
-for file in "$library" "$resident" "$cli"; do
+for file in "$library" "$core" "$resident" "$cli"; do
     links="$(otool -L "$file")"
     if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation|AudioToolbox|Speech)\.framework/' <<< "$links"; then
         print -u2 "程序引入了不允许的界面框架"
@@ -134,10 +134,11 @@ if [[ -z "$identity" ]]; then
     /usr/bin/security find-identity -v -p codesigning | grep -Fq "\"$identity\"" || identity=-
 fi
 if [[ "$identity" == - ]]; then print '签名方式 · ad-hoc'; else print -r -- "签名身份 · $identity"; fi
-for target in "$library" "$cli" "$dashboard" "$app"; do
+for target in "$library" "$core" "$cli" "$dashboard" "$app"; do
     codesign --force --sign "$identity" "$target"
 done
 codesign --verify --strict "$library"
+codesign --verify --strict "$core"
 codesign --verify --strict "$cli"
 codesign --verify --strict "$dashboard"
 codesign --verify --strict "$resident"
@@ -145,7 +146,7 @@ codesign --verify --strict --deep "$app"
 bytes="$(find "$app" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
 residentSize="$(stat -f %z "$resident")"
 cliSize="$(stat -f %z "$cli")"
-print "Meridian $residentSize B · meridian $cliSize B · MeridianDashboard $(stat -f %z "$dashboard") B · Instrument $(stat -f %z "$library") B"
+print "Meridian $residentSize B · meridian $cliSize B · MeridianDashboard $(stat -f %z "$dashboard") B · Instrument $(stat -f %z "$library") B · WorkbenchCore $(stat -f %z "$core") B"
 if (( residentSize >= 900000 || cliSize >= 1750000 )); then
     print -u2 "宿主或 CLI 超出单文件体积预算，未替换旧包"
     exit 1
