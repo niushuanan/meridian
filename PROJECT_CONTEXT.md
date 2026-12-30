@@ -88,6 +88,8 @@ meridian digest --hours 1 --project 门店体验 --json
 - 单击菜单栏 Meridian 图标打开轻面板。顶栏的 MB 表示常驻宿主的物理占用，内存分区表示整机。点图标可看“关于 Meridian”，点刷新重读本地数据。⌘O 打开主窗，⌘K 打开命令栏，退出可用底部按钮或面板内的 ⌘Q。
 - 主窗默认为 1180 × 740 pt，最小 960 × 640 pt。冷启动进入 Token 观测台。⌘1 至 ⌘6 依次打开 Super Agent、Token 观测台、Codex 账号台、监控画板、交付流水线和内存看板。⌘W 关闭主窗时，菜单栏和本地采集继续运行。
 - 轻敲右 Shift 开始说话，再敲一次结束。按住说话则松手结束。可在 Super Agent 页点击右上角键帽改键，或直接点击精灵。点击路由或按 Tab 选择对话，在下方微调提示词、粘贴截图或拖入文件。回车派发，⇧↩ 换行，Esc 收起候选或取消。
+- 直接打字或拖入附件后输入指令也能定位对话。输入至少 6 个字、停顿约 600 毫秒后，助手会重新推荐目标。手动选过的对话保持不变。改写或追加口述会清除旧的执行建议。
+- 切到其他应用或打开命令栏时，浮窗保留草稿并暂停接收按键，点回浮窗即可继续。关主窗不会中断浮窗聆听。页内消息正在派发时关闭主窗，浮窗会接着显示回执。
 - 全局热键需要 macOS 辅助功能权限。首次录音会申请麦克风和语音识别权限。中文识别优先在设备上完成。识别不可用或置信度较低时，模型会收到录音用于转写。路由会将近期对话摘要和任务线索交给本机登录的 Antigravity CLI，只有确认派发后，目标对话才收到提示词和附件。
 - 点击目录右上角的按钮或按 `⌘\` 收起或展开目录。收起后，点交通灯旁的搜索按钮打开命令栏，点板块标题可直接切页。主窗会记住目录状态，样本模式始终从展开态启动。
 - ⌘K 可搜索页面、任务和账号，也可提问。↑↓ 选择，回车执行，Esc 先返回列表，再收起。推荐切号会进入原有的确认流程。
@@ -142,7 +144,8 @@ meridian digest --hours 1 --project 门店体验 --json
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
 - ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
 - 助手的三类会话共用一个进程，空闲 5 分钟退出。`meridian mcp` 仍提供 10 个工具。`meridian mcp --router` 仅提供 `meridian_search_context`、`meridian_read_transcript` 和 `meridian_work_list`，路由和润色自动拒绝操作授权。路由失败时可从本机快照选择目标，润色失败时保留原话。
-- 图片与文件保存在数据目录的 `Router/attachments` 下，按 7 天和 100 MB 清理。图片通过桌面桥或 Relay 的原生附件参数发送，追发和排队由客户端按支持能力附本地路径。桥接失败时保留当前草稿，已入队但尚无回执时仅复查原请求。
+- 图片与文件保存在数据目录的 `Router/attachments` 下，按 7 天和 100 MB 清理。图片通过桌面桥或 Relay 的原生附件参数发送，追发和排队由客户端按支持能力附本地路径。
+- Codex 候选只包含桌面线程。Relay 确认接管或排队后才写入任务卡，排队时会单独标明。明确拒收可以重试。Antigravity 回执尚未到达时只查原请求。投递结果未知时会保留草稿和已有标识，请到目标客户端核对，回车不会重复新建或追发。
 - 构建及打卡无需第三方 Swift 包。首次提问前请安装并登录 Antigravity CLI。账号切换完全由外部 Antigravity 读取页面策略并按 Skill 渐进式披露手册自主操控，不依赖硬编码恢复脚本。
 
 ### 账号、额度和预约
@@ -189,7 +192,7 @@ zsh -f Tests/run.zsh
 - 安装器会拦截任务分支和关联 worktree。它先核对签名包的应用信息与 `Packaging/App.plist` 一致，在同一卷暂存并验签，原子替换后对正式包再次验签。
 - 命令和两端 Skill 检查通过后，只清理 Bundle ID 一致的旧版 `~/Applications/Meridian <数字版本号>/Meridian.app` 和散落的 `~/Applications/Meridian.app`。版本号由一段或多段数字组成，段间用点分隔。`Meridian Backup` 等手工备份和无关文件会保留。验签、命令或 Skill 检查失败会恢复原应用和软链。启动失败时保留已验证的新版，按提示手动打开。
 - 本机串行构建。单个手写模块最多 350 行，部分原语和 CLI 文件有更严格的行数门禁。代码只做直接字段或内容比较。
-- 产物为 [Meridian.app](dist/Meridian.app)。打包使用完整链接时优化和 `-Osize`，依次签署 CLI、助手与应用。宿主小于 900,000 B，CLI 小于 1,750,000 B，整包按所有文件字节之和小于 7,000,000 B。宿主和 CLI 均禁止链接 SwiftUI 或 Charts。
+- 产物为 [Meridian.app](dist/Meridian.app)。打包使用完整链接时优化和 `-Osize`。宿主、CLI 和助手共用一份 `Contents/Frameworks/libInstrument.dylib`，依次签署共享库、CLI、助手与应用。宿主小于 900,000 B，CLI 小于 1,750,000 B，整包按所有文件字节之和小于 7,000,000 B。宿主、CLI 和共享库均禁止链接 SwiftUI、Charts、MetalKit、WidgetKit 和音频识别框架。
 - `build.zsh` 优先使用非空的 `MERIDIAN_SIGN_IDENTITY`，其次用钥匙串里的 `Meridian Local Signing`，都没有时回退到 ad-hoc。沿用同一证书有助于跨版本保留 macOS 授权。首次切换证书或用 ad-hoc 覆盖安装后，可能需要重新授权辅助功能。构建不做 Developer ID 公证。
 - 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。单独构建 CLI 和宿主时应使用不同的 SwiftPM 输出目录，参考 `Tests/run.zsh`。
 - `Packaging/build.zsh` 用 `sips` 和 `iconutil` 生成五组 1×、2× 图层。128、256、512 px 的 JPEG 2000 候选图使用质量参数 99。仅 1024 px 层用 45，保留原图与其余九个图层。`Packaging/Icon.swift` 逐槽比较字节数，只有 JP2 加上 8 字节头仍小于原槽时才替换，否则保留原 PNG。AppKit 再读回 ICNS，核验十个槽位、透明边缘和中心，输出 1024 px 预览。

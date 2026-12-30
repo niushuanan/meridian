@@ -10,12 +10,10 @@ sizeFlags=(-Xlinker -mllvm -Xlinker -enable-merge-functions -Xlinker -mllvm -Xli
 build=(swift build -j 1 --scratch-path .build/packaging -c release --experimental-lto-mode full
        -Xswiftc -Osize -Xswiftc -gnone
        -Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 4
-       $sizeFlags
-       -Xswiftc -Xfrontend -Xswiftc -internalize-at-link -Xlinker -dead_strip -Xlinker -no_exported_symbols)
-$build --product Meridian -Xlinker -no_function_starts
-$build --product MeridianDashboard -Xlinker -no_function_starts \
-    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$PWD/Packaging/DashboardInfo.plist"
+       -Xswiftc -Xfrontend -Xswiftc -internalize-at-link)
+$build --target Resident
 $build --target MeridianCLI
+$build --target Dashboard
 bin="$($build --show-bin-path)"
 mkdir -p dist
 stage="$(mktemp -d "$PWD/dist/.build.XXXXXXXX")"
@@ -23,10 +21,11 @@ app="$stage/Meridian.app"
 resident="$app/Contents/MacOS/Meridian"
 cli="$app/Contents/MacOS/meridian"
 dashboard="$app/Contents/Helpers/MeridianDashboard"
+library="$app/Contents/Frameworks/libInstrument.dylib"
 
 resources="$app/Contents/Resources"
 icons="$stage/AppIcon.iconset"
-mkdir -p "${resident:h}" "${dashboard:h}" "$resources/Icons" "$icons"
+mkdir -p "${resident:h}" "${dashboard:h}" "${library:h}" "$resources/Icons" "$icons"
 master=Packaging/Assets/app-icon-squircle.png
 for side in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -58,32 +57,46 @@ for image in "$icons"/icon_*.png; do unlink "$image"; done
 rmdir "$icons"
 moduleIcons=(Packaging/Assets/module-icons/*.{png,svg})
 install -m 644 $moduleIcons "$resources/Icons/"
-install -m 755 "$bin/Meridian" "$resident"
+
+# Compile Instrument once for all three clients. Keep every runtime conformance in the private library.
+linker=(xcrun swiftc -j 1 -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full
+        -Xlinker -dead_strip -Xlinker -no_function_starts $sizeFlags)
+function target_objects {
+    # Deleted sources can leave obsolete bitcode in a reused SwiftPM directory.
+    local module file
+    objects=()
+    for module in "$@"; do
+        for file in Sources/$module/**/*.swift; do objects+=("$bin/$module.build/${file:t}.bc"); done
+    done
+}
+function link_program {
+    local module=$1 output=$2
+    shift 2
+    $linker -emit-executable -module-name "$module" -Xlinker -no_exported_symbols \
+        -Xlinker -alias -Xlinker "_${module}_main" -Xlinker _main $objects "$@" "$library" -o "$output"
+}
+target_objects Instrument
+$linker -emit-library -module-name Instrument -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libInstrument.dylib \
+    $objects -o "$library"
+target_objects Resident MenuPanel
+link_program Resident "$resident"
 # On a case-insensitive volume the lower-case entry already points to the host.
 if [[ -e "$cli" ]]; then cli="$app/Contents/Helpers/meridian"; fi
-# Link the two library targets as an archive. The CLI needs only part of their Codable models.
-# Keep runtime protocol records for every linked type, including models decoded only at run time.
-core="$stage/libMeridianCore.a"
-# Deleted sources can leave obsolete bitcode in a reused SwiftPM directory.
-coreObjects=()
-cliObjects=()
-for module in Instrument WorkbenchCore MeridianCLI; do
-    for file in Sources/$module/**/*.swift; do
-        object="$bin/$module.build/${file:t}.bc"
-        if [[ $module == MeridianCLI ]]; then cliObjects+=("$object"); else coreObjects+=("$object"); fi
-    done
-done
-xcrun libtool -static -o "$core" $coreObjects
-xcrun swiftc -j 1 -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full -emit-executable -module-name meridian \
-    -Xlinker -alias -Xlinker _MeridianCLI_main -Xlinker _main -Xlinker -dead_strip -Xlinker -no_exported_symbols \
-    -Xlinker -no_function_starts $sizeFlags $cliObjects "$core" -o "$cli"
+core="$stage/libWorkbenchCore.a"
+target_objects WorkbenchCore
+xcrun libtool -static -o "$core" $objects
+target_objects MeridianCLI
+link_program MeridianCLI "$cli" "$core"
 unlink "$core"
+target_objects Dashboard MenuPanel WorkbenchCore
+link_program Dashboard "$dashboard" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+    -Xlinker "$PWD/Packaging/DashboardInfo.plist"
+
 mkdir -p "$resources/Skills/meridian/references"
 install -m 644 Packaging/Skills/meridian/SKILL.md "$resources/Skills/meridian/"
 install -m 644 Packaging/Skills/meridian/references/account-switching.md "$resources/Skills/meridian/references/"
 install -m 644 Packaging/Skills/meridian/references/monitor-board.md "$resources/Skills/meridian/references/"
 install -m 644 Packaging/Skills/AGENTS_SNIPPET.md "$resources/Skills/"
-install -m 755 "$bin/MeridianDashboard" "$dashboard"
 install -m 644 Packaging/App.plist "$app/Contents/Info.plist"
 install -m 644 Packaging/LobeHub-LICENSE.txt "$app/Contents/Resources/LobeHub-LICENSE.txt"
 install -m 644 Packaging/Yetone-LICENSE.txt "$resources/Yetone-LICENSE.txt"
@@ -100,11 +113,11 @@ done
 for image in $moduleIcons; do
     cmp -s "$image" "$resources/Icons/${image:t}"
 done
-for file in "$resident" "$dashboard" "$cli"; do
+for file in "$library" "$resident" "$dashboard" "$cli"; do
     xcrun strip -S -x "$file"
 done
 
-for file in "$resident" "$cli"; do
+for file in "$library" "$resident" "$cli"; do
     links="$(otool -L "$file")"
     if /usr/bin/grep -Eq '/(SwiftUI|SwiftUICore|Charts|MetalKit|WidgetKit|AVFoundation|AudioToolbox|Speech)\.framework/' <<< "$links"; then
         print -u2 "程序引入了不允许的界面框架"
@@ -119,9 +132,10 @@ if [[ -z "$identity" ]]; then
     /usr/bin/security find-identity -v -p codesigning | grep -Fq "\"$identity\"" || identity=-
 fi
 if [[ "$identity" == - ]]; then print '签名方式 · ad-hoc'; else print -r -- "签名身份 · $identity"; fi
-for target in "$cli" "$dashboard" "$app"; do
+for target in "$library" "$cli" "$dashboard" "$app"; do
     codesign --force --sign "$identity" "$target"
 done
+codesign --verify --strict "$library"
 codesign --verify --strict "$cli"
 codesign --verify --strict "$dashboard"
 codesign --verify --strict "$resident"
@@ -129,7 +143,7 @@ codesign --verify --strict --deep "$app"
 bytes="$(find "$app" -type f -exec stat -f %z {} + | awk '{s+=$1} END {print s}')"
 residentSize="$(stat -f %z "$resident")"
 cliSize="$(stat -f %z "$cli")"
-print "Meridian $residentSize B · meridian $cliSize B · MeridianDashboard $(stat -f %z "$dashboard") B"
+print "Meridian $residentSize B · meridian $cliSize B · MeridianDashboard $(stat -f %z "$dashboard") B · Instrument $(stat -f %z "$library") B"
 if (( residentSize >= 900000 || cliSize >= 1750000 )); then
     print -u2 "宿主或 CLI 超出单文件体积预算，未替换旧包"
     exit 1
