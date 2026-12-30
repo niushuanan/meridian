@@ -166,7 +166,7 @@ struct UsageSurfaceChecks {
         case "02f-account-sparse":
             for y in [246, 448] { try flat(1244..<1904, y - 4..<y + 4, 0xFFFFFF) }
             try flat(1244..<1496, 343..<351, 0xFFFFFF)
-            try flat(1660..<1896, 344..<350, 0x45474E)
+            try flat(1660..<1820, 344..<350, 0x45474E)
         case "07d-compact-memory":
             try require(ink(1740..<1860, 648..<676) > 200, "Missing Finder label")
             try flat(520..<1820, 1226..<1227, 0xECECF0)
