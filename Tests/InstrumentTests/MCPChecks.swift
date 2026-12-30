@@ -177,6 +177,20 @@ extension Core {
         equal((last["messages"] as? [Row])?.count, 16)
         equal((entire["messages"] as? [Row])?.count, 24)
         equal((entire["messages"] as? [Row])?.first?.text("text"), "原始记录 1")
+        let store = ConfigStore(profile: root)
+        let original = try store.load()
+        var disabled = original
+        for i in disabled.agents.indices where disabled.agents[i].adapter == .codex { disabled.agents[i].enabled = false }
+        try store.save(disabled)
+        let changed = try frame("tools/list")["result"] as? Row
+        let names = (changed?["tools"] as? [Row])?.map { $0.text("name") }
+        for name in ["meridian_codex_threads", "meridian_codex_relay"] {
+            equal(names?.contains(name), false)
+            let denied = try frame("tools/call", ["name": name, "arguments": ["action": "read", "thread": thread]])
+            equal((denied["error"] as? Row)?.number("code"), -32602)
+        }
+        try store.save(original)
+        try call("codex_threads", ["project": "Evidence"])
         let accounts = try call("accounts_status")
         let raw = String(decoding: try JSONSerialization.data(withJSONObject: accounts), as: UTF8.self)
         try require(!forbidden.contains(where: raw.contains), "MCP 账号结果泄露了凭据。")

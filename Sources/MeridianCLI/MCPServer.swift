@@ -4,7 +4,6 @@ import WorkbenchCore
 
 @MainActor final class MCPServer {
     let app: Meridian
-    private var tools: [Record] { MCPTools.catalog(router: router) }
     let router: Bool
 
     init(_ app: Meridian, router: Bool) {
@@ -34,10 +33,6 @@ import WorkbenchCore
         guard input["id"] != nil else { return nil }
         let params = input["params"] as? Record ?? [:]
         let result: Record
-        if method == "tools/list" || method == "tools/call" {
-            do { WorkbenchConfig.present(try app.configStore.load()) }
-            catch _ { return error(-32603, "请先检查工作台配置。") }
-        }
         switch method {
         case "initialize":
             let version = params.text("protocolVersion")
@@ -46,8 +41,11 @@ import WorkbenchCore
                       "capabilities": ["tools": ["listChanged": false]],
                       "serverInfo": ["name": "meridian", "version": Meridian.version]]
         case "ping": result = [:]
-        case "tools/list": result = ["tools": tools]
-        case "tools/call":
+        case "tools/list", "tools/call":
+            do { WorkbenchConfig.present(try app.configStore.load()) }
+            catch _ { return error(-32603, "请先检查工作台配置。") }
+            let tools = MCPTools.catalog(router: router)
+            if method == "tools/list" { result = ["tools": tools]; break }
             let name = params.text("name")
             guard tools.contains(where: { $0.text("name") == name }) else { return error(-32602, "Unknown tool") }
             do {

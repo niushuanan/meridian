@@ -19,9 +19,10 @@ import WorkbenchCore
             list.append(["name": "meridian_" + name, "description": description,
                          "inputSchema": fields(properties, required), "annotations": ["readOnlyHint": read]])
         }
-        let workflow = WorkbenchConfig.current.workflow
+        let config = WorkbenchConfig.current
+        let workflow = config.workflow
         let stages = workflow.all.map(\.stage)
-        let numbers = workflow.stages.map { workflow.number($0.stage) }
+        let numbers = workflow.stages.indices.map { String(format: "%02d", $0 + 1) }
         add("work_list", "默认列出活跃任务。支持按项目、状态、交付环节或编号筛选。查已交付可用 state=done。",
             ["project": text, "state": one(WorkState.allCases.map(\.rawValue)), "stage": one(stages.map(\.rawValue) + numbers)])
         add("work_inspect", "按任务 ID 看各端接力、提问与交付记录。", ["id": text], ["id"])
@@ -41,12 +42,14 @@ import WorkbenchCore
             ["range": one(["today", "7d", "30d", "all"]), "client": text, "model": text, "start": text, "end": text])
         add("accounts_status", "查看官方账号、中转站、可用额度及更新时间、切号策略。指定 thread 可核查是否限额。", ["thread": text])
         add("memory_snapshot", "读取当前物理内存、压力、交换空间与占用最高的进程组。", ["top": number])
-        add("codex_threads", "按项目查找本机 Codex 线程，返回线程 ID、最近更新时间和会话标题。", ["project": text, "limit": number])
         add("account_switch", "按账号 ID 安全切换，不强退 Codex。切入中转站需明确确认使用新线程。",
             ["id": text, "confirmNewThread": flag, "later": flag], ["id"], read: false)
-        add("codex_relay", "read 默认返回最近 16 条消息，allMessages 为 true 时读取全部问答。steer 引导，resume 只续跑空闲线程，new 在指定项目新开。执行前核对目标和文案。按 delivered、queued_in_ui 和 via 报告投递状态，排队不能当作已引导。",
-            ["action": one(["read", "steer", "resume", "new"]), "thread": text, "project": text, "message": text,
-             "allMessages": flag, "mode": one(["plan", "execute"])], ["action"], read: false)
+        if config.agents.contains(where: { $0.enabled && $0.adapter == .codex }) {
+            add("codex_threads", "按项目查找本机 Codex 线程，返回线程 ID、最近更新时间和会话标题。", ["project": text, "limit": number])
+            add("codex_relay", "read 默认返回最近 16 条消息，allMessages 为 true 时读取全部问答。steer 引导，resume 只续跑空闲线程，new 在指定项目新开。执行前核对目标和文案。按 delivered、queued_in_ui 和 via 报告投递状态，排队不能当作已引导。",
+                ["action": one(["read", "steer", "resume", "new"]), "thread": text, "project": text, "message": text,
+                 "allMessages": flag, "mode": one(["plan", "execute"])], ["action"], read: false)
+        }
         add("open_surface", "打开 Meridian 页面。pipeline 可指定任务 id，digest 可指定 period、offset 或 hours。",
             ["surface": one(Args.commands["open"] ?? []),
              "id": text, "period": one(["day", "week", "month"]), "offset": number,
