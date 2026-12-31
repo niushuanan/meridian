@@ -173,6 +173,18 @@ extension Core {
         equal(groups.map(\.first.passed), [false, true])
         equal(groups.map { $0.attempts.count }, [3, 2])
         equal(groups[0].latest, runs[2].date)
+
+        // A busy repository can push an entire branch out of a page within its quiet hour.
+        let initial = CIHistory(runs: [run(1, 10, 0, false), run(2, 10, 1500, true)])
+        var full = CIPage(runs: (1...100).map {
+            CIRun(date: now.addingTimeInterval(1800 + Double($0)), change: $0, branch: "other", passed: true)
+        })
+        full.limit(since: now, adapter: .github, previous: initial)
+        equal(full.runs.count, 100)
+        let next = [run(3, 10, 4000, true), run(4, 10, 8000, true)]
+        let resumed = CIChange.group(next, project: "Desk", name: "App", adapter: .github, prior: full.prior)
+        equal(resumed.map(\.first.passed), [false, true])
+        equal(resumed[0].first.date, now)
     }
 
     private func checkInterruptedSync(_ root: URL) async throws {

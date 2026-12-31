@@ -24,7 +24,7 @@ struct CIHistory: Codable, Sendable {
     var service = ""
     var attempted, synced: Date?
     var runs = [CIRun]()
-    var prior: [Int: CIChange.FirstRound]?
+    var prior: [String: CIChange.FirstRound]?
     var issue = ""
 
     func needsSync(at date: Date, force: Bool) -> Bool {

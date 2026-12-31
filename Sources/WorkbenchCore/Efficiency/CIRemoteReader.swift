@@ -4,7 +4,7 @@ import Instrument
 struct CIPage: Sendable {
     var runs = [CIRun]()
     var notice = ""
-    var prior = [Int: CIChange.FirstRound]()
+    var prior = [String: CIChange.FirstRound]()
 
     mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
         prior = (previous.prior ?? [:]).filter { $0.value.date >= since }
@@ -23,17 +23,16 @@ struct CIPage: Sendable {
                 runs += change.attempts
                 continue
             }
-            // A PR can leave the entire page and return on a later sync. Remember the first
-            // verdict separately so it never counts as an extra run in the overall rate.
-            if let number = change.attempts[0].change {
-                prior[number] = change.first
-                runs += change.attempts.suffix(room)
-            } else if change.attempts.count > 100 {
-                runs += change.attempts.prefix(room)
+            // A change can leave the entire page, then return. For a branch only its most recent
+            // batch can continue. The summary never counts as another run in the overall rate.
+            let key = change.attempts[0].groupKey
+            if (prior[key]?.lastTrigger ?? .distantPast) <= (change.first.lastTrigger ?? .distantFuture) {
+                prior[key] = change.first
             }
+            runs += change.attempts.suffix(room)
         }
         if prior.count > 100 {
-            let active = runs.compactMap(\.change)
+            let active = runs.map(\.groupKey)
             let recent = prior.sorted {
                 let left = active.contains($0.key), right = active.contains($1.key)
                 return left != right ? left : $0.value.date > $1.value.date

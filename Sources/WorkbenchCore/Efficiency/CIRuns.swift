@@ -10,6 +10,7 @@ package struct CIRun: Codable, Sendable {
     let runID, attempt, workflowID: Int?
     let createdAt: Date?
     var trigger: Date { createdAt ?? date }
+    var groupKey: String { change.map(String.init) ?? "branch:" + branch }
     package var day: Int { ActivityClock.day(date) }
 
     package init(date: Date, change: Int? = nil, branch: String, passed: Bool, failed: [String] = [],
@@ -24,6 +25,10 @@ package struct CIRun: Codable, Sendable {
         self.createdAt = createdAt
         self.failed = []
         replaceFailures(failed)
+    }
+
+    func continues(after previous: Date) -> Bool {
+        change != nil || trigger.timeIntervalSince(previous) < 3600
     }
 
     func sameAttempt(as other: Self, adapter: CIAdapter) -> Bool {
@@ -50,6 +55,8 @@ package struct CIChange: Sendable {
 
     package struct FirstRound: Codable, Sendable {
         let date: Date
+        // An unnumbered change expires after an hour without an independent trigger.
+        var lastTrigger: Date?
         package let branch: String
         package let passed: Bool
         package let failed: [String]
@@ -74,38 +81,40 @@ package struct CIChange: Sendable {
     }
 
     static func group(_ runs: [CIRun], project: String, name: String, adapter: CIAdapter,
-                      prior: [Int: FirstRound] = [:]) -> [Self] {
+                      prior: [String: FirstRound] = [:]) -> [Self] {
         let ordered = runs.sorted {
             ($0.trigger, $0.attempt ?? 1, $0.date) < ($1.trigger, $1.attempt ?? 1, $1.date)
         }
-        var batches = [[CIRun]](), byID = [Int: Int]()
-        var current = [String: (index: Int, trigger: Date)]()
+        var batches = [(runs: [CIRun], last: Date)]()
+        var byID = [Int: Int](), current = [String: Int]()
         for run in ordered {
             // A late retry belongs to its original run and cannot extend the branch's quiet hour.
             if let id = run.runID, let index = byID[id] {
-                batches[index].append(run)
+                batches[index].runs.append(run)
                 continue
             }
-            let key = run.change.map { "change:\($0)" } ?? "branch:" + run.branch
+            let key = run.groupKey
             let index: Int
-            if let last = current[key], run.change != nil || run.trigger.timeIntervalSince(last.trigger) < 3600 {
-                index = last.index
+            if let last = current[key], run.continues(after: batches[last].last) {
+                index = last
+                batches[index].last = run.trigger
             } else {
                 index = batches.count
-                batches.append([])
+                batches.append(([], run.trigger))
+                current[key] = index
             }
-            current[key] = (index, run.trigger)
             if let id = run.runID { byID[id] = index }
-            batches[index].append(run)
+            batches[index].runs.append(run)
         }
-        return batches.map { batch in
+        return batches.map { batch, last in
             let first = batch[0]
             let number = first.change.map { (adapter == .github ? "PR #" : "MR !") + String($0) }
             var initial = FirstRound(batch, adapter: adapter)
-            if let id = first.change, let earlier = prior[id],
+            if let earlier = prior[first.groupKey], first.continues(after: earlier.lastTrigger ?? earlier.date),
                earlier.date < initial.date || (earlier.date == initial.date && !earlier.passed) {
                 initial = earlier
             }
+            if first.change == nil { initial.lastTrigger = last }
             return Self(project: project, repository: name, label: number ?? first.branch,
                         first: initial, attempts: batch.sorted { $0.date < $1.date })
         }

@@ -22,7 +22,7 @@ package struct RepositoryActivity: Sendable {
     package let changes: [CIChange]
 
     package init(id: String, name: String, project: String, status: RepositoryStatus, days: [CommitDay],
-                 runs: [CIRun], prior: [Int: CIChange.FirstRound] = [:]) {
+                 runs: [CIRun], prior: [String: CIChange.FirstRound] = [:]) {
         self.id = id
         self.name = name
         self.project = project
