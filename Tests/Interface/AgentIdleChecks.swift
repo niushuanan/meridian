@@ -4,16 +4,30 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    private func checkPairs(_ cards: [AgentIdleFeed.Card]) throws {
+        try require(!cards.isEmpty && cards.allSatisfy {
+            !$0.client.rawValue.isEmpty && !$0.folder.isEmpty && !$0.destination.isEmpty &&
+                $0.prompt.count >= 6 && $0.destination != $0.prompt
+        }, "待机路由或口述为空、过短，或上下两行复读")
+    }
+
     private func checkIdleDocuments(_ sample: ContextFixture) async throws {
         let notes = sample.profile.appending(path: "Notes")
         let files = FileManager.default
         try files.createDirectory(at: notes, withIntermediateDirectories: true)
-        let spaces = [WorkspaceEntry(id: "notes", path: "~/Notes"),
-                      WorkspaceEntry(id: "closed", path: "~/Notes/Closed", enabled: false)]
-        let local = AgentIdleFeed(scope: .init(), workspaces: spaces, profile: sample.profile)
+        var config = Scenes.legacyConfig
+        config.workspaces = [WorkspaceEntry(id: "notes", path: "~/Notes"),
+                             WorkspaceEntry(id: "closed", path: "~/Notes/Closed", enabled: false)]
+        let local = AgentIdleFeed(scope: .init(), config: config, profile: sample.profile)
         let empty = await local.load([])
-        try require(empty.count > 1 && empty.map(\.text).sorted() == local.fallback.map(\.text).sorted(),
-                    "空目录没有回退到内置对话")
+        try checkPairs(empty)
+        try require(empty.count == 5 && empty.map(\.prompt).sorted() == local.fallback.map(\.prompt).sorted() &&
+                    empty.allSatisfy { $0.target == nil && $0.folder == "Notes" && $0.destination.hasPrefix("新对话 · ") } &&
+                    empty.contains { $0.client == .codex } && empty.contains { $0.client == .antigravity },
+                    "空目录没有轮换可用客户端和五条内置口述")
+        let blank = AgentIdleFeed(scope: .init(), config: .init(), profile: nil).fallback
+        try checkPairs(blank)
+        try require(blank.allSatisfy { $0.folder == "Meridian" && $0.target == nil }, "没有目录时待机路由缺少默认项目")
         try Data("# 登录验收清单 ~/Private/notes.md\n不应读取正文".utf8).write(to: notes.appending(path: "README.md"))
         try Data("普通正文".utf8).write(to: notes.appending(path: "部署流程.txt"))
         try Data("# 隐藏文件".utf8).write(to: notes.appending(path: ".private.md"))
@@ -29,12 +43,17 @@ extension InterfaceChecks {
         try files.createSymbolicLink(at: notes.appending(path: "link.md"), withDestinationURL: notes.appending(path: "secret.txt"))
         let scope = RouterScope(folders: [.init(.codex, path: notes.path),
                                           .init(.codex, path: notes.appending(path: "Closed").path, enabled: false)])
-        for feed in [local, AgentIdleFeed(scope: scope, workspaces: [], profile: sample.profile)] {
+        let scoped = AgentIdleFeed(scope: scope, config: Scenes.legacyConfig, profile: sample.profile)
+        for (feed, client) in [(local, WorkClient.antigravity), (scoped, .codex)] {
             let documents = await feed.load([])
-            let text = documents.map(\.text).joined()
+            try checkPairs(documents)
+            let text = documents.map(\.prompt).joined()
+            try require(documents.allSatisfy {
+                $0.client == client && $0.folder == "Notes" && $0.destination == "新对话" && $0.target == nil
+            }, "文档待机路由没有遵循目录的客户端范围")
             try require(documents.count == 3 && text.contains("登录验收清单") && text.contains("部署流程") &&
                         text.contains("订单管理") && !text.contains("正文") && !text.contains("Private"),
-                        "待机卡片越过目录、凭据或链接边界，或遗漏可见文档")
+                        "待机口述越过目录、凭据或链接边界，或遗漏可见文档")
         }
     }
 
@@ -52,33 +71,53 @@ extension InterfaceChecks {
         let store = ConfigStore(profile: sample.profile)
         try store.save(config)
         let snapshot = await ContextSnapshot.capture(profile: sample.profile)
-        let source = AgentIdleFeed(scope: snapshot.scope, workspaces: [], profile: sample.profile)
+        let source = AgentIdleFeed(scope: snapshot.scope, config: config, profile: sample.profile)
         let items = await source.load(snapshot.candidates)
-        guard let first = items.first, let target = first.target else { throw Problem("缺少本地对话卡片") }
-        try require(target.conversationId == sample.codex && first.text.contains("修复扫码重连") && first.text.contains("保留草稿") &&
-                    !first.text.contains("Private") && !first.text.contains("Volumes") && !first.text.contains("private.txt") &&
-                    first.text.contains("〔已隐藏〕") && !first.text.contains("fixture-only"), "本地会话来源或脱敏错误")
+        try checkPairs(items)
+        guard let first = items.first, let target = first.target else { throw Problem("缺少本地对话") }
+        let visible = first.folder + first.destination + first.prompt
+        try require(target.conversationId == sample.codex && first.client == .codex && first.folder == sample.folder.lastPathComponent &&
+                    first.destination.contains("修复扫码重连") && first.prompt.contains("保留草稿") &&
+                    !visible.contains("Private") && !visible.contains("Volumes") && !visible.contains("private.txt") &&
+                    visible.contains("〔已隐藏〕") && !visible.contains("fixture-only"), "本地会话来源或脱敏错误")
         let short = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "other",
                                     lastUserQuestion: "继续", title: "修复订单筛选")
         let disabled = RouterCandidate(client: .antigravity, folderPath: sample.folder.path, conversationId: "off",
                                        lastUserQuestion: "已停用的项目会话")
-        try require(source.conversations([short, disabled, short]).map(\.text) == [short.title],
+        let followUp = source.conversations([short, disabled, short])
+        try checkPairs(followUp)
+        try require(followUp.count == 1 && followUp.first?.target == short && followUp.first?.destination == short.title,
                     "短句回退、同目录分端启用或去重错误")
+        let question = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "question",
+                                       lastUserQuestion: "保留筛选条件", title: "订单列表回退后丢失筛选条件", topic: short.title)
+        let repeated = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "summary",
+                                       lastUserQuestion: "核对订单 password=first", title: "检查重新登录后的订单列表",
+                                       topic: "核对订单 password=second")
+        let pairs = source.conversations([question, repeated])
+        try checkPairs(pairs)
+        try require(pairs.first { $0.target == question }?.prompt == question.lastUserQuestion &&
+                    pairs.first { $0.target == repeated }?.prompt == repeated.summaryText &&
+                    pairs.first { $0.target == repeated }?.destination == "核对订单 〔已隐藏〕",
+                    "没有优先使用六字问题，或脱敏后复读标题时没有改用摘要")
+        try sample.database(".codex/state_5.sqlite", "UPDATE threads SET title='扫码重连后恢复订单' WHERE id='\(sample.codex)'")
         let model = Workspace(profile: sample.profile, root: store.root, actions: Scenes.inertConversations)
         model.navigate(.agent)
         let controller = DashboardWindow(model, size: DashboardWindow.compact)
-        let window = controller.window
-        controller.show(activate: false)
-        window.makeKey()
-        Capture.isolatePointer(in: window)
+        let window = showIdleWindow(controller)
         defer { window.close(); model.stop() }
-        model.setWindowVisible(true)
+        guard let root = window.contentView?.superview else { throw Problem("缺少会话窗口") }
         try await waitForControl(window, "agent-idle-conversation", timeout: .seconds(4))
-        try await Capture.click(window, "agent-idle-card")
+        try await Task.sleep(for: .milliseconds(420))
+        let layout = try Capture.agentLayout(window, idle: true)
+        try Capture.save(root, work, "agent-idle-conversation-compact")
+        try await Capture.click(window, "agent-idle-route")
         let agent = model.agent
         await agent.locating?.value
-        try require(agent.stage == .composing && agent.prompt.isEmpty && agent.target?.conversationId == sample.codex &&
-                    agent.pinned && agent.editor != nil && window.firstResponder === agent.editor, "会话卡片未选中目标或覆盖了空草稿")
+        try require(Capture.agentLayout(window, idle: false) == layout && agent.stage == .composing && agent.prompt.isEmpty &&
+                    agent.target?.conversationId == sample.codex && agent.pinned && agent.editor != nil &&
+                    window.firstResponder === agent.editor && !agent.canSend && agent.shipment == nil,
+                    "点击路由后外框移位、目标未锁定或口述混入了草稿")
+        try Capture.save(root, work, "agent-idle-pinned-compact")
         agent.reset()
         agent.snapshot = Task { ContextSnapshot(candidates: [short, target], profile: sample.profile) }
         agent.manual(preferred: target)
@@ -116,7 +155,7 @@ extension InterfaceChecks {
         try await waitForControl(window, "agent-list") { Capture.frame(window, "agent-reselect") != nil }
         try require(agent.target == nil && agent.expanded && agent.highlighted == nil && !agent.canSend,
                     "已失效的对话被自动改投到了别的目标")
-        guard let root = window.contentView?.superview, let editor = agent.editor else { throw Problem("缺少会话草稿窗口") }
+        guard let editor = agent.editor else { throw Problem("缺少会话草稿窗口") }
         try await Capture.settle(window)
         try Capture.save(root, work, "agent-idle-reselect-compact")
         NSApp.sendEvent(key("\r", code: 36, cmd: false, window))
@@ -134,6 +173,6 @@ extension InterfaceChecks {
         try require(agent.target?.conversationId == "other" && agent.canSend && agent.prompt == "继续处理这份草稿",
                     "明确改选后没有恢复发送或草稿丢失")
         try Capture.save(root, work, "agent-idle-selected-compact")
-        print("PASS Idle cards · safe workspace entries, redaction, re-entry refresh, stale target and explicit reselection")
+        print("PASS Idle capsules · distinct route and prompt, safe workspace, redaction, refresh, pinned target and reselection")
     }
 }

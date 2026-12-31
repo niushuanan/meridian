@@ -3,6 +3,9 @@ import Instrument
 import WorkbenchCore
 
 struct AgentCapsules: View {
+    static let pageSpacing: CGFloat = 10
+    static let pageRouteHeight: CGFloat = 42
+
     let state: AgentState
     let room: CGFloat
     var width: CGFloat? = nil
@@ -11,8 +14,8 @@ struct AgentCapsules: View {
 
     var body: some View {
         let gap: CGFloat = 4
-        let routeHeight: CGFloat = state.floating ? 40 : 42
-        VStack(spacing: state.floating ? 8 : 10) {
+        let routeHeight: CGFloat = state.floating ? 40 : Self.pageRouteHeight
+        VStack(spacing: state.floating ? 8 : Self.pageSpacing) {
             RouteCapsule(state: state, height: routeHeight)
                 .overlay(alignment: .top) {
                     if state.expanded {
@@ -24,6 +27,7 @@ struct AgentCapsules: View {
                 }
                 .zIndex(2)
             PromptCapsule(state: state)
+                .scrollTargetFrame("agent-prompt")
                 .opacity(state.expanded ? 0.76 : 1)
                 .allowsHitTesting(!state.expanded)
                 .accessibilityHidden(state.expanded)
@@ -51,6 +55,23 @@ struct AgentCapsules: View {
     }
 }
 
+struct RouteBar<Content: View>: View {
+    let hovered: Bool
+    var height = AgentCapsules.pageRouteHeight
+    var floating = false
+    var busy = false
+    var poster: Double?
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 8, content: content)
+            .padding(.horizontal, 14).frame(height: height)
+            .modifier(HudSurface(floating: floating, radius: height / 2,
+                                 fill: hovered ? HudPalette.hover : HudPalette.surface, busy: busy, poster: poster))
+            .contentShape(Capsule())
+    }
+}
+
 private struct RouteCapsule: View {
     let state: AgentState
     let height: CGFloat
@@ -64,13 +85,13 @@ private struct RouteCapsule: View {
             if needsScope && !state.floating && !state.routeBusy { state.routing.presented = true }
             else { state.showCandidates() }
         } label: {
-            HStack(spacing: 8) {
-                if state.routeBusy && state.target == nil {
+            let matching = state.routeBusy && state.target == nil
+            RouteBar(hovered: hovered, height: height, floating: state.floating, busy: matching, poster: state.poster) {
+                if matching {
                     CapsuleProgress(state: state)
                 } else {
                     if let row = state.target {
-                        AgentLogo(agent: state.routing.agents.identity(row.client))
-                        RouteLabel(row: row, agent: state.routing.agents.identity(row.client), compact: false)
+                        RouteLabel(row: row, agent: state.routing.agents.identity(row.client))
                     } else {
                         let name = state.workspace?.agentName ?? Page.agent.title
                         let tip = state.floating ? "请在 \(name) 的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
@@ -90,11 +111,6 @@ private struct RouteCapsule: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).frame(height: height)
-            .modifier(HudSurface(floating: state.floating, radius: height / 2,
-                                 fill: hovered ? HudPalette.hover : HudPalette.surface,
-                                 busy: state.routeBusy && state.target == nil, poster: state.poster))
-            .contentShape(Capsule())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
         .help(state.target?.preview ?? "选择对话")
@@ -103,22 +119,31 @@ private struct RouteCapsule: View {
     }
 }
 
-private struct RouteLabel: View {
-    let row: RouterCandidate
+struct RouteLabel: View {
     let agent: AgentProfile
-    let compact: Bool
+    let folder: String
+    let destination: String
+    var compact = false
+
     var body: some View {
         let size = compact ? 12.0 : 12.5
         HStack(spacing: 6) {
+            if !compact { AgentLogo(agent: agent).padding(.trailing, 2) }
             Text(agent.name).ui(size, .semibold, HudPalette.primary).lineLimit(1).help(agent.name)
             Text("/").ui(size, .regular, HudPalette.faint)
-            Text(row.folderName).ui(size, .medium, HudPalette.secondary)
+            Text(verbatim: folder).ui(size, .medium, HudPalette.secondary)
                 .lineLimit(1).frame(maxWidth: compact ? 100 : 128, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
             Text("/").ui(size, .regular, HudPalette.faint)
-            Text(row.destination).ui(size, .medium, HudPalette.detail).lineLimit(1)
+            Text(verbatim: destination).ui(size, .medium, HudPalette.detail).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+extension RouteLabel {
+    init(row: RouterCandidate, agent: AgentProfile, compact: Bool = false) {
+        self.init(agent: agent, folder: row.folderName, destination: row.destination, compact: compact)
     }
 }
 
