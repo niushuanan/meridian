@@ -41,10 +41,14 @@ extension Core {
           *codeup-list-change-requests*"--project-ids 123"*"--order-by updated_at --sort desc"*)
             echo '[{"localId":5,"sourceBranch":"desk","updatedAt":"2026-11-14T07:00:00Z"},
                    {"localId":4,"sourceBranch":"prior","updatedAt":"2026-01-01T00:00:00Z"}]' ;;
-          *patch-sets*) echo '[{"patchSetBizId":"first","relatedMergeItemType":"MERGE_SOURCE","versionNo":1}]' ;;
+          *patch-sets*) echo '[{"patchSetBizId":"first","relatedMergeItemType":"MERGE_SOURCE","versionNo":1},
+              {"patchSetBizId":"prior","relatedMergeItemType":"MERGE_SOURCE","versionNo":0,"createTime":"2025-11-01T01:30:22Z"},
+              {"patchSetBizId":"next","relatedMergeItemType":"MERGE_SOURCE","versionNo":2}]' ;;
           *ci-check-list*"--patch-set-biz-id first"*) echo '{"checkList":[
-              {"taskName":"lint","state":"PASS","createdAt":"2026-11-14T06:00:00+08:00"},
-              {"taskName":"typecheck","state":"FAIL","createdAt":"2026-11-14T06:00:01+08:00"}]}' ;;
+              {"taskName":"lint","state":"PASS","createdAt":"2026-11-14T06:00:00+08:00"}],"commitStatuses":[
+              {"context":"typecheck","state":"failed","createdAt":"2026-11-14T06:00:01+08:00"}]}' ;;
+          *ci-check-list*"--patch-set-biz-id next"*) echo '{"commitStatuses":[
+              {"context":"typecheck","state":"success","createdAt":"2026-11-14T07:00:01+08:00"}]}' ;;
           *) exit 1 ;;
         esac
         """#)
@@ -65,7 +69,7 @@ extension Core {
         let all = first.repositories.flatMap(\.changes)
         let today = ActivityClock.day(now)
         let stats = CIResults(all, range: (today - 6)...today)
-        equal([stats.firstPassed, stats.firstCount, stats.passed, stats.total], [1, 3, 2, 4])
+        equal([stats.firstPassed, stats.firstCount, stats.passed, stats.total], [1, 3, 3, 5])
         equal(stats.failures.map(\.name), ["lint", "typecheck"])
         equal(CIResults(all, range: (today - 1)...today).firstPassed, 0)
         func calls() throws -> Int {
@@ -86,9 +90,11 @@ extension Core {
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
         let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
         let pending: CIRemoteReader.Row = ["state": "RUNNING"]
-        equal(CIRemoteReader.codeupRun(1, branch: "desk", checks: [passed, pending]) == nil, true)
+        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [passed, pending]]) == nil, true)
         let retired: CIRemoteReader.Row = ["state": "FAIL", "invalid": true]
-        equal(CIRemoteReader.codeupRun(1, branch: "desk", checks: [retired, passed])?.passed, true)
+        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [retired, passed]])?.passed, true)
+        let waiting: CIRemoteReader.Row = ["checkList": [passed], "commitStatuses": [["state": "pending"]]]
+        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: waiting) == nil, true)
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
         print("PASS Efficiency CI · three CLIs, first run, retry, incomplete gates, grouping, cooldown and offline cache")

@@ -54,14 +54,17 @@ extension CIRemoteReader {
                     .sorted { ($0.number("versionNo") ?? 0) < ($1.number("versionNo") ?? 0) }
                 var attempts = [CIRun]()
                 for version in versions {
+                    let created = Self.date(version.text("createTime"))
+                    if let created, created < since { continue }
                     let key = version.text("patchSetBizId")
                     guard !key.isEmpty else { throw Problem("云效缺少合并请求版本号。") }
                     let checks = try await request("list-change-request-ci-check-list", path + "/ciCheckList",
                                                    args + ["--patch-set-biz-id", key], query: ["patchSetBizId": key])
-                    guard let gates = Self.codeupObject(checks)?["checkList"] as? [Row] else {
+                    guard let result = Self.codeupObject(checks),
+                          result["checkList"] != nil || result["commitStatuses"] != nil || result["checkStatInfo"] != nil else {
                         throw Problem("未读到云效门禁列表，请检查合并请求权限。")
                     }
-                    if let run = Self.codeupRun(number, branch: change.text("sourceBranch"), checks: gates) {
+                    if let run = Self.codeupRun(number, branch: change.text("sourceBranch"), result: result, created: created) {
                         attempts.append(run)
                     }
                 }
@@ -82,12 +85,23 @@ extension CIRemoteReader {
     }
 
     // One patch is one attempt. A green gate cannot mask a failed sibling, or a gate still running.
-    static func codeupRun(_ change: Int, branch: String, checks: [Row]) -> CIRun? {
-        let live = checks.filter { ($0["invalid"] as? Bool) != true }
-        guard live.allSatisfy({ ["PASS", "FAIL"].contains($0.text("state")) }),
-              let time = live.compactMap({ date($0.text("createdAt")) }).min() else { return nil }
-        let failed = live.filter { $0.text("state") == "FAIL" }.map { $0.text("taskName") }
-        return CIRun(date: time, change: change, branch: branch, passed: failed.isEmpty, failed: failed)
+    static func codeupRun(_ change: Int, branch: String, result: Row, created: Date? = nil) -> CIRun? {
+        let checks = (result["checkList"] as? [Row] ?? []).filter { ($0["invalid"] as? Bool) != true }
+        let statuses = result["commitStatuses"] as? [Row] ?? []
+        let counts = result["checkStatInfo"] as? Row ?? [:]
+        func count(_ key: String) -> Int { counts.number(key) ?? 0 }
+        guard result.text("status") != "RUNNING", count("runningCount") + count("inProgressCount") == 0,
+              checks.allSatisfy({ ["PASS", "FAIL"].contains($0.text("state")) }),
+              statuses.allSatisfy({ ["success", "failed"].contains($0.text("state")) }) else { return nil }
+        let gates = checks + statuses
+        let errors = count("failureCount") + count("errorCount")
+        guard !gates.isEmpty || count("successCount") + errors > 0,
+              let time = gates.compactMap({ date($0.text("createdAt")) }).min() ?? created else { return nil }
+        let failed = checks.filter { $0.text("state") == "FAIL" }.map { $0.text("taskName") }
+            + statuses.filter { $0.text("state") == "failed" }.map { $0.text("context") }
+        let passed = failed.isEmpty && errors == 0 && result.text("status") != "FAIL"
+        let names = Dictionary(grouping: failed.filter { !$0.isEmpty }, by: { $0 }).keys.sorted()
+        return CIRun(date: time, change: change, branch: branch, passed: passed, failed: names)
     }
 
     private func codeupCredential() throws -> String {
