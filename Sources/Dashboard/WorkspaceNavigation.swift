@@ -5,8 +5,6 @@ import WorkbenchCore
 extension Workspace {
     func startOnboarding(replay: Bool) {
         guard replay || !config.value.onboardingDismissed else { return }
-        efficiency.setVisible(false, in: self)
-        efficiency.cancel()
         tour.replay()
     }
 

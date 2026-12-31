@@ -46,7 +46,9 @@ struct WorkspaceView: View {
         .frame(minWidth: DashboardWindow.compact.width, minHeight: DashboardWindow.compact.height)
         .allowsHitTesting(!model.tourActive)
         .accessibilityHidden(model.tourActive)
-        .overlay { if model.tourActive { TourOverlay(model: model) } }
+        .overlayPreferenceValue(TourSpotKey.self) { spots in
+            if model.tourActive { TourOverlay(model: model, spots: spots) }
+        }
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()

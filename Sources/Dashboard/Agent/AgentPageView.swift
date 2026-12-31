@@ -62,7 +62,7 @@ struct AgentPageView: View {
                     }
                     Group {
                         Group {
-                            AgentIdleDeck(model: model).frame(width: width)
+                            if !model.tourActive { AgentIdleDeck(model: model).frame(width: width) }
                             if stage == .composing {
                                 AgentCapsules(state: state, room: area.size.height - top, width: width, ceiling: top)
                             }
