@@ -41,6 +41,7 @@ import WorkbenchCore
     var layout = Layout.carousel
     var fromGrid = false
     var gridFilter = BoardGridFilter.all
+    var hoveredGridCard: String?
     var selection: String?
     var position = 0
     var deferred = [String]()
