@@ -5,17 +5,18 @@ cd "${0:A:h:h}"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Share repeated arm64 function prologues and epilogues without pruning runtime conformances.
+source Tests/Compile.zsh
+jobs="$(meridian_jobs)"
+modCache="$(meridian_module_cache)"
 sizeFlags=(-Xlinker -mllvm -Xlinker -enable-merge-functions -Xlinker -mllvm -Xlinker -machine-outliner-reruns=3
            -Xlinker -mllvm -Xlinker -homogeneous-prolog-epilog)
-build=(swift build -j 1 --scratch-path .build/packaging -c release --experimental-lto-mode full
+build=(swift build -j "$jobs" --scratch-path .build/packaging -c release --experimental-lto-mode full
+       -Xswiftc -num-threads -Xswiftc "$jobs"
+       -Xswiftc -module-cache-path -Xswiftc "$modCache"
        -Xswiftc -Osize -Xswiftc -gnone
        -Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 4
        -Xswiftc -Xfrontend -Xswiftc -internalize-at-link)
-$build --target Resident
-$build --target MeridianCLI
-$build --target Dashboard
-bin="$($build --show-bin-path)"
-mkdir -p dist
+mkdir -p dist .build/packaging/icon-cache
 stage="$(mktemp -d "$PWD/dist/.build.XXXXXXXX")"
 app="$stage/Meridian.app"
 resident="$app/Contents/MacOS/Meridian"
@@ -23,44 +24,66 @@ cli="$app/Contents/MacOS/meridian"
 dashboard="$app/Contents/Helpers/MeridianDashboard"
 library="$app/Contents/Frameworks/libInstrument.dylib"
 core="$app/Contents/Frameworks/libWorkbenchCore.dylib"
-
 resources="$app/Contents/Resources"
-icons="$stage/AppIcon.iconset"
-mkdir -p "${resident:h}" "${dashboard:h}" "${library:h}" "$resources/Icons" "$icons"
+mkdir -p "${resident:h}" "${dashboard:h}" "${library:h}" "$resources/Icons"
+
 master=Packaging/Assets/app-icon-squircle.png
-for side in 16 32 128 256 512; do
-    for scale in 1 2; do
-        suffix=""
-        if (( scale == 2 )); then suffix="@2x"; fi
-        pixels=$(( side * scale ))
-        image="$icons/icon_${side}x${side}${suffix}.png"
-        if (( pixels == 1024 )); then
-            cp -X "$master" "$image"
-        else
-            sips -z "$pixels" "$pixels" "$master" --out "$image" > /dev/null
-        fi
-    done
-done
-iconutil -c icns "$icons" -o "$resources/AppIcon.icns"
-xcrun swiftc -j 1 -parse-as-library -swift-version 6 Packaging/Icon.swift -o "$stage/icon"
-for side in 128 256 512 1024; do
-    image="$icons/icon_${side}x${side}.png"
-    quality=99
-    if (( side == 1024 )); then
-        image="$master"
-        quality=45
+iconCache=.build/packaging/icon-cache
+build_icon_cache() {
+    if [[ -f "$iconCache/AppIcon.icns" && -f "$iconCache/appicon-preview.png" && \
+          "$iconCache/AppIcon.icns" -nt "$master" && "$iconCache/AppIcon.icns" -nt Packaging/Icon.swift ]]; then
+        return 0
     fi
-    sips -s format jp2 -s formatOptions "$quality" "$image" --out "$stage/$side.jp2" > /dev/null
-done
-"$stage/icon" "$resources/AppIcon.icns" --compact "$stage"
-for image in "$stage"/*.jp2; do unlink "$image"; done
-for image in "$icons"/icon_*.png; do unlink "$image"; done
-rmdir "$icons"
+    local work="$stage/icon-work" icons="$stage/icon-work/AppIcon.iconset"
+    mkdir -p "$icons"
+    local side scale suffix pixels image quality
+    local -a pids=()
+    for side in 16 32 128 256 512; do
+        for scale in 1 2; do
+            suffix=""; (( scale == 2 )) && suffix="@2x"
+            pixels=$(( side * scale ))
+            image="$icons/icon_${side}x${side}${suffix}.png"
+            if (( pixels == 1024 )); then
+                cp -X "$master" "$image" &
+            else
+                sips -z "$pixels" "$pixels" "$master" --out "$image" > /dev/null &
+            fi
+            pids+=($!)
+        done
+    done
+    xcrun swiftc -j "$jobs" -module-cache-path "$modCache" -parse-as-library -swift-version 6 \
+        Packaging/Icon.swift -o "$work/icon" &
+    pids+=($!)
+    for p in "${pids[@]}"; do wait "$p"; done
+    iconutil -c icns "$icons" -o "$work/AppIcon.icns"
+    pids=()
+    for side in 128 256 512 1024; do
+        image="$icons/icon_${side}x${side}.png"; quality=99
+        if (( side == 1024 )); then image="$master"; quality=45; fi
+        sips -s format jp2 -s formatOptions "$quality" "$image" --out "$work/$side.jp2" > /dev/null &
+        pids+=($!)
+    done
+    for p in "${pids[@]}"; do wait "$p"; done
+    "$work/icon" "$work/AppIcon.icns" --compact "$work"
+    "$work/icon" "$work/AppIcon.icns" "$work/appicon-preview.png"
+    cp -X "$work/AppIcon.icns" "$iconCache/AppIcon.icns"
+    cp -X "$work/appicon-preview.png" "$iconCache/appicon-preview.png"
+    /usr/bin/find "$work" -delete
+}
+build_icon_cache &
+iconPid=$!
+
+$build --target Resident
+$build --target MeridianCLI
+$build --target Dashboard
+bin="$($build --show-bin-path)"
+wait "$iconPid"
+cp -X "$iconCache/AppIcon.icns" "$resources/AppIcon.icns"
 moduleIcons=(Packaging/Assets/module-icons/*.{png,svg})
 install -m 644 $moduleIcons "$resources/Icons/"
 
 # Compile Instrument once for all three clients. Keep every runtime conformance in the private library.
-linker=(xcrun swiftc -j 1 -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full
+linker=(xcrun swiftc -j "$jobs" -module-cache-path "$modCache" -Osize -gnone -target arm64-apple-macosx15.0 -lto=llvm-full
         -Xlinker -dead_strip -Xlinker -no_function_starts $sizeFlags)
 function target_objects {
     # Deleted sources can leave obsolete bitcode in a reused SwiftPM directory.
@@ -78,32 +101,53 @@ function link_program {
 }
 # Export the symbols referenced by the other targets. Keep Swift metadata and protocol conformances intact.
 function library_objects {
-    local module=$1
+    local module=$1 imp="$stage/imports-$1" exp="$stage/exports-$1"
     shift
     local -x LC_ALL=C
     target_objects "$@"
-    xcrun nm --quiet -ju $objects | sort -u > "$stage/imports"
+    xcrun nm --quiet -ju $objects | sort -u > "$imp"
     target_objects "$module"
-    xcrun nm --quiet -gjU $objects | sort -u | comm -12 - "$stage/imports" | grep '^_' > "$stage/exports"
+    xcrun nm --quiet -gjU $objects | sort -u | comm -12 - "$imp" | grep '^_' > "$exp"
 }
-visibility=(-Xlinker -exported_symbols_list -Xlinker "$stage/exports")
 library_objects Instrument Resident MenuPanel WorkbenchCore MeridianCLI Dashboard
-$linker -emit-library $visibility -module-name Instrument -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libInstrument.dylib \
+$linker -emit-library -Xlinker -exported_symbols_list -Xlinker "$stage/exports-Instrument" \
+    -module-name Instrument -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libInstrument.dylib \
     $objects -o "$library"
-target_objects Resident MenuPanel
-link_program Resident "$resident"
+unlink "$stage/imports-Instrument"
+unlink "$stage/exports-Instrument"
+
+# Link Resident and libWorkbenchCore concurrently, then link CLI and Dashboard concurrently.
+(
+    target_objects Resident MenuPanel
+    link_program Resident "$resident"
+) &
+resPid=$!
+(
+    library_objects WorkbenchCore MeridianCLI Dashboard
+    $linker -emit-library -Xlinker -exported_symbols_list -Xlinker "$stage/exports-WorkbenchCore" \
+        -module-name WorkbenchCore -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libWorkbenchCore.dylib \
+        $objects "$library" -o "$core"
+    unlink "$stage/imports-WorkbenchCore"
+    unlink "$stage/exports-WorkbenchCore"
+) &
+corePid=$!
+wait "$resPid"
+wait "$corePid"
 # On a case-insensitive volume the lower-case entry already points to the host.
 if [[ -e "$cli" ]]; then cli="$app/Contents/Helpers/meridian"; fi
-library_objects WorkbenchCore MeridianCLI Dashboard
-$linker -emit-library $visibility -module-name WorkbenchCore -Xlinker -install_name -Xlinker @loader_path/../Frameworks/libWorkbenchCore.dylib \
-    $objects "$library" -o "$core"
-unlink "$stage/imports"
-unlink "$stage/exports"
-target_objects MeridianCLI
-link_program MeridianCLI "$cli" "$core"
-target_objects Dashboard MenuPanel
-link_program Dashboard "$dashboard" "$core" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
-    -Xlinker "$PWD/Packaging/DashboardInfo.plist"
+(
+    target_objects MeridianCLI
+    link_program MeridianCLI "$cli" "$core"
+) &
+cliPid=$!
+(
+    target_objects Dashboard MenuPanel
+    link_program Dashboard "$dashboard" "$core" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist \
+        -Xlinker "$PWD/Packaging/DashboardInfo.plist"
+) &
+dashPid=$!
+wait "$cliPid"
+wait "$dashPid"
 
 mkdir -p "$resources/Router" "$resources/Skills/meridian/references"
 install -m 644 Packaging/Router/presets.json "$resources/Router/"
@@ -127,9 +171,12 @@ done
 for image in $moduleIcons; do
     cmp -s "$image" "$resources/Icons/${image:t}"
 done
+stripPids=()
 for file in "$library" "$core" "$resident" "$dashboard" "$cli"; do
-    xcrun strip -S -x "$file"
+    xcrun strip -S -x "$file" &
+    stripPids+=($!)
 done
+for p in "${stripPids[@]}"; do wait "$p"; done
 
 for file in "$library" "$core" "$resident" "$cli"; do
     links="$(otool -L "$file")"
@@ -168,10 +215,8 @@ if (( bytes >= 9000000 )); then
     exit 1
 fi
 
-"$stage/icon" "$resources/AppIcon.icns" "$stage/appicon-preview.png"
-unlink "$stage/icon"
 mkdir -p dist/Verification
-mv "$stage/appicon-preview.png" dist/Verification/
+cp -X "$iconCache/appicon-preview.png" dist/Verification/appicon-preview.png
 probe='(version 1)(allow default)(deny file-write*)(deny network-outbound)
 (deny file-read* (subpath (string-append (param "HOME") "/.codex"))
     (subpath (string-append (param "HOME") "/.cc-switch"))

@@ -53,4 +53,4 @@ zsh -f Tests/run.zsh
 
 ## 工程约束
 
-以 [Tests/run.zsh](Tests/run.zsh) 的实际门禁为准，构建、验签和隔离测试见 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md#构建和复验)。每个 `.swift`、`.py`、`.zsh`、`.mjs` 文件最多 350 行，部分模块更严。只比较字段或内容，禁止哈希比较。不用 Docker，不引入第三方 Swift 包。使用 macOS 原生工具，`swift build -j 1` 串行编译。16 GB 机器上多任务合计同时只跑 1–2 个构建。
+以 [Tests/run.zsh](Tests/run.zsh) 的实际门禁为准，构建、验签和隔离测试见 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md#构建和复验)。每个 `.swift`、`.py`、`.zsh`、`.mjs` 文件最多 350 行，部分模块更严。只比较字段或内容，禁止哈希比较。不用 Docker，不引入第三方 Swift 包。使用 macOS 原生工具，脚本按当前构建并发自动调档（独享最高 6 线程、检测到其他 Swift 构建自动降为 2 线程，可用 `MERIDIAN_JOBS` 覆写），并跨 worktree 共享主仓 `.build/module-cache`。16 GB 机器上多任务合计同时只跑 1–2 个构建。
