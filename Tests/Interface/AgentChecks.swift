@@ -135,74 +135,8 @@ extension InterfaceChecks {
         try await testCommandIsolation(work)
         try await testDraftRouting(work)
         try await testScopeEditing()
-        try await testIdleFeed()
+        try await testIdleFeed(work)
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
-    }
-
-    private func testIdleFeed() async throws {
-        let sample = ContextFixture()
-        defer { try? FileManager.default.removeItem(at: sample.profile) }
-        try sample.prepare()
-        let notes = sample.profile.appending(path: "Notes")
-        try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
-        let local = AgentIdleFeed(scope: .init(), workspaces: [.init(id: "notes", path: "~/Notes")], profile: sample.profile)
-        let empty = await local.load([])
-        try require(empty.count > 1 && empty.map(\.text).sorted() == local.fallback.map(\.text).sorted(),
-                    "空目录没有回退到内置对话")
-        try Data("# 登录验收清单\n不应读取正文".utf8).write(to: notes.appending(path: "README.md"))
-        try Data("普通正文".utf8).write(to: notes.appending(path: "部署流程.txt"))
-        try Data("# 隐藏文件".utf8).write(to: notes.appending(path: ".private.md"))
-        let folder = notes.appending(path: "订单管理")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("# 嵌套内容".utf8).write(to: folder.appending(path: "detail.md"))
-        let documents = await local.load([])
-        let text = documents.map(\.text).joined()
-        try require(documents.count == 3 && text.contains("登录验收清单") && text.contains("部署流程") &&
-                    text.contains("订单管理") && !text.contains("正文"), "没有按顶层可见文档和目录生成卡片")
-
-        try sample.database(".codex/state_5.sqlite", """
-            UPDATE threads SET title='修复扫码重连后丢失的订单 password=fixture-only' WHERE id='\(sample.codex)';
-            """)
-        var config = Scenes.legacyConfig
-        config.monitor = MonitorConfig()
-        config.workspaces = [.init(id: "orders", path: sample.folder.path, agentAliases: ["codex": ""])]
-        let store = ConfigStore(profile: sample.profile)
-        try store.save(config)
-        let snapshot = await ContextSnapshot.capture(profile: sample.profile)
-        let source = AgentIdleFeed(scope: snapshot.scope, workspaces: [], profile: sample.profile)
-        let items = await source.load(snapshot.candidates)
-        guard let first = items.first, let target = first.target else { throw Problem("缺少本地对话卡片") }
-        try require(target.conversationId == sample.codex && first.text.contains("修复扫码重连") &&
-                    first.text.contains("〔已隐藏〕") && !first.text.contains("fixture-only"), "本地会话来源或脱敏错误")
-        let short = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "other",
-                                    lastUserQuestion: "继续", title: "修复订单筛选")
-        let disabled = RouterCandidate(client: .antigravity, folderPath: sample.folder.path, conversationId: "off",
-                                       lastUserQuestion: "已停用的项目会话")
-        try require(source.conversations([short, disabled, short]).map(\.text) == [short.title],
-                    "短句回退、同目录分端启用或去重错误")
-        let model = Workspace(profile: sample.profile, root: store.root, actions: Scenes.inertConversations)
-        model.navigate(.agent)
-        let controller = DashboardWindow(model, size: DashboardWindow.compact)
-        let window = controller.window
-        controller.show(activate: false)
-        window.makeKey()
-        Capture.isolatePointer(in: window)
-        defer { window.close(); model.stop() }
-        model.setWindowVisible(true)
-        try await waitForControl(window, "agent-idle-conversation", timeout: .seconds(4))
-        try await Capture.click(window, "agent-idle-card")
-        let agent = model.agent
-        await agent.locating?.value
-        try require(agent.stage == .composing && agent.prompt.isEmpty && agent.target?.conversationId == sample.codex &&
-                    agent.pinned && agent.editor != nil && window.firstResponder === agent.editor, "会话卡片未选中目标或覆盖了空草稿")
-        agent.reset()
-        agent.snapshot = Task { ContextSnapshot(candidates: [short, target], profile: sample.profile) }
-        agent.manual(preferred: target)
-        agent.edited("改")
-        await agent.locating?.value
-        try require(agent.pinned && agent.target == target && agent.candidates.contains(short) && agent.prompt == "改",
-                    "首字抢在目录读取前到达时，点选的会话或其他候选丢失")
-        print("PASS Idle cards · local conversations, redaction, top-level documents, empty folder, rotation and focused drafts")
     }
 
     private func testAgentDelivery(_ work: URL) async throws {

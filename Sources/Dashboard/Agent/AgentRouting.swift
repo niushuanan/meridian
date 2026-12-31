@@ -12,6 +12,10 @@ extension AgentState {
         expanded = false
         let current = target
         candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
+        if selected == nil {
+            if stage == .composing { refreshCandidates() }
+            return
+        }
         selected = current.flatMap { candidates.firstIndex(of: $0) } ?? 0
         if current != target {
             pinned = false
@@ -75,8 +79,7 @@ extension AgentState {
         plan = nil
         let previous = target
         candidates.removeAll { row in !agents.contains { $0.client == row.client } }
-        if let previous, let index = candidates.firstIndex(of: previous) { selected = index }
-        else { selected = 0; pinned = false }
+        selected = previous.flatMap { candidates.firstIndex(of: $0) } ?? (pinned ? nil : 0)
         highlighted = nil
         if candidates.isEmpty { expanded = false }
         reconcilePreset()
@@ -98,9 +101,13 @@ extension AgentState {
             if pinned, let kept {
                 matches.removeAll { $0 == kept }
                 matches.insert(kept, at: 0)
-            } else { pinned = false }
+            }
             candidates = matches
-            selected = 0
+            selected = pinned && kept == nil ? nil : 0
+            if selected == nil {
+                highlighted = nil
+                expanded = !matches.isEmpty
+            }
             reconcilePreset()
             if !pinned, !prompt.isEmpty { locate(prompt, .edit) }
         }

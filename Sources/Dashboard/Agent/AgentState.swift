@@ -56,7 +56,8 @@ import WorkbenchCore
     var selectedPresetID: String?
     var presetMenuOpen = false
     var presetIssue = ""
-    var selected = 0
+    // A missing pinned conversation leaves no default until the user picks a replacement.
+    var selected: Int? = 0
     var highlighted: Int?
     var expanded = false
     var editing = false
@@ -73,7 +74,10 @@ import WorkbenchCore
     var retry = false
     var fading = false
     var poster: Double?
-    var target: RouterCandidate? { candidates.indices.contains(selected) ? candidates[selected] : nil }
+    var target: RouterCandidate? {
+        guard let selected, candidates.indices.contains(selected) else { return nil }
+        return candidates[selected]
+    }
     var availablePresets: [RouterPreset] {
         presets.filter { $0.matches(target) || (locating != nil && $0.id == selectedPresetID) }
     }

@@ -3,7 +3,7 @@ import Foundation
 import Instrument
 
 // A folder can be shared by several clients. Never walk into another configured root.
-struct WorkspaceProbe: Sendable {
+package struct WorkspaceProbe: Sendable {
     let path: String
     let displayPath: String
     let labels: [String]
@@ -11,16 +11,21 @@ struct WorkspaceProbe: Sendable {
     let excluded: [String]
     var name: String { (path as NSString).lastPathComponent }
 
-    static func enabled(in scope: RouterScope, profile: URL, config: WorkbenchConfig?) -> [Self] {
+    static func enabled(in scope: RouterScope, profile: URL, config: WorkbenchConfig?,
+                        fallback: [WorkspaceEntry] = []) -> [Self] {
         let homePath = (profile.path as NSString).standardizingPath
         let rules = config?.projects ?? []
         let active = scope.folders.filter(\.enabled)
-        let groups = Dictionary(grouping: active, by: \.path)
-        let entries = config?.workspaces ?? []
+        var groups = Dictionary(grouping: active, by: \.path)
+        let entries = config?.workspaces ?? fallback
         let configured = entries.map { (ConfigDetect.expand($0.path, profile: profile) as NSString).standardizingPath }
         let boundaries = configured + scope.folders.map(\.path)
-        return groups.keys.sorted().compactMap { path in
-            guard let folders = groups[path], let folder = folders.first else { return nil }
+        if groups.isEmpty {
+            for (entry, path) in zip(fallback, configured) where entry.enabled { groups[path] = [] }
+        }
+        return groups.keys.sorted().map { path in
+            let folders = groups[path] ?? []
+            let folderName = (path as NSString).lastPathComponent
             let clients = folders.map(\.client.rawValue).sorted()
             let assigned = zip(entries, configured).compactMap { entry, location -> WorkspaceEntry? in
                 guard location == path, entry.enabled, clients.contains(where: entry.applies(to:)) else { return nil }
@@ -34,7 +39,7 @@ struct WorkspaceProbe: Sendable {
             let ids = assigned.map(\.projectID).filter { !$0.isEmpty }
             var projects = rules.filter { ids.contains($0.id) }
             if projects.isEmpty && !rules.isEmpty {
-                for label in [folder.name] + assigned.map(\.name) + folders.map(\.alias) where !label.isEmpty {
+                for label in [folderName] + assigned.map(\.name) + folders.map(\.alias) where !label.isEmpty {
                     let inferred = WorkProject(label, rules: rules)
                     if let rule = rules.first(where: { $0.id == inferred.key }) {
                         projects = [rule]
@@ -44,7 +49,7 @@ struct WorkspaceProbe: Sendable {
             }
             projects.forEach { add($0.name) }
             assigned.forEach { add($0.name) }
-            add(folder.name)
+            add(folderName)
             projects.forEach { $0.aliases.forEach(add) }
             folders.sorted { $0.id < $1.id }.forEach { add($0.alias) }
             var subfolders = [String]()
@@ -133,6 +138,22 @@ struct WorkspaceProbe: Sendable {
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= maxSize,
               let data = try? file.read(upToCount: bytes), !data.contains(0) else { return nil }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    package static func topLevel(_ path: String, in scope: RouterScope, workspaces: [WorkspaceEntry],
+                                 profile: URL) -> [(title: String, directory: Bool)] {
+        let roots = enabled(in: scope, profile: profile, config: nil, fallback: workspaces)
+        guard let root = roots.first(where: { $0.path == path }), root.readable(in: profile) else { return [] }
+        let entries = root.entries(depth: 1, limit: 24, until: .now + .milliseconds(20), outline: true)
+        return entries.compactMap { entry in
+            if entry.hasSuffix("/") { return (String(entry.dropLast()), true) }
+            let file = entry as NSString
+            guard ["md", "txt"].contains(file.pathExtension.lowercased()),
+                  let text = read(root.path + "/" + entry, bytes: 512) else { return nil }
+            let line = text.prefix(while: { !$0.isNewline })
+            let heading = line.hasPrefix("#") ? line.drop(while: { $0 == "#" || $0.isWhitespace }) : ""
+            return (heading.isEmpty ? file.deletingPathExtension : String(heading), false)
+        }
     }
 
     func hits(_ term: String, limit: Int, budget: Duration) -> [[String: String]] {

@@ -8,7 +8,8 @@ extension AgentState {
         presetMenuOpen = false
         if candidates.isEmpty {
             snapshot = nil
-            locate(prompt, prompt.isEmpty ? .snapshot : .request(nil))
+            if selected == nil { refreshCandidates() }
+            else { locate(prompt, prompt.isEmpty ? .snapshot : .request(nil)) }
             return
         }
         expanded.toggle()
@@ -98,9 +99,9 @@ extension AgentState {
         if expanded {
             let current = highlighted ?? selected
             switch event.keyCode {
-            case 125: highlighted = min(current + 1, candidates.count - 1)
-            case 126: highlighted = max(0, current - 1)
-            case 36, 76: select(current)
+            case 125: highlighted = min((current ?? -1) + 1, candidates.count - 1)
+            case 126: highlighted = max(0, (current ?? candidates.count) - 1)
+            case 36, 76: if let current { select(current) }
             default:
                 if let digit = Int(event.charactersIgnoringModifiers ?? "") { select(digit - 1) }
             }

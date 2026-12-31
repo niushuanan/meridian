@@ -24,7 +24,7 @@ struct AgentIdleDeck: View {
                 state.manual(preferred: card.target)
             }
             .task(id: request, priority: .utility) {
-                guard let request, let profile = state.profile, cache?.revision != request else { return }
+                guard let request, let profile = state.profile else { return }
                 do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
                 // One catalog read supplies both the page's enabled-folder count and the cards.
                 let snapshot = await ContextSnapshot.capture(profile: profile)

@@ -59,6 +59,7 @@ private struct RouteCapsule: View {
 
     var body: some View {
         let needsScope = state.target == nil && state.routing.count == 0 && !state.routing.overview.scope.folders.isEmpty
+        let reselect = state.selected == nil && !state.candidates.isEmpty ? "原对话已不在范围内，请重新选择目标" : nil
         Button {
             if needsScope && !state.floating && !state.routeBusy { state.routing.presented = true }
             else { state.showCandidates() }
@@ -74,14 +75,15 @@ private struct RouteCapsule: View {
                         let name = state.workspace?.agentName ?? Page.agent.title
                         let tip = state.floating ? "请在 \(name) 的「路由范围」中启用项目" : "未启用项目，点击设置路由范围"
                         let missing = state.routing.agents.isEmpty ? "请在系统设置中启用可派发的 Agent" : "找不到可用的对话，点击重新查找"
-                        Text(needsScope ? tip : missing).ui(12.5, .medium, HudPalette.muted)
+                        Text(reselect ?? (needsScope ? tip : missing)).ui(12.5, .medium, HudPalette.muted)
+                            .scrollTargetFrame(reselect == nil ? "" : "agent-reselect")
                         Spacer()
                     }
                     if state.routeBusy {
                         MatchingArc(state: state, compact: true).accessibilityLabel("正在复核对话")
                     } else {
                         let emptyIcon = needsScope && !state.floating ? "folder" : "arrow.clockwise"
-                        Image(systemName: state.target == nil ? emptyIcon : "chevron.down")
+                        Image(systemName: state.candidates.isEmpty ? emptyIcon : "chevron.down")
                             .ui(10, .semibold, HudPalette.muted).frame(width: 12)
                             .rotationEffect(.degrees(state.expanded ? 180 : 0))
                             .animation(reduced ? nil : .easeOut(duration: 0.22), value: state.expanded)
@@ -96,7 +98,7 @@ private struct RouteCapsule: View {
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-route")
         .help(state.target?.preview ?? "选择对话")
-        .accessibilityLabel(state.target?.displayLabel ?? (state.routeBusy ? "正在匹配对话" : "选择对话"))
+        .accessibilityLabel(state.target?.displayLabel ?? reselect ?? (state.routeBusy ? "正在匹配对话" : "选择对话"))
         .onHover { hovered = $0 }
     }
 }
