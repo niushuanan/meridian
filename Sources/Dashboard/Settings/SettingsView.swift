@@ -31,7 +31,7 @@ struct SettingsView: View {
                                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > 0 }
                                     action: { if $0 { current = 1 } }
                                 ForEach(1...Self.labels.count, id: \.self) { number in
-                                    section(number, columns: wide && area.size.width >= 926)
+                                    section(number, columns: wide && area.size.width >= 926, reader: reader)
                                         .id(number)
                                         .onGeometryChange(for: Bool.self) { proxy in
                                             let rect = proxy.frame(in: .scrollView(axis: .vertical))
@@ -87,7 +87,7 @@ struct SettingsView: View {
         .hairline(radius: 14).controlID("settings-setup")
     }
 
-    private func section(_ number: Int, columns: Bool) -> some View {
+    private func section(_ number: Int, columns: Bool, reader: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("0\(number)").ui(13, .medium, Theme.muted).monospacedDigit()
@@ -95,7 +95,11 @@ struct SettingsView: View {
             }.scrollTargetFrame("settings-step-\(number)")
             switch number {
             case 1: SettingsRuntimeSection(config: config)
-            case 2: SettingsAgentsSection(config: config)
+            case 2:
+                SettingsAgentsSection(config: config) { target in
+                    // The editor is inserted by the same click that requests the scroll.
+                    DispatchQueue.main.async { reader.scrollTo(target) }
+                }
             case 3: SettingsStagesSection(config: config, columns: columns)
             case 4: SettingsWorkspaceSection(model: model, columns: columns)
             default: SettingsProtocolSection(model: model, exportConfig: exportConfig)

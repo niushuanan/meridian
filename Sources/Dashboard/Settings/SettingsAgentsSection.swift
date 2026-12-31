@@ -3,6 +3,7 @@ import Instrument
 
 struct SettingsAgentsSection: View {
     let config: ConfigState
+    let revealAgent: (String) -> Void
     private enum Selection: Equatable { case agent(String), step(String) }
     @State private var selected: Selection?
     @State private var pendingAgent: AgentProfile?
@@ -19,12 +20,11 @@ struct SettingsAgentsSection: View {
                 InsetSeg(items: ["独立", "接力"], selected: Binding(get: { looping ? 1 : 0 }, set: { setMode($0) }))
                 if looping, collaboration.loops.count > 1 {
                     SelectMenu(value: collaboration.defaultLoopID, options: collaboration.loops.map { SelectOption($0.id, $0.name) }) { id in
-                        config.save {
+                        if config.save({
                             if $0.monitor.defaultLoopID == $0.collaboration.defaultLoopID { $0.monitor.defaultLoopID = "" }
                             $0.collaboration.defaultLoopID = id
-                        }
-                        clearEditor()
-                    }
+                        }) { selected = nil }
+                    }.controlID("settings-loop")
                 }
                 Spacer()
                 if looping {
@@ -33,12 +33,12 @@ struct SettingsAgentsSection: View {
                     }.controlID("settings-add-step")
                 }
                 SelectMenu(value: "", options: additions, triggerTitle: "添加 Agent", triggerIcon: "plus", choose: addAgent)
-                    .controlID("settings-add-agent")
+                    .disabled(pendingAgent != nil).controlID("settings-add-agent")
             }
             if let profile = pendingAgent {
                 // The outgoing text field reads its binding once more while SwiftUI removes the card.
                 let draft = Binding(get: { pendingAgent ?? profile }, set: { pendingAgent = $0 })
-                SettingsAgentEditor(config: config, source: .pending(draft) { add($0, new: true) }, close: clearEditor)
+                SettingsAgentEditor(config: config, source: .pending(draft) { add($0, new: true) }) { pendingAgent = nil }
                     .id(profile.id)
             }
             if agents.isEmpty {
@@ -48,20 +48,14 @@ struct SettingsAgentsSection: View {
                 diagram
                 if let step = selectedStep, let agent = config.value.agent(step.agentID) {
                     stepEditor(step).id(step.id)
-                    SettingsAgentEditor(config: config, source: .saved(agent), close: clearEditor).id(agent.id)
+                    SettingsAgentEditor(config: config, source: .saved(agent)) { selected = nil }.id(agent.id)
                 }
                 agentStatuses
             }
         }
     }
 
-    private func clearEditor() {
-        selected = nil
-        pendingAgent = nil
-    }
-
     private func toggle(_ item: Selection) {
-        pendingAgent = nil
         selected = selected == item ? nil : item
     }
 
@@ -86,7 +80,8 @@ struct SettingsAgentsSection: View {
                 }.buttonStyle(.plain).focusEffectDisabled().controlID("agent-status-\(agent.id)")
                     .help(open ? "收起" : "编辑 \(agent.name)").accessibilityValue(open ? "已展开" : "已折叠")
                 if open {
-                    SettingsAgentEditor(config: config, source: .saved(agent), close: clearEditor)
+                    SettingsAgentEditor(config: config, source: .saved(agent)) { selected = nil }
+                        .padding(.bottom, 10).id("agent-editor-" + agent.id)
                 }
             }
         }.padding(14).surfaceCard(radius: 12)
@@ -112,8 +107,10 @@ struct SettingsAgentsSection: View {
         func selection(_ id: String) -> Selection { looping ? .step(id) : .agent(id) }
         let active = nodes.first { selected == selection($0.id) }
         return AgentLoopDiagram(nodes: nodes, isLoop: looping, returnTo: target, returnFrom: steps.firstIndex { $0.id == source?.id },
-                                selectedID: active?.id) { id in toggle(selection(id)) }
-            .padding(10).insetWell(radius: 12).controlID("settings-agent-diagram")
+                                selectedID: active?.id) { id in
+            toggle(selection(id))
+            if case .agent(let agentID) = selected { revealAgent("agent-editor-" + agentID) }
+        }.padding(10).insetWell(radius: 12).controlID("settings-agent-diagram")
     }
 
     private func capability(_ agent: AgentProfile) -> String {
@@ -134,7 +131,7 @@ struct SettingsAgentsSection: View {
     }
 
     private func setMode(_ index: Int) {
-        config.save { draft in
+        if config.save({ draft in
             if index == 1, draft.collaboration.defaultLoopID.isEmpty {
                 if draft.collaboration.loops.isEmpty {
                     let entries = draft.agents.filter(\.enabled).enumerated().map { newStep($1, draft.workflow, $0) }
@@ -145,12 +142,10 @@ struct SettingsAgentsSection: View {
             }
             if index == 0, draft.monitor.defaultLoopID == draft.collaboration.defaultLoopID { draft.monitor.defaultLoopID = "" }
             draft.collaboration.mode = index == 1 ? .loop : .free
-        }
-        clearEditor()
+        }) { selected = nil }
     }
 
     private func addAgent(_ id: String) {
-        selected = nil
         pendingAgent = WorkClient.builtins.first { $0.id == id } ??
             AgentProfile(id: "agent-" + UUID().uuidString.lowercased(), name: "")
     }
@@ -169,7 +164,7 @@ struct SettingsAgentsSection: View {
                 draft.collaboration.loops[i].steps.append(step)
             }
         }) {
-            pendingAgent = nil
+            if new { pendingAgent = nil }
             selected = looping ? .step(step.id) : .agent(agent.id)
         }
     }

@@ -23,11 +23,16 @@ struct SettingsAgentEditor: View {
         }
     }
 
+    private var controlPrefix: String {
+        if case .pending = source { return "settings-draft" }
+        return "settings-agent"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                field("名称", \.name).controlID("settings-agent-name")
-                field("角色", \.role).controlID("settings-agent-role")
+                field("名称", \.name).controlID(controlPrefix + "-name")
+                field("角色", \.role).controlID(controlPrefix + "-role")
                 if case .saved = source {
                     ToggleSwitch(title: "启用", value: Binding(get: { agent.enabled }, set: { set(\.enabled, $0) }))
                         .frame(width: 76).controlID("agent-enabled-\(agent.id)")
@@ -35,14 +40,14 @@ struct SettingsAgentEditor: View {
             }
             identity
             FoldHeader(title: "高级路径与命令", expanded: advanced, fullWidth: true) { advanced.toggle() }
-                .controlID("settings-agent-advanced")
+                .controlID(controlPrefix + "-advanced")
             if advanced {
                 HStack {
                     Text("Skill 目录").frame(width: 72, alignment: .leading)
-                    field("目录路径", \.skillDir).controlID("settings-skill-path")
+                    field("目录路径", \.skillDir).controlID(controlPrefix + "-skill-path")
                 }
-                command("派发命令", \.dispatchCommand, $dispatch).controlID("settings-agent-dispatch")
-                command("启动命令", \.launchCommand, $launch).controlID("settings-agent-launch")
+                command("派发命令", \.dispatchCommand, $dispatch).controlID(controlPrefix + "-dispatch")
+                command("启动命令", \.launchCommand, $launch).controlID(controlPrefix + "-launch")
             }
             switch source {
             case .pending(let draft, let add):
@@ -73,7 +78,7 @@ struct SettingsAgentEditor: View {
                 }
             }
         }
-        .padding(14).surfaceCard(radius: 12).controlID("settings-agent-editor")
+        .padding(14).surfaceCard(radius: 12).controlID(controlPrefix + "-editor")
     }
 
     private var identity: some View {
@@ -85,11 +90,11 @@ struct SettingsAgentEditor: View {
         return HStack {
             Text("标志")
             SelectMenu(value: agent.brand?.rawValue ?? "", options: icons) { set(\.logoKey, $0) }
-                .controlID("settings-agent-logo")
+                .controlID(controlPrefix + "-logo")
             Spacer()
             Text("接入方式")
             SelectMenu(value: agent.adapter, options: types) { set(\.adapter, $0) }
-                .controlID("settings-agent-adapter")
+                .controlID(controlPrefix + "-adapter")
         }
     }
 
