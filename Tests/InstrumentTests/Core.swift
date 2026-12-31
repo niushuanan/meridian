@@ -49,6 +49,7 @@ import Foundation
         try await suite.testMemory()
         print("PASS Analytics · rates, forecasts, milestones, models, Shanghai day boundaries")
         try await suite.testConfig()
+        try suite.testEfficiencyReport()
         try suite.testGitActivity()
         try await suite.testEfficiencyCI()
         try await suite.testFactory()

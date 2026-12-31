@@ -110,6 +110,19 @@ extension Core {
                 equal(text.contains(fragment), false)
             }
         }
+        let repo = profile.appending(path: "editor")
+        let git = EfficiencyProcess("git", profile: profile, seconds: 8)
+        _ = try git.output(["init", "-b", "trunk", repo.path])
+        _ = try git.output(["-C", repo.path, "config", "user.name", "Tester"])
+        _ = try git.output(["-C", repo.path, "config", "user.email", "test@example.invalid"])
+        _ = try git.output(["-C", repo.path, "commit", "--allow-empty", "-m", "fix: 修正导出"])
+        let workspace = Data(#"{"workspaces":[{"id":"editor","path":"~/editor","ciAdapter":"none"}]}"#.utf8)
+        try run(["config", "apply", "--stdin"], input: workspace)
+        let summary = try run(["efficiency", "summary", "--range", "30d"])
+        equal(summary.number("commits"), 1)
+        equal(summary["ciFirstPassRate"] is NSNull, true)
+        equal(try run(["efficiency", "sync"]).number("repositories"), 1)
+        try run(["efficiency", "summary", "--range", "3d"], exit: 2)
         print("PASS Config CLI · detect, doctor, init, show, apply, export, reset, custom terminal, multi-agent skills")
     }
 
