@@ -43,6 +43,18 @@ import SwiftUI
         }
         func click(_ id: String) async throws { try await Capture.click(window, id) }
         func snap(_ name: String) throws { try Capture.save(root, work, "tour-" + name) }
+        func checkWorkflow(_ workflow: WorkflowConfig, finale: Bool) throws {
+            let preview = try frame(finale ? "tour-workflow" : "settings-preview")
+            for stage in workflow.stages {
+                try require(try preview.contains(frame("settings-stage-" + stage.id)) &&
+                            preview.contains(frame("preview-" + stage.name)), "流程预览缺少当前阶段 \(stage.name)")
+                let progress = Capture.frame(window, "preview-\(stage.id)-\(stage.progress)")
+                try require((progress == nil) == finale, "收官页或设置页的阶段进度显示错误")
+            }
+            if finale, let outside = workflow.outside {
+                try require(try preview.contains(frame("tour-outside-" + outside.name)), "收官页没有显示当前外轨")
+            }
+        }
         func event(_ key: String, _ code: UInt16 = 0, command: Bool = false) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -93,10 +105,10 @@ import SwiftUI
         try require(demoWorkspace == nil, "演示工作台未释放")
         try unchanged()
         try require(tour.phase == .finale && tour.showcase == nil, "未进入收官页")
-        for stage in WorkflowConfig.v8.stages {
-            try require(try frame("tour-workflow").contains(frame("settings-stage-" + stage.id)), "收官预览越界 \(stage.name)")
-            try require(Capture.frame(window, "preview-\(stage.id)-\(stage.progress)") == nil, "收官页仍显示阶段进度")
-        }
+        let initial = model.config.value.workflow
+        try require(initial == WorkflowConfig() && Capture.frame(window, "settings-stage-check") == nil &&
+                    Capture.frame(window, "tour-outside-外轨") == nil, "新用户收官页沿用了演示流程")
+        try checkWorkflow(initial, finale: true)
         let settings = try frame("tour-settings"), enter = try frame("tour-enter")
         try require(settings.midY == enter.midY && settings.height == enter.height && settings.maxX < enter.minX,
                     "收官页两个入口没有对齐")
@@ -173,6 +185,19 @@ import SwiftUI
         try await Capture.settle(window)
         try await click("settings-expand")
         try require(try frame("settings-step-3").minY < 100 && !model.tourActive, "调整阶段未定位到交付阶段")
+        try checkWorkflow(initial, finale: false)
+        try snap("workflow-default")
+        try require(model.config.save { $0.workflow = .v8 }, "无法切换到已有用户的交付流程")
+        model.navigate(.pipeline)
+        model.startOnboarding(replay: true)
+        for _ in 0...tour.stations.count { tour.next() }
+        try await Capture.settle(window)
+        try checkWorkflow(.v8, finale: true)
+        try snap("finale-v8")
+        try await click("settings-expand")
+        try checkWorkflow(.v8, finale: false)
+        try snap("workflow-v8")
+        print("PASS Finale · four default stages, eight stages with outside lane and matching settings")
         model.startOnboarding(replay: true)
         for _ in 0...tour.stations.count { tour.next() }
         try await Capture.settle(window)

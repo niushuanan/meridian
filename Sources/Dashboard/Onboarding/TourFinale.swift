@@ -3,7 +3,7 @@ import Instrument
 
 struct TourFinale: View {
     let model: Workspace
-    private let workflow = WorkflowConfig.v8
+    private var workflow: WorkflowConfig { model.config.value.workflow }
 
     var body: some View {
         VStack(spacing: 22) {
@@ -13,6 +13,7 @@ struct TourFinale: View {
                     Text("交付流程").ui(16, .semibold)
                     if let outside = workflow.outside {
                         Text("汇报和日常事务走" + outside.name).ui(12.5, .regular, Theme.control)
+                            .scrollTargetFrame("tour-outside-" + outside.name)
                     }
                     Spacer()
                     ActionButton("调整阶段", icon: "slider.horizontal.3", kind: .outline) { openSettings("workflow") }
