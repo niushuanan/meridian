@@ -48,7 +48,7 @@ private extension TourTarget {
     var detail: String {
         switch self {
         case .agent:
-            "按右 Shift 或点精灵说出需求，也可以点右侧卡片打字。Meridian 会匹配项目和已有对话，你确认后就能把任务交给 Antigravity 或 Codex。"
+            "按右 Shift 或点精灵说出需求，也可以点右侧胶囊打字。核对上方显示的项目和对话，按回车发给 Antigravity 或 Codex。"
         case .token:
             "对比 Codex、Antigravity 和 Claude Code 的 Token 用量，看看缓存省了多少钱。切换时间范围或按客户端查看，还能估算今天会用多少。"
         case .board:

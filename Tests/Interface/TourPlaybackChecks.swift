@@ -47,13 +47,15 @@ extension OnboardingChecks {
             }
             switch target {
             case .agent:
+                let layout = try Capture.agentLayout(window, idle: true)
                 try exposed("agent-hero")
                 try exposed("agent-idle-card")
-                try require(try frame("agent-hero").maxX < frame("agent-idle-card").minX && !demo.agent.routing.presented,
-                            "精灵和待机卡片没有左右排开")
+                try require(layout.hero.maxX < layout.route.minX && !demo.agent.routing.presented &&
+                            Capture.frame(window, "agent-send") == nil, "导览未展示精灵和待机双胶囊")
                 try checkShade(root, dock: dock)
                 try await click("agent-hero")
-                try await click("agent-idle-card")
+                try await click("agent-idle-route")
+                try await click("agent-idle-send")
                 try require(demo.agent.stage == .idle && demo.agent.capture == nil && demo.agent.shipment == nil,
                             "点击穿透到了录音或派发入口")
             case .token:
@@ -109,7 +111,8 @@ extension OnboardingChecks {
         try await verify(0, size: "wide")
         // Wait beyond the longest former scene, without pressing any key that could pause playback.
         try await Task.sleep(for: .seconds(9))
-        try require(try tour.phase == .spotlight(0) && demo.agent.stage == .idle && card(0) == first, "导览自行播放或跳幕")
+        try require(try tour.phase == .spotlight(0) && demo.agent.stage == .idle && card(0) == first &&
+                    Capture.frame(window, "agent-idle-item-0") != nil, "导览自行轮播或跳幕")
         try await click("sidebar-settings")
         try require(demo.page == .agent, "遮罩没有拦住侧栏点击")
         for index in 1..<tour.stations.count {
