@@ -128,6 +128,7 @@ extension InterfaceChecks {
         try require(state.current?.id == "polling", "Right key skipped a card")
         try await wheel(window, dy: -55)
         try require(state.current?.id == "tunnel", "Vertical wheel did not advance")
+        try await Task.sleep(for: .milliseconds(260))
         try await wheel(window, dx: 55)
         try require(state.current?.id == "polling", "Horizontal wheel did not go back: \(state.current?.id ?? "none")")
         try await Capture.click(window, "board-env-filter")

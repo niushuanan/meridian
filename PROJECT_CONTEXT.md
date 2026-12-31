@@ -240,7 +240,7 @@ meridian efficiency sync --json
 
 ## 构建和复验
 
-**日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置串行编译四个目标，在隔离目录运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
+**日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置并行增量编译四个目标并复用主仓 SDK 模块缓存，在隔离目录并发运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
 
 **主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、画布、轮盘、排查详情、排班、补采、环境管理、线上确认、六幕导览、开发效能宽窄窗、工作区 CI 适配、设置长文本、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。缺少 Git 身份时，在 `engineering-workspace-identity-wide` 核对统计范围提示。重点查看 `engineering-token-wide`、`engineering-development-wide/compact`、`engineering-workspace-ci-wide`、`engineering-workspace-auto-wide` 和 `tour-efficiency-wide/compact`。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
 
@@ -256,10 +256,10 @@ zsh -f Tests/run.zsh
 - 完整验证包含 `codesign --verify --strict --deep`。通过后，确需装机才执行 `zsh -f Packaging/install-cli.zsh`，否则保留已授权的 App。
 - 安装器会拦截任务分支和关联 worktree。它先核对签名包的应用信息与 `Packaging/App.plist` 一致，在同一卷暂存并验签，原子替换后对正式包再次验签。
 - 命令和两端 Skill 检查通过后，只清理 Bundle ID 一致的旧版 `~/Applications/Meridian <数字版本号>/Meridian.app` 和散落的 `~/Applications/Meridian.app`。版本号由一段或多段数字组成，段间用点分隔。`Meridian Backup` 等手工备份和无关文件会保留。验签、命令或 Skill 检查失败会恢复原应用和软链。启动失败时保留已验证的新版，按提示手动打开。
-- 本机串行构建。单个手写模块最多 350 行，部分原语和 CLI 文件有更严格的行数门禁。代码只做直接字段或内容比较。
+- 脚本按本机并发构建数自动调档（独享最高 6 线程、并发回落 2 线程，可用 `MERIDIAN_JOBS` 覆写），并跨 worktree 复用主仓 `.build/module-cache` 与多核增量测试编译、并发 PNG 编码与像素扫描，不删减任何门禁或断言。单个手写模块最多 350 行，部分原语和 CLI 文件有更严格的行数门禁。代码只做直接字段或内容比较。
 - 产物为 [Meridian.app](dist/Meridian.app)。打包使用完整链接时优化和 `-Osize`。宿主、CLI 和助手共用一份 `Contents/Frameworks/libInstrument.dylib`，CLI 和助手还共用一份 `Contents/Frameworks/libWorkbenchCore.dylib`，依次签署共享库、CLI、助手与应用。宿主小于 900,000 B，CLI 小于 1,750,000 B，整包按所有文件字节之和小于 9,000,000 B。宿主、CLI 和共享库均禁止链接 SwiftUI、Charts、MetalKit、WidgetKit 和音频识别框架。
 - `build.zsh` 优先使用非空的 `MERIDIAN_SIGN_IDENTITY`，其次用钥匙串里的 `Meridian Local Signing`，都没有时回退到 ad-hoc。沿用同一证书有助于跨版本保留 macOS 授权。首次切换证书或用 ad-hoc 覆盖安装后，可能需要重新授权辅助功能。构建不做 Developer ID 公证。
-- 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。单独构建 CLI 和宿主时应使用不同的 SwiftPM 输出目录，参考 `Tests/run.zsh`。
+- 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。测试统一在单个 `.build/checks`（或 `--fast` 的 `.build/fast`）中编译 `--target Resident` 与 `--product meridian`，不生成大写 `Meridian` 产物以规避大小写冲突并省去共享模块重复编译。
 - `Packaging/build.zsh` 用 `sips` 和 `iconutil` 生成五组 1×、2× 图层。128、256、512 px 的 JPEG 2000 候选图使用质量参数 99。仅 1024 px 层用 45，保留原图与其余九个图层。`Packaging/Icon.swift` 逐槽比较字节数，只有 JP2 加上 8 字节头仍小于原槽时才替换，否则保留原 PNG。AppKit 再读回 ICNS，核验十个槽位、透明边缘和中心，输出 1024 px 预览。
 - 默认测试与实拍在独立临时目录中运行，系统沙箱禁止访问真实的 Codex 目录、cc-switch 数据和账号保管库，禁止出站连接。设置 `MERIDIAN_DSH_DIR` 后，打包时的 CLI 探测和测试沙箱都会禁止读写该目录，测试还会核验读取、写入和删除权限。未设置时跳过 DSH 源码隔离检查。用 `--factory` 单独检查签名 CLI、分布式通知与菜单字段。`--capture` 通过签名包生成 [2× 实拍图](dist/QA/)，只拍摄隔离样本。客户端打开使用替身，避免真实跳转和改动剪贴板。
 - 显式传入 `--ledger` 才核对本机账本和 DSH 环回用量。`--digest` 核对各时间窗的打卡条数。`--brand-proof` 生成 20 个品牌的矢量标对照。`zsh -f Tests/live-harness.zsh --bootstrap-only` 读取本机已登录的模型列表。`zsh -f Tests/live-harness.zsh --router-only` 用虚构项目验证真实双路返回，后接一段 16 kHz PCM WAV 文件还可验证纯语音输入。无参数时验证命令栏与会话生命周期，空闲测试缩短为 2 秒。传入 `--lifecycle-only` 可实测默认的 5 分钟空闲退出。`zsh -f Tests/run.zsh --chrome` 可在临时目录生成 Commander 主窗和悬浮窗的 2× PNG。

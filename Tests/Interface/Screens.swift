@@ -65,28 +65,49 @@ enum Screens {
         guard let clip = CGImageSourceCreateWithURL(movie as CFURL, nil),
               CGImageSourceGetCount(clip) == 11, CGImageSourceCreateImageAtIndex(clip, 10, nil) != nil
         else { throw Problem("无法回放灯箱验收动图") }
-        var lines = 0, pixels = 0
-        for name in names {
-            try autoreleasepool {
-                let url = directory.appending(path: name + ".png")
-                guard let raster = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
-                    throw Problem("Unreadable \(name)")
+        final class Collector: @unchecked Sendable {
+            let lock = NSLock()
+            var lines = 0, pixels = 0
+            var failure: Error?
+        }
+        let collector = Collector()
+        DispatchQueue.concurrentPerform(iterations: names.count) { index in
+            collector.lock.lock()
+            let stopped = collector.failure != nil
+            collector.lock.unlock()
+            if stopped { return }
+            let name = names[index]
+            do {
+                try autoreleasepool {
+                    let url = directory.appending(path: name + ".png")
+                    guard let raster = NSBitmapImageRep(data: try Data(contentsOf: url)) else {
+                        throw Problem("Unreadable \(name)")
+                    }
+                    let menu = name.hasPrefix("05"), compact = name.hasPrefix("07") || name.hasSuffix("-compact")
+                    let wide = name == "01-token-monitor" || name.hasSuffix("-wide")
+                    let expected = name.hasPrefix("hud-") ? (1120, 920) : menu ? (864, name.hasPrefix("05b") ? 1116 : 1308) : compact ? (1920, 1280) : wide ? (2560, 1600) : (2360, 1480)
+                    try require((raster.pixelsWide, raster.pixelsHigh) == expected, "Invalid Retina size for \(name)")
+                    let surface = try UsageSurfaceChecks(raster, name)
+                    try surface.coolSurfaces()
+                    if !name.hasPrefix("hud-") && !name.hasPrefix("agent-") {
+                        try accountMarks(raster, name)
+                        if name.contains("-auto-") { try autoSwitch(raster, name) }
+                        if UsageSurfaceChecks.handles(name) { try surface.check() }
+                        else { try pipeline(raster, name) }
+                    }
+                    collector.lock.lock()
+                    collector.lines += raster.pixelsHigh
+                    collector.pixels += raster.pixelsHigh * raster.pixelsWide
+                    collector.lock.unlock()
                 }
-                let menu = name.hasPrefix("05"), compact = name.hasPrefix("07") || name.hasSuffix("-compact")
-                let wide = name == "01-token-monitor" || name.hasSuffix("-wide")
-                let expected = name.hasPrefix("hud-") ? (1120, 920) : menu ? (864, name.hasPrefix("05b") ? 1116 : 1308) : compact ? (1920, 1280) : wide ? (2560, 1600) : (2360, 1480)
-                try require((raster.pixelsWide, raster.pixelsHigh) == expected, "Invalid Retina size for \(name)")
-                lines += raster.pixelsHigh
-                pixels += raster.pixelsHigh * raster.pixelsWide
-                let surface = try UsageSurfaceChecks(raster, name)
-                try surface.coolSurfaces()
-                if name.hasPrefix("hud-") || name.hasPrefix("agent-") { return }
-                try accountMarks(raster, name)
-                if name.contains("-auto-") { try autoSwitch(raster, name) }
-                if UsageSurfaceChecks.handles(name) { return try surface.check() }
-                try pipeline(raster, name)
+            } catch {
+                collector.lock.lock()
+                if collector.failure == nil { collector.failure = error }
+                collector.lock.unlock()
             }
         }
+        if let error = collector.failure { throw error }
+        let lines = collector.lines, pixels = collector.pixels
         print("PASS Capture · \(names.count) native 2× PNGs · \(lines) scanlines · \(pixels) pixels · every scanline checked for warm surfaces, 7 chart scrubs, floating filters, relay cards, auto switch, centered confirm dialogs, digest, compact and empty states, quotas, pipeline and timeline")
     }
 

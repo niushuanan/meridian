@@ -63,7 +63,7 @@ import QuartzCore
         for _ in 0..<20 {
             for page in targets {
                 samples.append(try switchTo(page, controller))
-                try await Task.sleep(for: .milliseconds(150))
+                try await Task.sleep(for: .milliseconds(25))
             }
         }
         try require(samples.count == targets.count * 20, "Incomplete tab cycles")

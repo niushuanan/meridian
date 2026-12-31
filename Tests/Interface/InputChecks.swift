@@ -192,6 +192,7 @@ extension InterfaceChecks {
         try await click("page-\(Page.memory.rawValue)")
         try require(model.page == .memory && model.memory.snapshot != nil, "Memory navigation")
         try await click("搜索或提问")
+        try await waitForControl(window, "搜索或提问") { model.commands.visible && window.firstResponder is NSTextView }
         guard model.commands.visible, let editor = window.firstResponder as? NSTextView else {
             throw Problem("Clicking the command bar should focus the search field")
         }

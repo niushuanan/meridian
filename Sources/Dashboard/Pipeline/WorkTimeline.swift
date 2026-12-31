@@ -67,7 +67,7 @@ private struct AttentionQueue: View {
                     if !done.isEmpty {
                         FoldHeader(title: "今日已搞定 \(done.count) 项",
                                    expanded: expanded, fullWidth: true) {
-                            withAnimation(reduced ? nil : FoldMotion.move) { expanded.toggle() }
+                            withAnimation((reduced || Capture.instantMotion) ? nil : FoldMotion.move) { expanded.toggle() }
                         }.padding(.horizontal, 12).insetWell(radius: 9, color: Theme.inset)
                             .controlID("today-fold")
                         if expanded { group(.done, items: done) }

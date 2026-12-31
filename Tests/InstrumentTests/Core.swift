@@ -22,8 +22,12 @@ import Foundation
         if CommandLine.arguments.contains("--audit-writes") { return try suite.measureWrites() }
         if CommandLine.arguments.contains("--relay") { return try await suite.testRelaySwitch() }
         if CommandLine.arguments.contains("--cli") {
-            try suite.testCLI()
-            return try suite.testConfigCLI()
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask { try suite.testCLI() }
+                group.addTask { try suite.testConfigCLI() }
+                try await group.waitForAll()
+            }
+            return
         }
         suite.testBilling()
         try suite.testPartialLineAndLargePayload()
@@ -34,42 +38,55 @@ import Foundation
         try suite.testCalendarMath()
         try suite.testReceiptIndex()
         try suite.testResponseCheckpoint()
-        try suite.testEngine()
-        try await suite.testChannel()
-        print("PASS Ledger · billing, scanner, paths, atomic replay, live tail, segments")
-        try suite.testLedgerDetail()
-        suite.testPricing()
-        suite.testHourlyGroups()
-        try suite.testForecastAndRanks()
-        try suite.testTodayViews()
-        try suite.testTokenDimensions()
-        try suite.testMilestones()
-        try suite.testGenerationModels()
-        try await suite.testDSH()
-        try await suite.testMemory()
-        print("PASS Analytics · rates, forecasts, milestones, models, Shanghai day boundaries")
-        try await suite.testConfig()
-        try suite.testEfficiencyReport()
-        try await suite.testGitActivity()
-        try await suite.testEfficiencyCI()
         try await suite.testFactory()
         try suite.testFactoryDelta()
-        try await suite.testBoard()
-        try await suite.testConversations()
         try await suite.testAccounts()
-        try await suite.testRelaySwitch()
-        try suite.testCLI()
-        try suite.testConfigCLI()
-        try await suite.testQuotaPolicy()
-        try await suite.testQuotaTransport()
-        try await suite.testServices()
-        try await suite.testContext()
-        try suite.testWorkspaceProbe()
-        try await suite.testProjectRouting()
-        try await suite.testRouterMap()
-        try await suite.testIncrementalSummaries()
-        try await suite.testRoutingDecisions()
-        try await suite.testRouter()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try suite.testEngine()
+                try await suite.testChannel()
+                print("PASS Ledger · billing, scanner, paths, atomic replay, live tail, segments")
+                try suite.testLedgerDetail()
+                suite.testPricing()
+                suite.testHourlyGroups()
+                try suite.testForecastAndRanks()
+                try suite.testTodayViews()
+                try suite.testTokenDimensions()
+                try suite.testMilestones()
+                try suite.testGenerationModels()
+                try await suite.testDSH()
+                try await suite.testMemory()
+                print("PASS Analytics · rates, forecasts, milestones, models, Shanghai day boundaries")
+            }
+            group.addTask {
+                try await suite.testConfig()
+                try suite.testEfficiencyReport()
+                try await suite.testGitActivity()
+                try await suite.testEfficiencyCI()
+            }
+            group.addTask {
+                try await suite.testBoard()
+                try await suite.testConversations()
+                try await suite.testRelaySwitch()
+            }
+            group.addTask { try suite.testCLI() }
+            group.addTask {
+                try suite.testConfigCLI()
+                try await suite.testQuotaPolicy()
+                try await suite.testQuotaTransport()
+                try await suite.testServices()
+                try await suite.testContext()
+            }
+            group.addTask { try suite.testWorkspaceProbe() }
+            group.addTask {
+                try await suite.testProjectRouting()
+                try await suite.testRouterMap()
+                try await suite.testIncrementalSummaries()
+                try await suite.testRoutingDecisions()
+                try await suite.testRouter()
+            }
+            try await group.waitForAll()
+        }
     }
     func equal<T: Equatable>(_ a:T, _ b:T, line:UInt = #line, file:StaticString = #fileID) {
         precondition(a == b, "Unexpected result at line \(line)",file:file, line:line)

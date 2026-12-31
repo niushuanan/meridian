@@ -4,7 +4,11 @@ set -euo pipefail
 cd "${0:A:h:h}"
 umask 077
 dir="$PWD/.build/live-harness"
-build=(swift build -j 1 --scratch-path .build/fast --disable-index-store -debug-info-format none)
+source Tests/Compile.zsh
+jobs="$(meridian_jobs)"
+modCache="$(meridian_module_cache)"
+build=(swift build -j "$jobs" --scratch-path .build/fast --disable-index-store -debug-info-format none
+    -Xswiftc -module-cache-path -Xswiftc "$modCache")
 $build --product meridian
 bin="$($build --show-bin-path)"
 if [[ "${1:-}" == --bootstrap-only ]]; then
@@ -21,7 +25,7 @@ for module in Instrument WorkbenchCore MenuPanel Dashboard; do
         [[ "${file:t}" == main.swift ]] || objects+=("$bin/$module.build/${file:t}.o")
     done
 done
-xcrun swiftc -j 1 -swift-version 6 -package-name Meridian -parse-as-library -target arm64-apple-macosx15.0 \
-    -I "$bin/Modules" $objects Tests/Live/*.swift -o "$dir/HarnessChecks"
+meridian_build_suite HarnessChecks "$dir/HarnessChecks" "$dir/suite-live" "$bin/Modules" "$jobs" "$modCache" \
+    -Onone -- "${objects[@]}" -- Tests/Live/*.swift
 "$dir/HarnessChecks" --capture-qa "$shots" "$@"
 print "PASS ACP · $shots"

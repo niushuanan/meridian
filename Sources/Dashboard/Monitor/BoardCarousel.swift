@@ -11,7 +11,7 @@ struct BoardCarousel: View {
 
     static let side: CGFloat = 0.94
     static let gap: CGFloat = 20
-    private var motion: Animation? { reduced ? nil : .spring(duration: 0.29, bounce: 0.06) }
+    private var motion: Animation? { (reduced || Capture.instantMotion) ? nil : .spring(duration: 0.29, bounce: 0.06) }
     private var paused: Bool {
         workspace.tourActive || !state.visible || state.inputBlocked || items.count < 2 || workspace.commands.visible
     }

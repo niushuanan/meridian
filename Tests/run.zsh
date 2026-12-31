@@ -36,7 +36,7 @@ switchRef=Packaging/Skills/meridian/references/account-switching.md
 boardRef=Packaging/Skills/meridian/references/monitor-board.md
 configRef=Packaging/Skills/meridian/references/configure.md
 templates=(Packaging/Skills/**/SKILL.md)
-for script in Packaging/{build,install-cli}.zsh Tests/BundleChecks.zsh; do zsh -fn "$script"; done
+for script in Packaging/{build,install-cli}.zsh Tests/{BundleChecks,Compile}.zsh; do zsh -fn "$script"; done
 /usr/bin/awk '/config init --json/ { init=NR } /skill install --target all --json/ { sync=NR }
     END { exit !(init && init < sync) }' Packaging/install-cli.zsh
 (( $#templates == 1 && $(wc -l < "$skill") <= 35 && $(wc -l < Packaging/Skills/AGENTS_SNIPPET.md) <= 3 ))
@@ -200,55 +200,63 @@ if /usr/bin/grep -nF 'showsIndicators:' $surfaces ||
 fi
 print 'PASS Controls · shared borderless dropdown, text field, button styles and hidden scrollbars'
 project="$PWD"
-build=(swift build -j 1)
-compiler=(xcrun swiftc -j 1 -swift-version 6 -package-name Meridian -parse-as-library -target arm64-apple-macosx15.0)
+source Tests/Compile.zsh
+jobs="$(meridian_jobs)"
+modCache="$(meridian_module_cache)"
+build=(swift build -j "$jobs" -Xswiftc -module-cache-path -Xswiftc "$modCache")
 focused=$(( headerTest || ${@[(I)--benchmark]} || ${@[(I)--capture]} || ${@[(I)--factory]} ))
-# 默认卷上 Meridian 和 meridian 同名。快速验证只链接 CLI，四个目标共用一份调试缓存。
+# 同一缓存同时编译所有目标，不链接大写的 Meridian 产物，规避 APFS 大小写冲突并省去重复编译。
 if (( fast )); then
     build+=(--scratch-path .build/fast --disable-index-store -debug-info-format none)
-    # 测试程序每次都要重新链接，测试源码一次编完。应用仍做增量构建。
-    compiler+=(-whole-module-optimization)
-    if (( ! headerTest )); then $build --target Resident; $build --target Verify; fi
-    $build --target Dashboard
-    cliBuild=($build)
-else
-    build+=(-c release -Xswiftc -enable-testing -Xswiftc -no-whole-module-optimization)
-    compiler+=(-O)
-    cliBuild=($build --scratch-path .build/checks-cli)
-    build+=(--scratch-path .build/checks)
-    if (( ! focused )); then
-        $build --product Meridian
-        $build --product meridian-verify
+    suiteFlags=(-Onone)
+    if (( ! headerTest )); then
+        $build --target Resident
+        $build --target Verify
     fi
-    $build --product MeridianDashboard
-fi
-if (( ! focused )); then
-    $cliBuild --product meridian
-    testCLI="$($cliBuild --show-bin-path)/meridian"
+    $build --target Dashboard
+    if (( ! focused )); then $build --product meridian; fi
+else
+    build+=(-c release -Xswiftc -enable-testing -Xswiftc -no-whole-module-optimization --scratch-path .build/checks)
+    suiteFlags=(-O)
+    if (( ! focused )); then
+        $build --target Resident
+        if (( ${@[(I)--ledger]} || ${@[(I)--digest]} )); then
+            $build --product meridian-verify
+        else
+            $build --target Verify
+        fi
+        $build --product meridian
+    fi
+    $build --target Dashboard
 fi
 bin="$($build --show-bin-path)"
-compiler+=(-I "$bin/Modules")
-objects=()
+testCLI="$bin/meridian"
+coreObjects=()
 for module in Instrument WorkbenchCore; do
-    for file in Sources/$module/**/*.swift; do objects+=("$bin/$module.build/${file:t}.o"); done
+    for file in Sources/$module/**/*.swift; do coreObjects+=("$bin/$module.build/${file:t}.o"); done
 done
-if (( ! focused )); then
-    $compiler $objects Tests/Fixtures/*.swift Tests/InstrumentTests/*.swift -o "$bin/MeridianChecks"
-fi
+uiObjects=("${coreObjects[@]}")
 if (( ! fast || headerTest )); then
     for module in MenuPanel Dashboard; do
         for file in Sources/$module/**/*.swift; do
-            [[ "${file:t}" == main.swift ]] || objects+=("$bin/$module.build/${file:t}.o")
+            [[ "${file:t}" == main.swift ]] || uiObjects+=("$bin/$module.build/${file:t}.o")
         done
     done
-    $compiler $objects Tests/Fixtures/*.swift Tests/Interface/*.swift -o "$bin/MeridianInterface"
+fi
+if (( ! focused )); then
+    meridian_build_suite MeridianChecks "$bin/MeridianChecks" "$bin/suite-checks" "$bin/Modules" "$jobs" "$modCache" \
+        "${suiteFlags[@]}" -- "${coreObjects[@]}" -- Tests/Fixtures/*.swift Tests/InstrumentTests/*.swift
+fi
+if (( headerTest || ( ! fast && ( focused || ${@[(I)--brand-proof]} ) ) )); then
+    meridian_build_suite MeridianInterface "$bin/MeridianInterface" "$bin/suite-interface" "$bin/Modules" "$jobs" "$modCache" \
+        "${suiteFlags[@]}" -- "${uiObjects[@]}" -- Tests/Fixtures/*.swift Tests/Interface/*.swift
 fi
 source Tests/Isolation.zsh
 # Only the explicit live audit may read the loopback DSH status.
-benchmark=("$fixtures" "$bin/MeridianInterface" "$bin/Meridian" --benchmark)
+benchmark=("$fixtures" "$bin/MeridianInterface" --benchmark)
 core="$profile"
 if (( ${@[(I)--ledger]} )); then
-    benchmark=("$profile" "$bin/MeridianInterface" "$bin/Meridian" --benchmark --ledger)
+    benchmark=("$profile" "$bin/MeridianInterface" --benchmark --ledger)
     core+=$'\n(allow network-outbound (remote ip "localhost:3080"))'
 fi
 if (( headerTest )); then
@@ -266,16 +274,17 @@ elif (( ${@[(I)--capture]} )); then
     fi
     mv "$work/QA" "$project/dist/QA"
 elif (( ${@[(I)--brand-proof]} )); then
-    $sandbox "$fixtures" "$bin/MeridianInterface" "$bin/Meridian" --brand-proof
+    $sandbox "$fixtures" "$bin/MeridianInterface" --brand-proof
     mv "$work/brands.png" "$project/.build/brands.png"
 fi
 if (( focused || ${@[(I)--brand-proof]} )); then exit 0; fi
-MERIDIAN_TEST_BINARY="$testCLI" $sandbox "$fixtures" "$bin/MeridianChecks"
 if (( fast )); then
+    MERIDIAN_TEST_BINARY="$testCLI" $sandbox "$fixtures" "$bin/MeridianChecks"
     print 'PASS Fast · source checks, Swift targets, core tests and isolated CLI'
     exit 0
 fi
-MERIDIAN_RELEASE_BINARY="$cli" $sandbox "$fixtures" "$bin/MeridianChecks" --cli
+# 完整验证：并发运行单测与签名 CLI 复测，同时增量编译界面测试程序。
+meridian_parallel_checks || exit 1
 print 'PASS Signed CLI · same sandbox suite as the SwiftPM binary'
 if (( ${@[(I)--ingest]} || ${@[(I)--writes]} )); then
     # The active resident can append while the tests run. Freeze the same three
