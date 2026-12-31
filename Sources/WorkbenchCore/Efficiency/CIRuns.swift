@@ -6,38 +6,89 @@ package struct CIRun: Codable, Sendable {
     package let change: Int?
     package let branch: String
     package let passed: Bool
-    package let failed: [String]
+    package private(set) var failed: [String]
+    let runID, attempt, workflowID: Int?
+    let createdAt: Date?
+    var trigger: Date { createdAt ?? date }
     package var day: Int { ActivityClock.day(date) }
 
-    package init(date: Date, change: Int? = nil, branch: String, passed: Bool, failed: [String] = []) {
+    package init(date: Date, change: Int? = nil, branch: String, passed: Bool, failed: [String] = [],
+                 runID: Int? = nil, attempt: Int? = nil, workflowID: Int? = nil, createdAt: Date? = nil) {
         self.date = date
         self.change = change
         self.branch = Evidence.redact(String(branch.prefix(150)))
         self.passed = passed
-        self.failed = failed.map { Evidence.redact(String($0.prefix(100))) }
+        self.runID = runID
+        self.attempt = attempt
+        self.workflowID = workflowID
+        self.createdAt = createdAt
+        self.failed = []
+        replaceFailures(failed)
+    }
+
+    mutating func replaceFailures(_ names: [String]) {
+        failed = names.map { Evidence.redact(String($0.prefix(100))) }
     }
 }
 
 package struct CIChange: Sendable {
     package let project, repository, label: String
-    package let first: CIRun
-    package var attempts: [CIRun]
-    package var latest: Date { attempts.last?.date ?? first.date }
+    package let first: FirstRound
+    package let attempts: [CIRun]
+    package var latest: Date { attempts.last!.date }
 
-    // A PR number is local to a repository. Without one, a quiet hour starts a new batch on the branch.
-    static func group(_ runs: [CIRun], project: String, name: String, adapter: CIAdapter) -> [Self] {
-        var changes = [Self](), current = [String: Int]()
-        for run in runs.sorted(by: { $0.date < $1.date }) {
-            let number = run.change.map { (adapter == .github ? "PR #" : "MR !") + String($0) }
-            let key = number ?? "branch:" + run.branch
-            if let i = current[key], number != nil || run.date.timeIntervalSince(changes[i].latest) < 3600 {
-                changes[i].attempts.append(run)
-            } else {
-                current[key] = changes.count
-                changes.append(Self(project: project, repository: name, label: number ?? run.branch, first: run, attempts: [run]))
+    package struct FirstRound: Sendable {
+        let checks: [CIRun]
+        package var day: Int { checks[0].day }
+        package var branch: String { checks[0].branch }
+        package var passed: Bool { checks.allSatisfy(\.passed) }
+        package var failed: [String] { checks.flatMap(\.failed) }
+
+        // GitHub creates parallel workflows together, even when a runner starts much later.
+        init(_ ordered: [CIRun], adapter: CIAdapter) {
+            let first = ordered[0]
+            guard adapter == .github else { checks = [first]; return }
+            var initial = [first]
+            for run in ordered.dropFirst() {
+                guard run.trigger.timeIntervalSince(first.trigger) < 60 else { break }
+                if (run.attempt ?? 1) > 1 { continue }
+                if let workflow = run.workflowID, initial.contains(where: { $0.workflowID == workflow }) { break }
+                initial.append(run)
             }
+            checks = initial.sorted { $0.date < $1.date }
         }
-        return changes
+    }
+
+    static func group(_ runs: [CIRun], project: String, name: String, adapter: CIAdapter) -> [Self] {
+        let ordered = runs.sorted {
+            ($0.trigger, $0.attempt ?? 1, $0.date) < ($1.trigger, $1.attempt ?? 1, $1.date)
+        }
+        var batches = [[CIRun]](), byID = [Int: Int]()
+        var current = [String: (index: Int, trigger: Date)]()
+        for run in ordered {
+            // A late retry belongs to its original run and cannot extend the branch's quiet hour.
+            if let id = run.runID, let index = byID[id] {
+                batches[index].append(run)
+                continue
+            }
+            let key = run.change.map { "change:\($0)" } ?? "branch:" + run.branch
+            let index: Int
+            if let last = current[key], run.change != nil || run.trigger.timeIntervalSince(last.trigger) < 3600 {
+                index = last.index
+            } else {
+                index = batches.count
+                batches.append([])
+            }
+            current[key] = (index, run.trigger)
+            if let id = run.runID { byID[id] = index }
+            batches[index].append(run)
+        }
+        return batches.map { batch in
+            let first = batch[0]
+            let number = first.change.map { (adapter == .github ? "PR #" : "MR !") + String($0) }
+            return Self(project: project, repository: name, label: number ?? first.branch,
+                        first: FirstRound(batch, adapter: adapter), attempts: batch.sorted { $0.date < $1.date })
+        }
     }
 }
 

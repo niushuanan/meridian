@@ -33,8 +33,11 @@ extension Core {
         [[ "$1" == api && "$2" == --hostname && "$3" == code.example.org:8443 ]] || exit 1
         case "$*" in
           *attempts/1/jobs*) echo '[{"name":"lint"}]' ;;
-          *attempts/1*) echo '{"name":"build","head_branch":"ui","conclusion":"failure","created_at":"2026-11-13T00:00:00Z"}' ;;
-          *repos/example/studio/actions/runs*) echo '[{"id":7,"number":5,"name":"build","run_attempt":2,"head_branch":"ui","conclusion":"success","run_started_at":"2026-11-14T01:00:00Z"}]' ;;
+          *attempts/1*) echo '{"name":"build","head_branch":"ui","conclusion":"failure","created_at":"2026-11-13T00:00:01Z","run_started_at":"2026-11-13T00:04:00Z"}' ;;
+          *repos/example/studio/actions/runs*) echo '[
+            {"id":7,"workflow_id":17,"number":5,"name":"build","run_attempt":2,"head_branch":"ui","conclusion":"success","created_at":"2026-11-13T00:00:01Z","run_started_at":"2026-11-14T01:00:00Z"},
+            {"id":8,"workflow_id":18,"number":5,"name":"test","run_attempt":1,"head_branch":"ui","conclusion":"success","created_at":"2026-11-13T00:00:00Z"},
+            {"id":9,"workflow_id":17,"name":"build","run_attempt":2,"head_branch":"ui","conclusion":"success","created_at":"2026-11-13T00:00:01Z","run_started_at":"2026-11-14T01:00:00Z"}]' ;;
           *) exit 1 ;;
         esac
         """#)
@@ -80,7 +83,18 @@ extension Core {
         let all = first.repositories.flatMap(\.changes)
         let today = ActivityClock.day(now)
         let stats = CIResults(all, range: (today - 6)...today)
-        equal([stats.firstPassed, stats.firstCount, stats.passed, stats.total], [1, 3, 3, 5])
+        equal([stats.firstPassed, stats.firstCount, stats.passed, stats.total], [1, 4, 5, 8])
+        let github = first.repositories[0].changes
+        equal(github.count, 2)
+        let pull = github.first { $0.label == "PR #5" }
+        equal(pull?.first.passed, false)
+        equal(pull?.first.failed, ["lint"])
+        equal(pull?.attempts.compactMap(\.runID), [8, 7, 7])
+        let branch = github.first { $0.label == "ui" }
+        equal(branch?.first.passed, false)
+        equal(branch?.attempts.compactMap(\.attempt), [1, 2])
+        equal(try EfficiencyCache(root: root).read().first?.ci.runs.filter { $0.runID == 9 }.compactMap(\.attempt), [1, 2])
+        checkGitHubBatches(now)
         equal(stats.failures.map(\.name), ["lint", "typecheck"])
         equal(CIResults(all, range: (today - 1)...today).firstPassed, 0)
         func calls() throws -> Int {
@@ -97,7 +111,7 @@ extension Core {
         try Data("#!/bin/zsh -f\nexit 1\n".utf8).write(to: tools.appending(path: "gh"))
         let failed = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(700))
         equal(failed.repositories.first?.status.ready, false)
-        equal(failed.repositories.first?.changes.count, 1)
+        equal(failed.repositories.first?.changes.count, 2)
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
         let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
         let pending: CIRemoteReader.Row = ["state": "RUNNING"]
@@ -114,6 +128,19 @@ extension Core {
         equal(history.runs.filter { $0.change == 0 }.map(\.passed), [false, true])
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
-        print("PASS Efficiency CI · three CLIs, first run, retry, incomplete gates, grouping, cooldown and offline cache")
+        print("PASS Efficiency CI · enterprise host, parallel checks, late retries, incomplete gates, cooldown and offline cache")
+    }
+
+    private func checkGitHubBatches(_ now: Date) {
+        func run(_ id: Int, _ workflow: Int, _ offset: Double, _ passed: Bool, attempt: Int = 1) -> CIRun {
+            CIRun(date: now.addingTimeInterval(offset), branch: "work", passed: passed,
+                  runID: id, attempt: attempt, workflowID: workflow)
+        }
+        let runs = [run(1, 10, 0, true), run(2, 11, 3, false), run(2, 11, 7200, true, attempt: 2),
+                    run(3, 10, 7205, true), run(4, 10, 7230, false)]
+        let groups = CIChange.group(runs.reversed(), project: "Desk", name: "App", adapter: .github)
+        equal(groups.map(\.first.passed), [false, true])
+        equal(groups.map { $0.attempts.count }, [3, 2])
+        equal(groups[0].latest, runs[2].date)
     }
 }

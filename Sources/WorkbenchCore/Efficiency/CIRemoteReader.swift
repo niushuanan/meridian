@@ -59,7 +59,7 @@ struct CIRemoteReader: Sendable {
 
     private func github() throws -> CIPage {
         let api = "repos/\(remote.project)/actions/runs"
-        let fields = "{id, name, created_at, run_started_at, head_branch, run_attempt, conclusion, number:.pull_requests[0].number}"
+        let fields = "{id, workflow_id, name, created_at, run_started_at, head_branch, run_attempt, conclusion, number:.pull_requests[0].number}"
         let query = "status=completed&per_page=\(probe ? 1 : 100)&created=%3E%3D\(since.ISO8601Format())"
         let args = ["api", "--hostname", remote.host]
         let data = try command.output(args + [api + "?" + query, "--jq", "[.workflow_runs[] | \(fields)]"])
@@ -88,8 +88,10 @@ struct CIRemoteReader: Sendable {
                 continue
             }
             history.append(row)
+            let created = Self.date(row.text("created_at"))
             for (i, info) in history.enumerated() {
-                guard let run = Self.action(info, number: number) else { continue }
+                guard let run = Self.action(info, number: number, id: id, attempt: i + 1,
+                                            workflow: row.number("workflow_id"), created: created) else { continue }
                 if ["failure", "timed_out"].contains(info.text("conclusion")) {
                     jobs.append((page.runs.count, "\(api)/\(id)/attempts/\(i + 1)/jobs?per_page=100"))
                 }
@@ -105,13 +107,15 @@ struct CIRemoteReader: Sendable {
         return page
     }
 
-    static func action(_ row: Row, number: Int?) -> CIRun? {
+    private static func action(_ row: Row, number: Int?, id: Int, attempt: Int,
+                               workflow: Int?, created: Date?) -> CIRun? {
         let result = row.text("conclusion")
         guard ["success", "failure", "timed_out", "action_required", "startup_failure"].contains(result),
               let date = date(row.text("run_started_at")) ?? date(row.text("created_at")) else { return nil }
         let passed = result == "success"
         return CIRun(date: date, change: number, branch: row.text("head_branch"), passed: passed,
-                     failed: passed ? [] : [row.text("name")])
+                     failed: passed ? [] : [row.text("name")], runID: id, attempt: attempt,
+                     workflowID: workflow, createdAt: created)
     }
 
     private func gitlab() throws -> CIPage {
@@ -142,7 +146,8 @@ struct CIRemoteReader: Sendable {
             }
             do {
                 let rows = try Self.rows(command.output(arguments(job.path)))
-                page.runs[job.index] = Self.withJobs(page.runs[job.index], rows)
+                let names = rows.map { $0.text("name") }.filter { !$0.isEmpty }
+                if !names.isEmpty { page.runs[job.index].replaceFailures(names) }
             } catch is Problem {
                 if page.notice.isEmpty { page.notice = "部分失败项仅显示工作流或流水线名称。" }
                 break
@@ -158,10 +163,5 @@ struct CIRemoteReader: Sendable {
         let label = row.text("name")
         return CIRun(date: date, change: number, branch: ref, passed: result == "success",
                      failed: result == "failed" ? [label.isEmpty ? "GitLab CI" : label] : [])
-    }
-
-    private static func withJobs(_ run: CIRun, _ jobs: [Row]) -> CIRun {
-        let names = jobs.map { $0.text("name") }.filter { !$0.isEmpty }
-        return names.isEmpty ? run : CIRun(date: run.date, change: run.change, branch: run.branch, passed: false, failed: names)
     }
 }
