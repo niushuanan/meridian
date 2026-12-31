@@ -31,6 +31,7 @@ extension Core {
         equal(harness?.name, "DeepSeek Harness")
         equal(harness?.logoKey, "dsh")
         try FileManager.default.removeItem(at: app)
+        try checkEfficiencyConfig()
         let current = try store.initialize()
         let first = FileStamp(store.file)
         equal(try store.initialize(), current)
@@ -77,6 +78,26 @@ extension Core {
         try ledger.append(opened)
         equal(try old.initialize().workflow, .v8)
         print("PASS Config · empty startup, migration, private targets, schedule, stages, windows, drivers and command receipts")
+    }
+
+    private func checkEfficiencyConfig() throws {
+        let old = Data(#"{"id":"studio","path":"/demo","name":"","enabled":true,"projectID":"","agentAliases":{}}"#.utf8)
+        let entry = try JSONDecoder().decode(WorkspaceEntry.self, from: old)
+        equal(entry.trackEfficiency, true)
+        equal(entry.ciAdapter, .auto)
+        let patch = Data(#"""
+        {"workspaces":[{"id":"studio","path":"/demo","ciAdapter":"codeup","trackEfficiency":false,
+                        "keychainService":"Studio CI","repositoryPath":"apps/studio"}],"gitAuthorAliases":["tester"]}
+        """#.utf8)
+        let next = try ConfigPatch.apply(patch, to: WorkbenchConfig())
+        let scope = RouterScope(folders: [.init(.codex, path: "/demo", alias: "移动端")])
+        var expected = next.workspaces[0]
+        expected.agentAliases = ["codex": "移动端"]
+        equal(scope.entries(previous: next.workspaces, projects: []), [expected])
+        equal(expected.ciAdapter, .codeup)
+        equal(expected.trackEfficiency, false)
+        equal(try JSONDecoder().decode(WorkbenchConfig.self, from: JSONEncoder().encode(next)), next)
+        expectFailure { _ = try ConfigPatch.apply(Data(#"{"workspaces":[{"id":"a","path":"/a","token":"private"}]}"#.utf8), to: next) }
     }
 
     private func checkOpenWorkflow(_ store: ConfigStore) throws {

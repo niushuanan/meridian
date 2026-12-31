@@ -73,9 +73,11 @@ package struct RouterScope: Codable, Equatable, Sendable {
             var number = entries.count + 1
             while (previous + entries).contains(where: { $0.id == "workspace-\(number)" }) { number += 1 }
             let reuse = prior.flatMap { item in entries.contains { $0.id == item.id } ? nil : item.id }
-            entries.append(.init(id: reuse ?? "workspace-\(number)", path: folder.path,
-                                 name: prior?.name ?? folder.name, projectID: prior?.projectID ?? projectID,
-                                 enabled: folder.enabled, agentAliases: [id: folder.alias]))
+            var entry = prior ?? WorkspaceEntry(id: "", path: folder.path, name: folder.name, projectID: projectID)
+            entry.id = reuse ?? "workspace-\(number)"
+            entry.enabled = folder.enabled
+            entry.agentAliases = [id: folder.alias]
+            entries.append(entry)
         }
         return entries
     }

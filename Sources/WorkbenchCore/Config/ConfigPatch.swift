@@ -28,7 +28,6 @@ package enum ConfigPatch {
         fill(&row, "agents", ["logoKey": "", "role": "", "enabled": true, "adapter": "custom",
                               "skillDir": "", "launchCommand": [], "dispatchCommand": []])
         fill(&row, "projects", ["aliases": []])
-        fill(&row, "workspaces", ["name": "", "projectID": "", "enabled": true, "agentAliases": Row()])
         if var runtime = row["runtime"] as? Row {
             fill(&runtime, "providers", ["command": [], "endpoint": "", "model": "", "effort": "",
                                          "apiKeyEnv": "", "credentialRef": ""])
@@ -80,7 +79,7 @@ package enum ConfigPatch {
         guard let section else { return clean }
         var row = try fields(base)
         let defaults = try fields(clean)
-        guard defaults[section] != nil || section == "agentDisplayName" else { throw Problem("找不到该配置分区。") }
+        guard defaults[section] != nil || ["agentDisplayName", "gitAuthorAliases"].contains(section) else { throw Problem("找不到该配置分区。") }
         row[section] = defaults[section]
         return try decode(row)
     }
@@ -152,6 +151,9 @@ package enum ConfigPatch {
         try unique(config.projects.map(\.id), "项目")
         try unique(config.workspaces.map(\.id), "工作区")
         for entry in config.workspaces {
+            let fields = [entry.organizationId, entry.repositoryPath, entry.keychainService]
+            try check(!fields.contains { $0.matchesPattern(#"(?i)(://|@|[\r\n]|(?:^|\s)(?:bearer\s|(?:sk-|pt-|gh[pousr]_|github_pat_|glpat-)[a-z0-9_-]{12,}))"#) },
+                      "只填组织 ID、仓库路径或钥匙串服务名，访问令牌请保存在钥匙串里。")
             try check((entry.path.hasPrefix("/") || entry.path.hasPrefix("~/")) &&
                       (entry.projectID.isEmpty || config.projects.contains { $0.id == entry.projectID }), "请核对工作区路径和所属项目。")
         }
