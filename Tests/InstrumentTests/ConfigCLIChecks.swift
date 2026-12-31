@@ -116,12 +116,12 @@ extension Core {
     private func checkPrivateConnections(_ store: ConfigStore) throws {
         typealias Row = [String: Any]
         let config = try store.update {
-            $0.monitor.enabled = true
+            $0.monitor.enabled = false
             $0.monitor.targets = [.init(id: "service", name: "服务", source: "old"), .init(id: "batch", name: "批处理")]
         }
         let fixture = Data(#"""
         {"keep":true,"targets":[
-          {"id":"old","extra":"保留","hosts":[{"host":"old.invalid","ports":[20,21]}],"identityFile":"~/.ssh/old"},
+          {"id":"old","enabled":true,"extra":"保留","hosts":[{"host":"old.invalid","ports":[20,21]}],"identityFile":"~/.ssh/old"},
           {"id":"batch","keyPath":"~/.ssh/batch","hosts":["batch.invalid"]},
           {"id":"external","custom":{"size":12}}
         ]}
@@ -138,6 +138,9 @@ extension Core {
         equal(initial["batch"]?.auth, .sshKey("~/.ssh/batch"))
         try store.updateMonitorConnection(for: "service") { $0.user = "private-login" }
         let legacy = try readRows()[0]
+        equal(legacy.text("id"), "service")
+        equal(legacy.text("name"), "服务")
+        equal(legacy["enabled"] as? Bool, false)
         equal((legacy["hosts"] as? [Row])?.first?["ports"] as? [Int], [20, 21])
         equal(legacy.text("identityFile"), "~/.ssh/old")
         let saved = try store.updateMonitorConnection(for: "service") {

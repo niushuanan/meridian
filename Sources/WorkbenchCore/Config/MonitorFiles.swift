@@ -112,10 +112,11 @@ struct MonitorFiles {
         var row = try document()
         var rows = row["targets"] as? [Row] ?? []
         let i = index(of: item, in: rows) ?? rows.count
-        if i == rows.count { rows.append(targetRow(item, in: monitor)) }
+        if i == rows.count { rows.append([:]) }
         let old = MonitorConnection(rows[i])
         var next = old
         try edit(&next)
+        rows[i].merge(targetRow(item, in: monitor)) { _, current in current }
         next.applyChanges(from: old, to: &rows[i])
         row["targets"] = rows
         try write(encode(row), to: file)

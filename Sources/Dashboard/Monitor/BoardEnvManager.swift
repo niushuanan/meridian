@@ -24,13 +24,24 @@ struct BoardEnvManager: View {
     @State private var expanded: String?
     @State private var connections = [String: MonitorConnection]()
     @State private var connectionIssue = ""
+    @State private var rejectedEdit = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("监控环境").ui(16, .semibold)
+                Text("监控环境").ui(16, .semibold).fixedSize()
                 Spacer()
-                ActionButton("完成") { state.tool = nil }.controlID("board-env-done")
+                let issue = connectionIssue.isEmpty ? config.error : connectionIssue
+                if !issue.isEmpty {
+                    Text(issue).ui(12, .regular, Theme.failed).fixedSize(horizontal: false, vertical: true)
+                        .controlID("board-env-error")
+                }
+                ActionButton("完成") {
+                    // The window may have committed the field on mouse-down, before the button runs.
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    if rejectedEdit && (!connectionIssue.isEmpty || !config.error.isEmpty) { rejectedEdit = false }
+                    else { state.tool = nil }
+                }.controlID("board-env-done")
             }
             ToggleSwitch(title: "启用监控", value: Binding(get: { monitor.enabled }, set: { enabled in
                 config.save { $0.monitor.enabled = enabled }
@@ -55,11 +66,6 @@ struct BoardEnvManager: View {
                         if let expanded { reader.scrollTo(expanded, anchor: .top) }
                     }
                 }
-            }
-            let issue = connectionIssue.isEmpty ? config.error : connectionIssue
-            if !issue.isEmpty {
-                Text(issue).ui(12, .regular, Theme.failed).fixedSize(horizontal: false, vertical: true)
-                    .controlID("board-env-error")
             }
             if let path = config.store?.monitorFile {
                 ActionButton("在访达打开配置文件") {
@@ -126,8 +132,9 @@ struct BoardEnvManager: View {
         if let profile = state.profile, !path.isEmpty,
            BoardRouting(profile: profile).workspaces(in: config.value, matching: path).isEmpty {
             pendingPath = path
-        } else if config.save({ $0.monitor.defaultWorkspace = path }) {
-            pendingPath = nil
+        } else {
+            rejectedEdit = !config.save { $0.monitor.defaultWorkspace = path }
+            if !rejectedEdit { pendingPath = nil }
         }
     }
 
@@ -153,13 +160,17 @@ struct BoardEnvManager: View {
                 try edit(&state.demoConnections[id, default: MonitorConnection()])
             }
             connectionIssue = ""
-        } catch { connectionIssue = error.localizedDescription }
+            rejectedEdit = false
+        } catch {
+            connectionIssue = error.localizedDescription
+            rejectedEdit = true
+        }
     }
 
     private func controls(_ target: MonitorTarget, open: Bool) -> some View {
         HStack(spacing: 8) {
             SettingField(title: "环境名称", value: target.name) { name in
-                config.save { draft in
+                rejectedEdit = !config.save { draft in
                     guard !name.isEmpty else { throw Problem("请填写环境名称。") }
                     guard !draft.monitor.targets.contains(where: { $0.id != target.id && $0.name == name }) else {
                         throw Problem("已有同名环境，请换一个名称。")

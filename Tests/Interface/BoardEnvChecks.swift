@@ -44,11 +44,12 @@ extension SettingsChecks {
                   field.focusRingType == .none else { throw Problem("无法编辑连接字段 \(name)") }
             return field
         }
-        func edit(_ name: String, _ value: String) async throws {
+        func edit(_ name: String, _ value: String, finish: Bool = false) async throws {
             let input = try await field(name)
             guard let editor = input.currentEditor() as? NSTextView else { throw Problem("连接输入框未取得焦点") }
             editor.selectAll(nil)
             editor.insertText(value, replacementRange: editor.selectedRange())
+            if finish { return try await Capture.click(window, "board-env-done") }
             window.makeFirstResponder(nil)
             try await Capture.settle(window)
         }
@@ -58,7 +59,8 @@ extension SettingsChecks {
             return row
         }
         func reopen() async throws {
-            try await Capture.click(window, ["board-env-done", "board-env-filter", "board-env-manage", key("config")])
+            try require(Capture.frame(window, "board-env-manager") == nil, "点完成后无法退出环境设置")
+            try await Capture.click(window, ["board-env-filter", "board-env-manage", key("config")])
         }
 
         let panel = try frame("board-env-manager")
@@ -84,6 +86,11 @@ extension SettingsChecks {
         try checkPublicTargets(config.exportJSON() ?? Data())
         try Capture.save(root, work, "board-env-key-compact")
 
+        try await edit("port", "65536", finish: true)
+        try require(try saved().number("port") == 2222 && panel.contains(frame("board-env-error")) &&
+                    frame("board-env-list").contains(frame(key("editor"))), "端口越界时点完成没有保留原值并完整显示表单和错误")
+        try Capture.save(root, work, "board-env-port-error-compact")
+        try await Capture.click(window, "board-env-done")
         config.save { $0.monitor.targets = original + [added] }
         window.setContentSize(Capture.wide)
         try await Capture.settle(window)
@@ -95,7 +102,7 @@ extension SettingsChecks {
         }
         try await Capture.click(window, "密码")
         try require(try saved().text("sshKey") == "~/.ssh/fixture-key", "仅切换认证选项就清除了密钥")
-        try await edit("password", "fixture-secret")
+        try await edit("password", "fixture-secret", finish: true)
         try require(try saved().text("password") == "fixture-secret" && saved()["sshKey"] == nil, "切换认证后有凭据残留")
         try await reopen()
         let masked = try await field("password")
@@ -113,6 +120,9 @@ extension SettingsChecks {
         let connection = try store.monitorConnections(for: [added])[added.id]
         try require(Capture.frame(window, key("summary")) != nil && Capture.frame(window, key("editor")) == nil &&
                     connection?.summary == "fixture-user@node.fixture.invalid:2222 等 2 台 · 密码", "折叠后的连接摘要错误")
+        try await edit("name", "主站", finish: true)
+        try require(!config.error.isEmpty && Capture.frame(window, "board-env-error") != nil, "点完成吞掉了环境重名错误")
+        try await edit("name", "备用站")
         try checkPublicTargets(Data(contentsOf: store.file))
         try checkPublicTargets(config.exportJSON() ?? Data())
         print("PASS Board environments · compact scroll, SSH key, masked password, reload and private fields")
