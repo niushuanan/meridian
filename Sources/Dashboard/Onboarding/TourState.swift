@@ -3,12 +3,12 @@ import Observation
 import Instrument
 
 enum TourTarget: String, CaseIterable {
-    case agent, token, board, pipeline, settings
+    case agent, token, efficiency, board, pipeline, settings
 
     var page: Page {
         switch self {
         case .agent: .agent
-        case .token: .token
+        case .token, .efficiency: .token
         case .board: .board
         case .pipeline: .pipeline
         case .settings: .settings
@@ -41,7 +41,10 @@ enum TourTarget: String, CaseIterable {
     private func visit(_ index: Int) {
         guard let workspace else { return }
         let demo = showcase ?? Workspace.tourPreview(for: workspace.config.value)
-        demo.activatePage(stations[index].page)
+        let target = stations[index]
+        if target == .efficiency, demo.efficiency.report == nil { TourEfficiency.install(in: demo) }
+        demo.overviewTab = target == .efficiency ? 1 : 0
+        demo.activatePage(target.page)
         showcase = demo
         phase = .spotlight(index)
     }

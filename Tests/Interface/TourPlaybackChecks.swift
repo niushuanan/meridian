@@ -25,7 +25,7 @@ extension OnboardingChecks {
             let area = root.bounds
             try require(try frame("tour-shade") == area && rect.width == 560 && abs(area.midX - rect.midX) < 1 &&
                         abs(area.maxY - rect.maxY - 24) < 1 && area.contains(rect), "遮罩或导览浮窗位置不对 \(rect)")
-            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", "\(index + 1) / 5"] {
+            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", "\(index + 1) / 6"] {
                 try require(try rect.contains(frame(id)), "导览内容越界 \(id)")
             }
             let text = try frame("tour-body"), next = try frame("tour-next")
@@ -59,10 +59,20 @@ extension OnboardingChecks {
                 try require(demo.agent.stage == .idle && demo.agent.capture == nil && demo.agent.shipment == nil,
                             "点击穿透到了录音或派发入口")
             case .token:
+                try require(demo.overviewTab == 0, "账本导览没有切回 Token 统计")
                 try checkLedger(demo.token)
                 try exposed("scrub-bars")
                 try await click("30 天")
                 try require(demo.token.range == 3 && !demo.token.filtersOpen, "点击切换了示范账本")
+            case .efficiency:
+                let report = demo.efficiency.report
+                try require(demo.overviewTab == 1 && !demo.efficiency.refreshing && report?.commits == 1486 &&
+                            report?.completed == 64 && report?.ci.firstPassed == 48 && report?.ci.firstCount == 57,
+                            "开发效能演示数据或切页有误")
+                try exposed("scrub-efficiency")
+                try exposed("efficiency-settings")
+                try await click("Token 统计")
+                try require(demo.overviewTab == 1, "遮罩未拦住总览切页")
             case .board:
                 let board = demo.board
                 try require(board.briefOpen && board.cards.count == 6 && board.schedule != nil &&
