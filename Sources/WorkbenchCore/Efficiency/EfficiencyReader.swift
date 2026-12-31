@@ -55,7 +55,7 @@ package struct EfficiencyReader: Sendable {
     private struct Source: Sendable {
         let id, name, project: String
         var row: RepositoryCache
-        var dirty: Bool
+        let dirty: Bool
 
         var activity: RepositoryActivity {
             let ci = row.ci
@@ -99,6 +99,14 @@ package struct EfficiencyReader: Sendable {
             catch { result.warnings.append("\(name) · " + error.localizedDescription) }
         }
 
+        // Closing a page during a slow CI request must not discard the completed Git scan.
+        try Task.checkCancellation()
+        let active = sources.map(\.row.common)
+        let updates = sources.filter(\.dirty).map(\.row)
+        let complete = only == nil && result.warnings.isEmpty
+        if !updates.isEmpty || (complete && saved.count != active.count) {
+            try cache.write(updates, keeping: complete ? active : nil)
+        }
         let pending = sources.indices.filter { sources[$0].row.ci.needsSync(at: now, force: force) }
         if !pending.isEmpty, let local {
             result.repositories = sources.map(\.activity)
@@ -114,17 +122,11 @@ package struct EfficiencyReader: Sendable {
             }
             while let (index, updated) = try await group.next() {
                 sources[index].row.ci = updated
-                sources[index].dirty = true
                 if let i = queue.next() { schedule(i, sources[i].row.ci) }
             }
         }
         try Task.checkCancellation()
-        let active = sources.map(\.row.common)
-        let updates = sources.filter(\.dirty).map(\.row)
-        let complete = only == nil && result.warnings.isEmpty
-        if !updates.isEmpty || (complete && saved.count != active.count) {
-            try cache.write(updates, keeping: complete ? active : nil)
-        }
+        if !pending.isEmpty { try cache.write(pending.map { sources[$0].row }) }
         result.repositories = sources.map(\.activity)
         return result
     }

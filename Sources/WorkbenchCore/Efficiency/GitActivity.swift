@@ -32,21 +32,21 @@ package struct CommitDay: Codable, Sendable {
 struct GitActivity {
     let profile: URL
     let location: String
-    let common, directory: URL
+    let common: URL
 
     init(entry: WorkspaceEntry, profile: URL) throws {
         self.profile = profile
         let path = ConfigDetect.expand(entry.path, profile: profile)
         location = path
         let data = try EfficiencyProcess("git", profile: profile, seconds: 8).output(
-            ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"])
-        let paths = String(decoding: data, as: UTF8.self).split(separator: "\n")
-        guard paths.count == 2 else { throw Problem("工作区不是 Git 仓库。") }
-        common = URL(fileURLWithPath: String(paths[0])).resolvingSymlinksInPath().standardizedFileURL
-        directory = URL(fileURLWithPath: String(paths[1])).resolvingSymlinksInPath().standardizedFileURL
+            ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+        let commonPath = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard !commonPath.isEmpty else { throw Problem("工作区不是 Git 仓库。") }
+        common = URL(fileURLWithPath: commonPath).resolvingSymlinksInPath().standardizedFileURL
     }
 
     func remote(for entry: WorkspaceEntry) throws -> RepositoryRemote {
+        if entry.ciAdapter == .none { return RepositoryRemote("", entry: entry) }
         let data = try EfficiencyProcess("git", profile: profile, seconds: 8)
             .output(["-C", location, "remote", "get-url", "origin"], allowMissing: true)
         return RepositoryRemote(String(decoding: data, as: UTF8.self), entry: entry)
@@ -56,7 +56,11 @@ struct GitActivity {
     func stamps() -> [FileStamp?] {
         var files = [common.appending(path: "HEAD"), common.appending(path: "packed-refs"),
                      common.appending(path: "shallow")]
-        if common != directory { files.append(directory.appending(path: "HEAD")) }
+        // --all includes HEAD in every linked checkout, even when a checkout detaches from a branch.
+        let linked = common.appending(path: "worktrees")
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: linked.path) {
+            files += names.sorted().map { linked.appending(path: $0).appending(path: "HEAD") }
+        }
         let refs = common.appending(path: "refs")
         if let paths = FileManager.default.enumerator(atPath: refs.path) {
             let names = paths.compactMap { $0 as? String }.sorted()
@@ -83,8 +87,10 @@ struct GitActivity {
         var days = [CommitDay](), seen = [String: Bool]()
         for merge in [false, true] {
             var buffer = Data(), row = [String](), positions = [Int: Int]()
+            // Filter early in Git, then match the complete name or address below.
             let args = ["-C", location, "log", "--all", merge ? "--merges" : "--no-merges",
-                        "--no-show-signature", "--no-notes", "-z", "--format=%aI%x00%at%x00%an%x00%ae%x00%s"]
+                        "--no-show-signature", "--no-notes", "-z", "--format=%aI%x00%at%x00%an%x00%ae%x00%s",
+                        "--fixed-strings", "--regexp-ignore-case"] + authors.map { "--author=" + $0 }
             let status = try git.stream(args) { chunk in
                 buffer.append(chunk)
                 while let end = buffer.firstIndex(of: 0) {

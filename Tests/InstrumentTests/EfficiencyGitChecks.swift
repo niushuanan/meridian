@@ -51,7 +51,12 @@ extension Core {
         equal(try mode(cache.directory), 0o700)
         equal(try mode(cache.file), 0o600)
         var loaded = try cache.read()[0]
-        equal(try loaded.scan(source, aliases: []), false)
+        equal(try loaded.scan(other, aliases: []), false)
+        let checkout = EfficiencyProcess("git", profile: root, seconds: 8)
+        _ = try checkout.output(["-C", linked.path, "switch", "--detach"])
+        _ = try checkout.output(["-C", linked.path, "commit", "--allow-empty", "-m", "test: 独立检出"])
+        equal(try loaded.scan(source, aliases: []), true)
+        equal(loaded.days.map(\.count).reduce(0, +), 5)
         print("PASS Efficiency Git · authors, branches, linked checkout, merges, ref changes and private cache")
     }
 }
