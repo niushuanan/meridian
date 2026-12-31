@@ -96,6 +96,71 @@ extension Core {
         equal(try run(["config", "doctor"])["valid"] as? Bool, false)
         try run(["config", "reset", "--confirm"])
         equal(try store.load(), WorkbenchConfig())
+        try checkPrivateConnections(store)
+        guard let shown = try run(["config", "show"])["config"] as? Row else { throw Problem("没有读到公开配置") }
+        let exported = try run(["config", "export"])
+        for data in [try Data(contentsOf: store.file), try store.exportJSON(),
+                     try JSONSerialization.data(withJSONObject: shown), try JSONSerialization.data(withJSONObject: exported)] {
+            let monitor = object(data)?["monitor"] as? Row
+            let targets = monitor?["targets"] as? [Row] ?? []
+            equal(targets.count, 2)
+            for target in targets { equal(target.keys.sorted(), ["enabled", "id", "name", "source"]) }
+            let text = String(decoding: data, as: UTF8.self)
+            for fragment in ["node.invalid", "private-login", "\"port\":2222", "test-credential", ".ssh/", "bastion.invalid"] {
+                equal(text.contains(fragment), false)
+            }
+        }
         print("PASS Config CLI · detect, doctor, init, show, apply, export, reset, custom terminal, multi-agent skills")
+    }
+
+    private func checkPrivateConnections(_ store: ConfigStore) throws {
+        typealias Row = [String: Any]
+        let config = try store.update {
+            $0.monitor.enabled = true
+            $0.monitor.targets = [.init(id: "service", name: "服务", source: "old"), .init(id: "batch", name: "批处理")]
+        }
+        let fixture = Data(#"""
+        {"keep":true,"targets":[
+          {"id":"old","extra":"保留","hosts":[{"host":"old.invalid","ports":[20,21]}],"identityFile":"~/.ssh/old"},
+          {"id":"batch","keyPath":"~/.ssh/batch","hosts":["batch.invalid"]},
+          {"id":"external","custom":{"size":12}}
+        ]}
+        """#.utf8)
+        try fixture.write(to: store.monitorFile)
+        func readRows() throws -> [Row] {
+            let row = object(try Data(contentsOf: store.monitorFile))
+            equal(row?["keep"] as? Bool, true)
+            return row?["targets"] as! [Row]
+        }
+        let before = try Data(contentsOf: store.file)
+        let initial = try store.monitorConnections(for: config.monitor.targets)
+        equal(initial["service"]?.auth, .sshKey("~/.ssh/old"))
+        equal(initial["batch"]?.auth, .sshKey("~/.ssh/batch"))
+        try store.updateMonitorConnection(for: "service") { $0.user = "private-login" }
+        let legacy = try readRows()[0]
+        equal((legacy["hosts"] as? [Row])?.first?["ports"] as? [Int], [20, 21])
+        equal(legacy.text("identityFile"), "~/.ssh/old")
+        let saved = try store.updateMonitorConnection(for: "service") {
+            $0.addresses = "node.invalid，other.invalid, third.invalid  fourth.invalid"
+            try $0.setPort("2222")
+            $0.auth = .password("test-credential")
+            $0.jumpHost = "guest@bastion.invalid"
+        }
+        expectFailure { try store.updateMonitorConnection(for: "service") { try $0.setPort("65536") } }
+        let rows = try readRows()
+        equal(rows.count, 3)
+        equal(rows[0].text("extra"), "保留")
+        equal(rows[0]["hosts"] as? [String], ["node.invalid", "other.invalid", "third.invalid", "fourth.invalid"])
+        equal(rows[0].text("user"), "private-login")
+        equal(rows[0].number("port"), 2222)
+        equal(rows[0].text("password"), "test-credential")
+        equal(rows[0].text("jumpHost"), "guest@bastion.invalid")
+        equal(rows[0]["identityFile"] == nil, true)
+        equal(rows[1].text("keyPath"), "~/.ssh/batch")
+        equal((rows[2]["custom"] as? Row)?.number("size"), 12)
+        let attrs = try FileManager.default.attributesOfItem(atPath: store.monitorFile.path)
+        equal((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        equal(try store.monitorConnections(for: config.monitor.targets)["service"], saved)
+        equal(try Data(contentsOf: store.file), before)
     }
 }
