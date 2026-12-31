@@ -57,32 +57,42 @@ struct CIRemoteReader: Sendable {
         let records = try Self.rows(data)
         guard !probe else { return CIPage() }
         var page = CIPage()
+        var jobs = [(index: Int, path: String)]()
+        // The list only includes the latest outcome of a rerun. Establish the history before
+        // spending any remaining time on job names. Never count a retry as a verified first run.
+        var incomplete = [Int]()
         for row in records {
             guard let id = row.number("id") else { continue }
-            let attempts = row.number("run_attempt") ?? 1
-            // The runs endpoint returns only the latest outcome after a rerun.
-            for attempt in 1...max(1, attempts) {
-                let info: Row
-                if attempt == attempts { info = row }
-                else {
+            let number = row.number("number"), attempts = max(1, row.number("run_attempt") ?? 1)
+            var history = [Row]()
+            do {
+                for attempt in 1..<attempts {
                     let path = "\(api)/\(id)/attempts/\(attempt)"
                     guard let previous = object(try command.output(args + [path, "--jq", fields])) else {
                         throw Problem("无法核实 GitHub 首跑结果。")
                     }
-                    info = previous
+                    history.append(previous)
                 }
-                guard var run = Self.action(info, number: row.number("number")) else { continue }
-                if !run.passed, command.remaining > 2 {
-                    let path = "\(api)/\(id)/attempts/\(attempt)/jobs?per_page=100"
-                    let filter = #"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | {name}]"#
-                    do {
-                        let jobs = try Self.rows(command.output(args + [path, "--jq", filter]))
-                        run = Self.withJobs(run, jobs)
-                    } catch is Problem { page.notice = "部分失败项仅显示工作流名称。" }
+            } catch is Problem {
+                if let number { incomplete.append(number) }
+                page.notice = "部分重跑记录未读完，已排除无法核实的变更。"
+                continue
+            }
+            history.append(row)
+            for (i, info) in history.enumerated() {
+                guard let run = Self.action(info, number: number) else { continue }
+                if ["failure", "timed_out"].contains(info.text("conclusion")) {
+                    jobs.append((page.runs.count, "\(api)/\(id)/attempts/\(i + 1)/jobs?per_page=100"))
                 }
                 page.runs.append(run)
             }
         }
+        let filter = #"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | {name}]"#
+        try loadJobs(jobs, page: &page) { args + [$0, "--jq", filter] }
+        if !incomplete.isEmpty {
+            page.runs.removeAll { run in run.change.map { incomplete.contains($0) } ?? false }
+        }
+        if page.runs.isEmpty && !page.notice.isEmpty { throw Problem(page.notice) }
         return page
     }
 
@@ -102,17 +112,33 @@ struct CIRemoteReader: Sendable {
         let records = try Self.rows(command.output(args + [url]))
         guard !probe else { return CIPage() }
         var page = CIPage()
+        var jobs = [(index: Int, path: String)]()
         for row in records {
-            guard var run = Self.pipeline(row) else { continue }
-            if !run.passed, let id = row.number("id"), command.remaining > 2 {
-                do {
-                    let jobs = try Self.rows(command.output(args + ["\(path)/\(id)/jobs?scope%5B%5D=failed&per_page=100"]))
-                    run = Self.withJobs(run, jobs)
-                } catch is Problem { page.notice = "部分失败项仅显示流水线名称。" }
+            guard let run = Self.pipeline(row) else { continue }
+            if !run.passed, let id = row.number("id") {
+                jobs.append((page.runs.count, "\(path)/\(id)/jobs?scope%5B%5D=failed&per_page=100"))
             }
             page.runs.append(run)
         }
+        try loadJobs(jobs, page: &page) { args + [$0] }
         return page
+    }
+
+    private func loadJobs(_ jobs: [(index: Int, path: String)], page: inout CIPage,
+                          arguments: (String) -> [String]) throws {
+        for job in jobs {
+            guard command.remaining > 1.5 else {
+                if page.notice.isEmpty { page.notice = "部分失败项仅显示工作流或流水线名称。" }
+                break
+            }
+            do {
+                let rows = try Self.rows(command.output(arguments(job.path)))
+                page.runs[job.index] = Self.withJobs(page.runs[job.index], rows)
+            } catch is Problem {
+                if page.notice.isEmpty { page.notice = "部分失败项仅显示工作流或流水线名称。" }
+                break
+            }
+        }
     }
 
     static func pipeline(_ row: Row) -> CIRun? {

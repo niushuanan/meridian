@@ -38,7 +38,9 @@ extension Core {
         try source("aliyun", "https://codeup.aliyun.com/studio/group/desk.git", #"""
         case "$*" in
           *codeup-get-repository*"studio%2Fgroup%2Fdesk"*) echo '{"id":123}' ;;
-          *codeup-list-change-requests*"--project-ids 123"*) echo '[{"localId":5,"sourceBranch":"desk"}]' ;;
+          *codeup-list-change-requests*"--project-ids 123"*"--order-by updated_at --sort desc"*)
+            echo '[{"localId":5,"sourceBranch":"desk","updatedAt":"2026-11-14T07:00:00Z"},
+                   {"localId":4,"sourceBranch":"prior","updatedAt":"2026-01-01T00:00:00Z"}]' ;;
           *patch-sets*) echo '[{"patchSetBizId":"first","relatedMergeItemType":"MERGE_SOURCE","versionNo":1}]' ;;
           *ci-check-list*"--patch-set-biz-id first"*) echo '{"checkList":[
               {"taskName":"lint","state":"PASS","createdAt":"2026-11-14T06:00:00+08:00"},
@@ -51,7 +53,12 @@ extension Core {
         var off = WorkspaceEntry(id: "off", path: "/other")
         off.trackEfficiency = false
         config.workspaces.append(off)
-        let first = try await reader.refresh(config, now: now)
+        let first = try await reader.refresh(config, now: now) { local in
+            let cache = EfficiencyCache(root: root)
+            let rows = try? cache.read()
+            precondition(rows?.count == 3 && rows?.allSatisfy { !$0.stamps.isEmpty && $0.ci.synced == nil } == true)
+            precondition(local.repositories.allSatisfy { !$0.status.ready })
+        }
         equal(first.repositories.map(\.status.adapter), [.github, .gitlab, .codeup])
         equal(first.warnings, [])
         equal(first.repositories.map(\.status.issue), ["", "", ""])
@@ -77,6 +84,11 @@ extension Core {
         equal(failed.repositories.first?.status.ready, false)
         equal(failed.repositories.first?.changes.count, 1)
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
+        let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
+        let pending: CIRemoteReader.Row = ["state": "RUNNING"]
+        equal(CIRemoteReader.codeupRun(1, branch: "desk", checks: [passed, pending]) == nil, true)
+        let retired: CIRemoteReader.Row = ["state": "FAIL", "invalid": true]
+        equal(CIRemoteReader.codeupRun(1, branch: "desk", checks: [retired, passed])?.passed, true)
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
         print("PASS Efficiency CI · three CLIs, first run, retry, incomplete gates, grouping, cooldown and offline cache")

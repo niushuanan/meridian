@@ -17,8 +17,10 @@ final class DirectSession: NSObject, URLSessionTaskDelegate, Sendable {
 
 package typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
-package func directRequest(_ request: URLRequest) async throws -> (Data, Int) {
-    let session = DirectSession.make()
+package func directRequest(_ request: URLRequest, resourceTimeout: TimeInterval? = nil) async throws -> (Data, Int) {
+    let configuration = URLSessionConfiguration.ephemeral
+    if let resourceTimeout { configuration.timeoutIntervalForResource = resourceTimeout }
+    let session = DirectSession.make(configuration: configuration)
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: request)
     return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)

@@ -1,6 +1,7 @@
 import Foundation
 import Instrument
 import Security
+import LocalAuthentication
 
 extension CIRemoteReader {
     // The CLI and Keychain use the same four read-only Codeup resources.
@@ -23,7 +24,7 @@ extension CIRemoteReader {
             guard let url = parts.url else { throw Problem("请检查云效组织和仓库路径。") }
             var call = URLRequest(url: url, timeoutInterval: command.remaining)
             call.setValue(token, forHTTPHeaderField: "x-yunxiao-token")
-            let (bytes, status) = try await directRequest(call)
+            let (bytes, status) = try await directRequest(call, resourceTimeout: command.remaining)
             guard status == 200 else { throw Problem("云效读取失败（\(status)），请检查仓库路径和只读权限。") }
             return bytes
         }
@@ -31,15 +32,16 @@ extension CIRemoteReader {
         let repo = try await request("get-repository", "repositories/" + fullPath, ["--repository-id", fullPath])
         guard let id = Self.codeupObject(repo)?.number("id") else { throw Problem("未找到云效仓库。") }
         let count = probe ? "1" : "20"
-        let since = since.ISO8601Format()
+        // An older MR can still have a new patch. Limit by update time and then by actual check time.
         let data = try await request("list-change-requests", "changeRequests",
-                                     ["--project-ids", String(id), "--per-page", count, "--created-after", since],
-                                     query: ["projectIds": String(id), "perPage": count, "createdAfter": since])
+                                     ["--project-ids", String(id), "--per-page", count, "--order-by", "updated_at", "--sort", "desc"],
+                                     query: ["projectIds": String(id), "perPage": count, "orderBy": "updated_at", "sort": "desc"])
         let changes = try Self.rows(data)
         var page = CIPage()
         guard !probe else { return page }
         for change in changes {
             guard let number = change.number("localId") else { continue }
+            if let updated = Self.date(change.text("updatedAt")), updated < since { continue }
             if command.remaining < 1 || page.runs.count >= 100 {
                 page.notice = "本次仅同步了最近一部分合并请求。"
                 break
@@ -89,7 +91,10 @@ extension CIRemoteReader {
     }
 
     private func codeupCredential() throws -> String {
+        let context = LAContext()
+        context.interactionNotAllowed = true
         let query: [String: Any] = [
+            kSecUseAuthenticationContext as String: context,
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne
         ]
