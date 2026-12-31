@@ -84,6 +84,7 @@ package struct EfficiencyReader: Sendable {
     // Paint the local results before waiting for the network. A settings sync touches only its own row.
     package func refresh(_ config: WorkbenchConfig, force: Bool = false, only: String? = nil, now: Date = Date(),
                          local: (@Sendable (RepositorySnapshot) async -> Void)? = nil) async throws -> RepositorySnapshot {
+        try Task.checkCancellation()
         let saved = try cache.read()
         var checkouts = [Checkout](), sources = [Source](), result = RepositorySnapshot()
         for entry in config.workspaces where entry.enabled && entry.trackEfficiency && (only == nil || only == entry.id) {
@@ -137,28 +138,32 @@ package struct EfficiencyReader: Sendable {
             result.repositories = sources.map(\.activity)
             await local(result)
         }
-        try await withThrowingTaskGroup(of: (Int, CIHistory).self) { group in
+        var finished = [RepositoryCache]()
+        await withTaskGroup(of: (Int, CIHistory?).self) { group in
             var queue = pending.makeIterator()
             func schedule(_ index: Int, _ ci: CIHistory) {
-                group.addTask { (index, try await sync(ci, now: now)) }
+                _ = group.addTaskUnlessCancelled { (index, await sync(ci, now: now)) }
             }
             for _ in 0..<2 {
                 if let i = queue.next() { schedule(i, sources[i].row.ci) }
             }
-            while let (index, updated) = try await group.next() {
-                sources[index].row.ci = updated
-                if let i = queue.next() { schedule(i, sources[i].row.ci) }
+            while let (index, updated) = await group.next() {
+                if let updated {
+                    sources[index].row.ci = updated
+                    finished.append(sources[index].row)
+                }
+                if !Task.isCancelled, let i = queue.next() { schedule(i, sources[i].row.ci) }
             }
         }
+        // Drain completed requests and commit them together even if another slot was cancelled.
+        if !finished.isEmpty { try cache.write(finished) }
         try Task.checkCancellation()
-        if !pending.isEmpty { try cache.write(pending.map { sources[$0].row }) }
         result.repositories = sources.map(\.activity)
         return result
     }
 
-    private func sync(_ previous: CIHistory, now: Date) async throws -> CIHistory {
-        try Task.checkCancellation()
-        guard let remote = previous.remote else { return previous }
+    private func sync(_ previous: CIHistory, now: Date) async -> CIHistory? {
+        guard !Task.isCancelled, let remote = previous.remote else { return nil }
         var ci = previous
         ci.attempted = now
         do {
@@ -169,7 +174,7 @@ package struct EfficiencyReader: Sendable {
             ci.synced = now
             ci.issue = page.notice
         } catch {
-            try Task.checkCancellation()
+            guard !Task.isCancelled else { return nil }
             ci.issue = (error as? Problem)?.localizedDescription ?? "CI 同步失败，请检查网络后重试。"
         }
         return ci

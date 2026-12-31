@@ -22,6 +22,7 @@ import WorkbenchCore
     @ObservationIgnored private var visible = false
 
     func install(_ snapshot: RepositorySnapshot, ledger: EfficiencyLedger, rules: [ProjectRule]) {
+        guard !Task.isCancelled else { return }
         source = (snapshot, ledger, rules)
         projects = Dictionary(grouping: snapshot.repositories, by: \.project).keys.sorted()
         statuses = Dictionary(uniqueKeysWithValues: snapshot.repositories.map { ($0.id, $0.status) })
@@ -45,9 +46,24 @@ import WorkbenchCore
 
     func cancel() {
         work?.cancel()
-        work = nil
         refreshing = false
         checking = ""
+    }
+
+    func finish() async { await work?.value }
+
+    // A rapid reopen must read the cache after the previous refresh has saved its completed rows.
+    private func start(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = work
+        work = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await operation()
+            guard !Task.isCancelled else { return }
+            self?.refreshing = false
+            self?.checking = ""
+            self?.work = nil
+        }
     }
 
     func changed(from previous: WorkbenchConfig, to next: WorkbenchConfig, in model: Workspace) {
@@ -80,21 +96,17 @@ import WorkbenchCore
         let config = model.config.value
         let now = Date(), previous = model.delivery.data, feed = model.token.feed
         let reader = EfficiencyReader(profile: store.profile, root: store.root)
-        work = Task { [weak self] in
+        start { [weak self] in
             let ledger = await EfficiencyLedger.read(root: store.root, config: config, feed: feed, previous: previous, now: now)
             do {
                 let snapshot = try await reader.refresh(config, force: force, now: now) { [weak self] local in
-                    guard !Task.isCancelled else { return }
                     await self?.install(local, ledger: ledger, rules: config.projects)
                 }
-                guard !Task.isCancelled else { return }
                 self?.install(snapshot, ledger: ledger, rules: config.projects)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.issue = error.localizedDescription
             }
-            self?.refreshing = false
-            self?.work = nil
         }
     }
 
@@ -103,7 +115,7 @@ import WorkbenchCore
         let reader = EfficiencyReader(profile: store.profile, root: store.root)
         let value = config.value, previous = statuses[entry.id]
         checking = entry.id
-        work = Task { [weak self] in
+        start { [weak self] in
             var status: RepositoryStatus
             do {
                 if sync {
@@ -124,8 +136,6 @@ import WorkbenchCore
             }
             guard !Task.isCancelled else { return }
             self?.statuses[entry.id] = status
-            self?.checking = ""
-            self?.work = nil
         }
     }
 }

@@ -220,6 +220,7 @@ import WorkbenchCore
         await clock?.value
         await accountRead?.value
         await accounts.finish()
+        await efficiency.finish()
     }
 
     func activatePage(_ target: Page) {

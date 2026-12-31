@@ -6,6 +6,7 @@ import AppKit
 extension InterfaceChecks {
     func testEfficiency(_ work: URL) async throws {
         try await testRepositoryActions(work)
+        try await testSyncCancellation(work)
         let model = Workspace.tourPreview(for: Scenes.legacyConfig)
         model.navigate(.token)
         let state = model.efficiency
@@ -114,6 +115,33 @@ extension InterfaceChecks {
         try require(model.config.value.workspaces.first?.trackEfficiency == false &&
                     Capture.frame(window, "ci-adapter-core-platform") == nil, "停用开发效能未收起适配器")
         print("PASS Engineering · native tabs, charts, attribution, filters, billing and workspace CI")
+    }
+
+    private func testSyncCancellation(_ work: URL) async throws {
+        let fixture = try EfficiencyFixture(work)
+        defer { try? FileManager.default.removeItem(at: fixture.profile) }
+        let model = Workspace(profile: fixture.profile, root: fixture.store.root, actions: Scenes.inertConversations)
+        let controller = DashboardWindow(model)
+        let window = controller.window
+        defer { if window.isVisible { window.close() } }
+        controller.show(activate: false)
+        window.makeKey()
+        window.setContentSize(Capture.wide)
+        Capture.isolatePointer(in: window)
+        await model.start()
+        model.setWindowVisible(true)
+        try await Capture.settle(window)
+        try await Capture.click(window, "开发效能")
+        try await fixture.waitForSlowRequests(1)
+        try await Capture.click(window, "Token 统计")
+        try require(!model.efficiency.refreshing, "切回账单后仍在同步开发效能")
+        try await Capture.click(window, "开发效能")
+        try await fixture.waitForSlowRequests(2)
+        window.close()
+        await model.finish()
+        try fixture.checkCache()
+        try require(!model.efficiency.refreshing, "关闭窗口后仍在同步开发效能")
+        print("PASS Engineering cancellation · native tab switch, reopen, close and completed cache")
     }
 
     // Use the ordinary window lifecycle and a real temporary checkout. The fixture CLI never opens a network connection.

@@ -114,6 +114,7 @@ extension Core {
         equal(failed.repositories.first?.changes.count, 2)
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
         try await checkRollingHistory(root: root, reader: reader, config: config, now: now)
+        try await checkInterruptedSync(root)
         let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
         let pending: CIRemoteReader.Row = ["state": "RUNNING"]
         equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [passed, pending]]) == nil, true)
@@ -143,6 +144,27 @@ extension Core {
         equal(groups.map(\.first.passed), [false, true])
         equal(groups.map { $0.attempts.count }, [3, 2])
         equal(groups[0].latest, runs[2].date)
+    }
+
+    private func checkInterruptedSync(_ root: URL) async throws {
+        let fixture = try EfficiencyFixture(root)
+        let reader = EfficiencyReader(profile: fixture.profile, root: fixture.store.root)
+        let now = Date()
+        let work = Task { try await reader.refresh(fixture.config, now: now) }
+        defer { work.cancel() }
+        try await fixture.waitForSlowRequests(1)
+        work.cancel()
+        do {
+            _ = try await work.value
+            preconditionFailure("A cancelled refresh should not replace the visible report")
+        } catch is CancellationError {}
+        try fixture.checkCache()
+        try Data().write(to: fixture.profile.appending(path: "resume"))
+        let next = try await reader.refresh(fixture.config, now: now.addingTimeInterval(120))
+        equal(next.repositories.filter(\.status.ready).count, 4)
+        equal(next.repositories.first?.status.synced, now)
+        equal(try ["quick", "slow", "next", "queued"].map(fixture.calls), [1, 2, 2, 1])
+        print("PASS CI cancellation · keep finished repository and cooldown, resume only unfinished requests")
     }
 
     private func checkRollingHistory(root: URL, reader: EfficiencyReader, config: WorkbenchConfig, now: Date) async throws {
