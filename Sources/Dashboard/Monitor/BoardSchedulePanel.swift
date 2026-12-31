@@ -8,8 +8,7 @@ extension BoardState {
         let job = BoardSchedule(profile: profile)
         let paused = job.isPaused
         let stamp = FileStamp(paused ? job.pausedFile : job.file)
-        // While editing, other jobs may change without touching the board's own file.
-        if ifChanged && tool != .schedule && stamp == scheduleStamp && paused == (pausedSchedule != nil),
+        if ifChanged && stamp == scheduleStamp && paused == (pausedSchedule != nil),
            schedule != nil || pausedSchedule != nil || !scheduleIssue.isEmpty { return }
         scheduleStamp = stamp
         var plan: BoardScheduleState?
@@ -49,7 +48,6 @@ struct BoardSchedulePanel: View {
     }
 
     @State private var draft = Draft(enabled: false, hour: 2, minute: 0, timeZone: nil)
-    @State private var expanded = false
 
     var body: some View {
         let schedule = state.schedule ?? state.pausedSchedule
@@ -59,21 +57,20 @@ struct BoardSchedulePanel: View {
             ToggleSwitch(title: "自动巡检", value: $draft.enabled).disabled(schedule == nil)
                 .controlID("board-schedule-toggle")
             if let schedule {
-                let plan = schedule.preview(hour: draft.hour, minute: draft.minute)
                 HStack(spacing: 6) {
                     Text("每天启动").ui(13, .medium)
-                    Text(plan.timeZone).ui(11.5, .regular, Theme.control)
+                    Text(schedule.timeZone).ui(11.5, .regular, Theme.control)
                     Spacer()
                     timeChoice($draft.hour, end: 24, step: 1, unit: "时").controlID("board-schedule-hour")
                     timeChoice($draft.minute, end: 60, step: 5, unit: "分").controlID("board-schedule-minute")
                 }.disabled(!draft.enabled)
-                if draft.enabled { timetable(plan) }
-                else { Text("暂停后保留原来的排班和巡检指令。").ui(12, .regular, Theme.control) }
+                if !draft.enabled { Text("暂停后保留巡检时间和指令。").ui(12, .regular, Theme.control) }
                 HStack(spacing: 8) {
                     Spacer()
                     ActionButton("取消") { state.tool = nil }.controlID("board-schedule-cancel")
-                    ActionButton("保存", kind: .primary) { state.saveSchedule(plan, enabled: draft.enabled) }
-                        .controlID("board-schedule-save")
+                    ActionButton("保存", kind: .primary) {
+                        state.saveSchedule(schedule.preview(hour: draft.hour, minute: draft.minute), enabled: draft.enabled)
+                    }.controlID("board-schedule-save")
                 }
             } else {
                 Text(state.scheduleIssue).ui(13, .medium).fixedSize(horizontal: false, vertical: true)
@@ -86,7 +83,7 @@ struct BoardSchedulePanel: View {
                 }.controlID("board-schedule-setup")
             }
         }
-        .padding(20).frame(width: 406)
+        .padding(20).frame(width: 360)
         .onChange(of: saved, initial: true) { draft = saved }
         .controlID("board-schedule-panel")
     }
@@ -96,58 +93,6 @@ struct BoardSchedulePanel: View {
         return SelectMenu(value: value.wrappedValue, options: options, maxWidth: 62,
                           triggerTitle: String(format: "%02d", value.wrappedValue) + unit) {
             value.wrappedValue = $0
-        }
-    }
-
-    @ViewBuilder private func timetable(_ plan: BoardScheduleState) -> some View {
-        let count = plan.slots.count + plan.unassessed.count
-        if plan.conflicts.isEmpty {
-            let label = plan.unassessed.isEmpty ? "定时任务" : "每日定时任务"
-            Text("与本机其他 \(plan.slots.count) 个\(label)无冲突").ui(12, .regular, Theme.control)
-                .controlID("board-schedule-clear")
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(plan.conflictHint).ui(12, .medium, Theme.waiting).fixedSize(horizontal: false, vertical: true)
-                if let suggested = plan.suggestion {
-                    ActionButton("建议空闲时段　" + suggested.time) {
-                        draft.hour = suggested.hour
-                        draft.minute = suggested.minute
-                    }.controlID("board-schedule-suggest")
-                } else { Text("本日没有连续的空闲时段").ui(12, .regular, Theme.control) }
-            }
-            .controlID("board-schedule-conflict")
-        }
-        if !plan.unassessed.isEmpty {
-            Text("另有 \(plan.unassessed.count) 项未纳入每日冲突检查，请展开核对。")
-                .ui(12, .regular, Theme.control).controlID("board-schedule-unassessed")
-        }
-        if count > 0 {
-            VStack(spacing: 0) {
-                FoldHeader(title: "查看本机定时任务 (\(count))", expanded: expanded, fullWidth: true) {
-                    expanded.toggle()
-                }.controlID("board-schedule-list")
-                SectionFold(expanded: expanded) {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(plan.slots) { slot in
-                                HStack {
-                                    Text(slot.time).fontWeight(.medium)
-                                    Text(slot.name).fixedSize(horizontal: false, vertical: true)
-                                    Spacer()
-                                    if slot.timeZone != plan.timeZone { Text(slot.timeZone).font(.ui(11)) }
-                                }
-                                .ui(12, .regular, plan.conflicts.contains(slot) ? Theme.waiting : Theme.ink2)
-                                .padding(.vertical, 6).controlID("board-slot-" + slot.id)
-                            }
-                            ForEach(plan.unassessed.indices, id: \.self) { index in
-                                Text(plan.unassessed[index]).ui(12, .regular, Theme.control)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
-                            }
-                        }
-                    }.frame(maxHeight: 186).fixedSize(horizontal: false, vertical: true)
-                }
-            }
         }
     }
 }
