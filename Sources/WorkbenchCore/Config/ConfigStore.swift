@@ -65,6 +65,18 @@ package struct ConfigStore: Sendable {
         return try encoder.encode(load())
     }
 
+    package func monitorConnections(for targets: [MonitorTarget]) throws -> [String: MonitorConnection] {
+        try MonitorFiles(profile: profile).connections(for: targets)
+    }
+
+    @discardableResult
+    package func updateMonitorConnection(for id: String,
+                                         _ edit: (inout MonitorConnection) throws -> Void) throws -> MonitorConnection {
+        try withWriteLock {
+            try MonitorFiles(profile: profile).updateConnection(for: id, in: load().monitor, edit)
+        }
+    }
+
     @discardableResult
     package func update(dryRun: Bool = false, ifRevision: String? = nil, resetAll: Bool = false,
                         syncSchedule: Bool = false, _ edit: (inout WorkbenchConfig) throws -> Void) throws -> WorkbenchConfig {
@@ -93,6 +105,10 @@ package struct ConfigStore: Sendable {
             return next
         }
         if dryRun { return try perform() }
+        return try withWriteLock(perform)
+    }
+
+    private func withWriteLock<T>(_ perform: () throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return try PrivateFile.lock(root.appending(path: "config.lock"), wait: true, perform)
     }
