@@ -22,7 +22,15 @@ extension Core {
             _ = try git.output(["-C", repo.path, "remote", "add", "origin", origin])
             config.workspaces.append(.init(id: name, path: repo.path, name: name))
         }
-        try source("gh", "git@github.com:example/studio.git", #"""
+        var workspace = WorkspaceEntry(id: "public", path: "/studio")
+        let ssh = RepositoryRemote("ssh://ssh.github.com:443/example/studio.git", entry: workspace)
+        equal(ssh.host, "github.com")
+        equal(ssh.adapter, .github)
+        equal(RepositoryRemote("git@github.com:example/studio.git", entry: workspace), ssh)
+        workspace.ciAdapter = .github
+        expectFailure { try RepositoryRemote("/example/studio", entry: workspace).validate() }
+        try source("gh", "https://code.example.org:8443/example/studio.git", #"""
+        [[ "$1" == api && "$2" == --hostname && "$3" == code.example.org:8443 ]] || exit 1
         case "$*" in
           *attempts/1/jobs*) echo '[{"name":"lint"}]' ;;
           *attempts/1*) echo '{"name":"build","head_branch":"ui","conclusion":"failure","created_at":"2026-11-13T00:00:00Z"}' ;;
@@ -30,6 +38,7 @@ extension Core {
           *) exit 1 ;;
         esac
         """#)
+        config.workspaces[0].ciAdapter = .github
         try source("glab", "ssh://git@gitlab.example.org:2222/team/web/app.git", #"""
         [[ "$*" == *"gitlab.example.org projects/team%2Fweb%2Fapp/pipelines?"* ]] || exit 1
         echo '[{"id":17,"ref":"refs/merge-requests/5/head","status":"success","created_at":"2026-11-13T00:01:00.000Z"},
@@ -52,7 +61,9 @@ extension Core {
           *) exit 1 ;;
         esac
         """#)
-        config.workspaces.append(.init(id: "copy", path: config.workspaces[0].path))
+        var copy = config.workspaces[0]
+        copy.id = "secondary"
+        config.workspaces.append(copy)
         config.workspaces.append(.init(id: "disabled", path: "/missing", enabled: false))
         var off = WorkspaceEntry(id: "off", path: "/other")
         off.trackEfficiency = false

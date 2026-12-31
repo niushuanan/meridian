@@ -61,7 +61,7 @@ struct CIRemoteReader: Sendable {
         let api = "repos/\(remote.project)/actions/runs"
         let fields = "{id, name, created_at, run_started_at, head_branch, run_attempt, conclusion, number:.pull_requests[0].number}"
         let query = "status=completed&per_page=\(probe ? 1 : 100)&created=%3E%3D\(since.ISO8601Format())"
-        let args = ["api", "--hostname", "github.com"]
+        let args = ["api", "--hostname", remote.host]
         let data = try command.output(args + [api + "?" + query, "--jq", "[.workflow_runs[] | \(fields)]"])
         let records = try Self.rows(data)
         guard !probe else { return CIPage() }

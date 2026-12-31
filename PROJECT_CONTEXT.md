@@ -172,7 +172,7 @@ meridian digest --hours 1 --project 门店体验 --json
 | `ciAdapter` | 数据和凭据 |
 | --- | --- |
 | `auto` / `none` | 根据远端主机识别平台，未知主机可手选。关闭后仅统计本地提交。 |
-| `github` | 使用已登录的 `gh` 读取 GitHub Actions 的运行、重跑记录和失败作业。 |
+| `github` | 使用已登录的 `gh` 向 `origin` 对应的主机读取 GitHub Actions 运行、重跑记录和失败作业。企业仓库可手选 GitHub Actions。 |
 | `codeup` | 自动读取组织和仓库路径，可用 `organizationId`、`repositoryPath` 覆盖。按更新时间读取最近 20 个合并请求。每个源版本汇总内置门禁、外部流水线回写和检查统计，仍有运行中或等待中的检查时不计入。优先使用首项检查的创建时间，只有汇总结果时使用版本创建时间。默认使用本机 `aliyun devops` 的 Codeup 命令，也可填 `keychainService`，运行时只读该服务名下的通用密码。配置只保存服务名，不填令牌。 |
 | `gitlab` | 使用已登录的 `glab` 读取 origin 主机上对应项目的流水线和失败作业。 |
 
