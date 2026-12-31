@@ -18,7 +18,13 @@ struct AgentPageView: View {
                 ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
                     state.recorder.cancel()
                     if routing.presented { routing.close() }
-                    else { routing.presented = true }
+                    else {
+                        if !state.floating {
+                            state.expanded = false
+                            state.highlighted = nil
+                        }
+                        routing.presented = true
+                    }
                 }
                 .controlID("agent-scope")
                 let recorder = state.recorder

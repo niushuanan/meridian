@@ -76,6 +76,7 @@ import Foundation
                 try await suite.testQuotaTransport()
                 try await suite.testServices()
                 try await suite.testContext()
+                try suite.testTurnPreview()
             }
             group.addTask { try suite.testWorkspaceProbe() }
             group.addTask {

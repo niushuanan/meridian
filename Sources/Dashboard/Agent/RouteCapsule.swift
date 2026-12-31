@@ -157,6 +157,9 @@ private struct CandidateDropdown: View {
             }
         }
         .padding(6)
+        .background { CandidateListAnchor(state: state).allowsHitTesting(false) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in state.repositionPreviewPanel() }
+        .onDisappear { state.clearPreview() }
         .controlID("agent-list")
     }
 }
@@ -177,7 +180,7 @@ private struct CandidateRow: View {
 
     var body: some View {
         let current = state.selected == index
-        let focused = state.highlighted == index
+        let focused = state.highlighted == index || state.previewIndex == index
         let hot = hovered || focused
         Button { state.select(index) } label: {
             HStack(alignment: .center, spacing: 10) {
@@ -205,7 +208,10 @@ private struct CandidateRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HudPress()).focusEffectDisabled().controlID("agent-candidate-\(index)")
-        .help(item.preview).accessibilityLabel(item.displayLabel)
-        .onHover { hovered = $0 }
+        .accessibilityLabel(item.displayLabel)
+        .onHover { inside in
+            hovered = inside
+            state.hoverCandidate(index, inside: inside)
+        }
     }
 }

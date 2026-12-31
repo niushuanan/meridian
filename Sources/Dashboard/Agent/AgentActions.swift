@@ -15,10 +15,12 @@ extension AgentState {
         expanded.toggle()
         highlighted = expanded ? selected : nil
         if expanded { panel?.makeKey() }
+        else { clearPreview() }
     }
 
     func togglePresets() {
         guard !locked, stage == .composing else { return }
+        clearPreview()
         expanded = false
         highlighted = nil
         presetMenuOpen.toggle()
@@ -52,6 +54,7 @@ extension AgentState {
         expanded = false
         presetMenuOpen = false
         highlighted = nil
+        clearPreview()
         reconcilePreset()
         pose = .bubblePop(.route)
     }
@@ -79,7 +82,7 @@ extension AgentState {
         }
         if event.keyCode == 53 {
             if presetMenuOpen { presetMenuOpen = false }
-            else if expanded { expanded = false; highlighted = nil }
+            else if expanded { expanded = false; highlighted = nil; clearPreview() }
             else if stage != .idle { dismiss() }
             else { return false }
             return true
@@ -99,8 +102,8 @@ extension AgentState {
         if expanded {
             let current = highlighted ?? selected
             switch event.keyCode {
-            case 125: highlighted = min((current ?? -1) + 1, candidates.count - 1)
-            case 126: highlighted = max(0, (current ?? candidates.count) - 1)
+            case 125: focusCandidate(min((current ?? -1) + 1, candidates.count - 1))
+            case 126: focusCandidate(max(0, (current ?? candidates.count) - 1))
             case 36, 76: if let current { select(current) }
             default:
                 if let digit = Int(event.charactersIgnoringModifiers ?? "") { select(digit - 1) }

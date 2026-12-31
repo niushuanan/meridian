@@ -11,7 +11,7 @@ package struct RouterCandidate: Equatable, Sendable {
     package internal(set) var alias: String
     var summary: ConversationSummary?
 
-    var key: String { client.rawValue + ":" + (isNew ? folderPath : conversationId) }
+    package var key: String { client.rawValue + ":" + (isNew ? folderPath : conversationId) }
     var updatedMS: Int64 { Int64((updatedAt.timeIntervalSince1970 * 1000).rounded()) }
     package var summaryText: String {
         if let summary { return summary.headline }

@@ -139,19 +139,28 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) { updateVisibility() }
-    func windowDidMiniaturize(_ notification: Notification) { model.setWindowVisible(false) }
+    func windowDidMiniaturize(_ notification: Notification) {
+        if !model.agent.floating { model.agent.clearPreview() }
+        model.setWindowVisible(false)
+    }
     func windowDidDeminiaturize(_ notification: Notification) { updateVisibility() }
+    func windowDidMove(_ notification: Notification) {
+        if !model.agent.floating { model.agent.repositionPreviewPanel() }
+    }
     func windowDidResize(_ notification: Notification) {
         centerWindowButtons()
         SelectSurface.current(in: window)?.dismiss()
+        if !model.agent.floating { model.agent.repositionPreviewPanel() }
     }
     func windowDidResignKey(_ notification: Notification) {
         model.saveAgentName()
         model.agent.recorder.cancel()
         SelectSurface.current(in: window)?.dismiss()
+        if !model.agent.floating { model.agent.clearPreview() }
     }
     func windowWillClose(_ notification: Notification) {
         SelectSurface.current(in: window)?.dismiss()
+        if !model.agent.floating { model.agent.clearPreview() }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         model.setWindowVisible(false)

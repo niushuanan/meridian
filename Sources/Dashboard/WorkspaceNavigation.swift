@@ -81,6 +81,10 @@ extension Workspace {
     func showCommands() {
         if hasModal || tourActive { return }
         agent.panel?.pause()
+        if !agent.floating {
+            agent.expanded = false
+            agent.highlighted = nil
+        }
         if commands.visible { return }
         commands.open()
         commands.connect(to: config.value.runtime.provider(for: .interactive))
