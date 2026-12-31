@@ -75,7 +75,7 @@ package struct EfficiencyReader: Sendable {
         var activity: RepositoryActivity {
             let ci = row.ci
             let status = RepositoryStatus(ci.remote?.adapter ?? .none, synced: ci.synced, issue: ci.issue,
-                                          ready: ci.synced != nil && ci.synced == ci.attempted)
+                                          ready: ci.backfill == true || (ci.synced != nil && ci.synced == ci.attempted))
             return RepositoryActivity(id: id, name: name, project: project, status: status, days: row.days,
                                       runs: ci.runs, prior: ci.prior ?? [:])
         }
@@ -147,7 +147,7 @@ package struct EfficiencyReader: Sendable {
         }
         var finished = [RepositoryCache]()
         let logins = CILogins()
-        await withTaskGroup(of: (Int, CIHistory?).self) { group in
+        try await withThrowingTaskGroup(of: (Int, CIHistory?).self) { group in
             var queue = pending.makeIterator()
             func schedule(_ index: Int, _ row: RepositoryCache) {
                 _ = group.addTaskUnlessCancelled { (index, await sync(row, now: now, force: force, logins: logins)) }
@@ -155,10 +155,14 @@ package struct EfficiencyReader: Sendable {
             for _ in 0..<2 {
                 if let i = queue.next() { schedule(i, sources[i].row) }
             }
-            while let (index, updated) = await group.next() {
+            while let (index, updated) = try await group.next() {
                 if let updated {
                     sources[index].row.ci = updated
-                    finished.append(sources[index].row)
+                    if updated.backfill == true {
+                        try cache.write([sources[index].row])
+                    } else {
+                        finished.append(sources[index].row)
+                    }
                 }
                 if !Task.isCancelled, let i = queue.next() { schedule(i, sources[i].row) }
             }
@@ -174,18 +178,19 @@ package struct EfficiencyReader: Sendable {
         let previous = row.ci
         guard !Task.isCancelled, let remote = previous.remote else { return nil }
         var ci = previous
-        ci.attempted = now
         do {
             let reader = CIRemoteReader(remote, profile: profile, service: ci.service, now: now,
-                                        seconds: force || previous.runs.isEmpty ? 45 : 15)
-            let page = try await reader.read(previous: previous, authors: row.authors, logins: logins)
-            ci.login = page.login
-            ci.runs = page.runs
-            ci.prior = page.prior.isEmpty ? nil : page.prior
-            ci.synced = now
-            ci.issue = page.notice
+                                        seconds: previous.budget(force: force))
+            let page = try await reader.read(previous: previous, authors: row.authors, logins: logins) { partial in
+                var snapshot = row
+                snapshot.ci.record(partial, at: now)
+                try cache.write([snapshot])
+            }
+            ci.record(page, at: now)
         } catch {
             guard !Task.isCancelled else { return nil }
+            ci.attempted = now
+            ci.backfill = nil
             ci.issue = (error as? Problem)?.localizedDescription ?? "CI 同步失败，请检查网络后重试。"
         }
         return ci

@@ -3,6 +3,7 @@ import Instrument
 
 struct CIRemoteReader: Sendable {
     typealias Row = [String: Any]
+    typealias Checkpoint = @Sendable (CIPage) throws -> Void
     static let pageLimit = 20
     let remote: RepositoryRemote
     let service: String
@@ -21,7 +22,8 @@ struct CIRemoteReader: Sendable {
         command = EfficiencyProcess(name, profile: profile, seconds: seconds)
     }
 
-    func read(previous: CIHistory = CIHistory(), authors: [String] = [], logins: CILogins = CILogins()) async throws -> CIPage {
+    func read(previous: CIHistory = CIHistory(), authors: [String] = [], logins: CILogins = CILogins(),
+              checkpoint: Checkpoint? = nil) async throws -> CIPage {
         try remote.validate()
         let login = probe || remote.adapter == .codeup ? "" : try await logins.login(host: remote.host, command: command)
         let identity = CIIdentity(authors: authors, login: login)
@@ -30,7 +32,7 @@ struct CIRemoteReader: Sendable {
         switch remote.adapter {
         case .github: page = try github(known.runs, identity: identity)
         case .gitlab: page = try gitlab(known.runs, identity: identity)
-        case .codeup: page = try await codeup(identity: identity)
+        case .codeup: page = try await codeup(known, identity: identity, checkpoint: checkpoint)
         default: throw Problem("请选择 CI 适配器。")
         }
         if !probe && identity.unknown {
@@ -76,7 +78,7 @@ struct CIRemoteReader: Sendable {
             }
         } catch {
             guard !page.runs.isEmpty else { throw error }
-            page.warn("CI 运行记录未读完，已保存本次读到的结果。")
+            page.interrupt("CI 运行记录未读完，已保存本次读到的结果。")
         }
         return page
     }

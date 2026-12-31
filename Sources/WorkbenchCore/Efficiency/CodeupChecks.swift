@@ -54,8 +54,10 @@ struct CodeupChecks: Decodable {
         return value
     }
 
+    var unconfigured: Bool { displayType == "DEFAULT_PAGE_NO_CONFIG" }
+
     func run(_ change: Int, branch: String, created: Date? = nil, version: Int? = nil) -> CIRun? {
-        guard displayType != "DEFAULT_PAGE_NO_CONFIG", status != "RUNNING",
+        guard !unconfigured, status != "RUNNING",
               (checkStatInfo?.runningCount ?? 0) + (checkStatInfo?.inProgressCount ?? 0) == 0 else { return nil }
         let gates = ((checkList ?? []) + (commitStatuses ?? []) + (checkRuns?.checks ?? [])).filter {
             $0.invalid != true && !["skipped", "cancelled", "neutral"].contains($0.result)

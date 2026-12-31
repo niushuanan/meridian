@@ -176,11 +176,13 @@ meridian digest --hours 1 --project 门店体验 --json
 | `codeup` | 自动读取组织和仓库路径，可用 `organizationId`、`repositoryPath` 覆盖。按更新时间倒序，只查本人创建的合并请求。先按作者邮箱或用户名筛选，再读取补丁版本和门禁。每个源版本汇总内置门禁、分组或平铺的检查任务、外部流水线回写和检查统计，仍有运行中或等待中的检查时不计入。未配置门禁不计为通过。同一版本重跑时按检查创建时间和结果保留已观测记录。使用首项检查的创建时间，只有汇总结果时使用版本创建时间。默认使用本机 `aliyun devops` 的 Codeup 命令，也可在 `keychainService` 填写钥匙串通用密码的服务名。使用 Git 的 HTTPS 登录时，填写与 origin 一致的云效主机名（如 `codeup.aliyun.com`）。找不到同名通用密码时，通过系统 Git 钥匙串助手只读该主机的个人访问令牌，跳过普通 Git 密码。配置只保存服务名，不填令牌。 |
 | `gitlab` | 用 `glab` 按当前登录名查询流水线。列表带发起人时核对用户名或邮箱。只认 `push`、`merge_request_event`、`web`、`parent_pipeline`。同一流水线先失败后通过时，保留本机已观测到的两次结果。首次读取就通过的流水线不逐条追查历史重试。 |
 
-`Sources/WorkbenchCore/Efficiency` 供界面和 CLI 共用。缓存目录 `~/Library/Application Support/BigBrother/Efficiency/` 权限 0700，文件 0600。按 HEAD、packed-refs、refs 元信息和作者配置判断是否重扫，只保存日汇总、代表标题、文件元信息和精简 CI 记录。每次刷新按平台和主机各查一次登录名。仓库和全局 Git 身份、作者别名或登录名变化时，重新计算该仓的 CI。升级后首次读取会丢弃旧版混合作者的 CI 缓存，保留 Git 日汇总。完全没有本人身份时按全部作者统计，并在数据源提示中说明。
+`Sources/WorkbenchCore/Efficiency` 供界面和 CLI 共用。缓存目录 `~/Library/Application Support/BigBrother/Efficiency/` 权限 0700，文件 0600。按 HEAD、packed-refs、refs 元信息和作者配置判断是否重扫，缓存包含 Git 作者、日汇总、代表标题、文件元信息、平台登录名和精简 CI 记录。同一次刷新中，GitHub 和 GitLab 分别按主机查询一次登录名。仓库和全局 Git 身份、作者别名或登录名变化时，重新计算该仓的 CI。升级后首次读取会丢弃旧版混合作者的 CI 缓存，保留 Git 日汇总。完全没有本人身份时按全部作者统计，并在数据源提示中说明。
 
-Git 子进程最长 8 秒。最多同时同步两仓，首次空缓存或手动同步每仓 45 秒，日常增量 15 秒。只读近 90 天，每页 100 条，最多 20 页。GitHub 和 GitLab 先读运行记录，再用最多 5 秒补最近 20 条失败运行的作业名。时间不足时仍保留运行结果和工作流或流水线名称。已读取的 GitHub 历史尝试会复用。
+Git 子进程最长 8 秒。最多同时同步两仓。首次读取、继续回填或手动同步每仓 45 秒，日常增量 15 秒。只读近 90 天，每页 100 条，最多 20 页。按过滤前的条数判断是否翻页，即使整页都是定时任务也会继续读取。GitHub 和 GitLab 先读运行记录，再用最多 5 秒补最近 20 条失败运行的作业名。时间不足时仍保留运行结果和工作流或流水线名称。已读取的 GitHub 历史尝试会复用。
 
-每仓保留最多 2,000 条运行，变更离开列表时另存最多 500 条首轮摘要，优先保留仍有活动的变更。无 PR/MR 编号时，按该分支最后一次独立触发的时间判断是否延续同一批次。摘要只用于核对首次结果，不重复计入总通过率。自动同步间隔 15 分钟。失败时保留上次成功记录并提示原因。切回账单或关窗会取消在途请求，已完成的仓库合并写入一次缓存。重新打开时只补未完成或冷却到期的仓库。关窗不轮询。
+云效每仓最多并发读取 4 个合并请求。通过钥匙串访问时，全仓复用同一个临时 URLSession。只有已合并或已关闭、各源版本的检查均已结算或明确未配置时，才缓存 MR 编号和更新时间。两者不变就跳过版本和门禁请求。未关闭、更新时间变化或门禁仍在运行时，下次重新读取。失败项名称直接取自门禁响应，不另查作业。
+
+每仓保留最多 2,000 条运行、2,000 条云效终态记录，变更离开列表时另存最多 500 条首轮摘要，优先保留仍有活动的变更。无 PR/MR 编号时，按该分支最后一次独立触发的时间判断是否延续同一批次。摘要只用于核对首次结果，不重复计入总通过率。自动同步间隔 15 分钟。失败时保留上次成功记录并提示原因。切回账单或关窗会取消在途请求。云效读完一页后，若新读到的运行已累计满 100 条，先保存一批。超时或取消时立即保存本仓已经读到的结果，保留上次完整同步时间。重新打开时，未完成的回填不受冷却限制。已完成的仓库合并写入一次缓存，关窗不轮询。
 
 ```zsh
 meridian efficiency summary --range 30d --json
@@ -240,7 +242,7 @@ meridian efficiency sync --json
 
 **日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置串行编译四个目标，在隔离目录运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
 
-**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、画布、轮盘、排查详情、排班、补采、环境管理、线上确认、六幕导览、开发效能宽窄窗、工作区 CI 适配、设置长文本、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。重点查看 `engineering-token-wide`、`engineering-development-wide/compact`、`engineering-workspace-ci-wide`、`engineering-workspace-auto-wide` 和 `tour-efficiency-wide/compact`。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
+**主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、画布、轮盘、排查详情、排班、补采、环境管理、线上确认、六幕导览、开发效能宽窄窗、工作区 CI 适配、设置长文本、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。缺少 Git 身份时，在 `engineering-workspace-identity-wide` 核对统计范围提示。重点查看 `engineering-token-wide`、`engineering-development-wide/compact`、`engineering-workspace-ci-wide`、`engineering-workspace-auto-wide` 和 `tour-efficiency-wide/compact`。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
 
 导览截图以 `tour-` 开头。六幕分别保留宽窗（`-wide`）和窄窗（`-compact`）原图。欢迎页、默认四阶段收官页和八阶段带外轨的收官页另有标准窗口截图。检查会逐像素核对两种动效设置下的字标，并确认下划线留有收笔空间。
 

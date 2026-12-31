@@ -28,10 +28,27 @@ struct CIHistory: Codable, Sendable {
     var issue = ""
     // Missing only in legacy caches which mixed all contributors and scheduled runs.
     var login: String? = ""
+    var settled: [Int: Date]?
+    var backfill: Bool?
 
     func needsSync(at date: Date, force: Bool) -> Bool {
         guard let remote, remote.adapter != .none else { return false }
-        return force || date.timeIntervalSince(attempted ?? .distantPast) >= 900
+        return force || backfill == true || date.timeIntervalSince(attempted ?? .distantPast) >= 900
+    }
+
+    func budget(force: Bool) -> Double {
+        force || runs.isEmpty || backfill == true ? 45 : 15
+    }
+
+    mutating func record(_ page: CIPage, at now: Date) {
+        attempted = now
+        if !page.interrupted { synced = now }
+        login = page.login
+        runs = page.runs
+        prior = page.prior.isEmpty ? nil : page.prior
+        settled = page.settled.isEmpty ? nil : page.settled
+        backfill = page.interrupted
+        issue = page.notice
     }
 }
 

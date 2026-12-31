@@ -157,7 +157,9 @@ extension InterfaceChecks {
         #!/bin/zsh -f
         if [[ "$4" == user ]]; then echo demo; exit 0; fi
         echo test >> "$HOME/connections"
-        echo '[{"id":1,"name":"build","event":"push","actor":{"login":"demo"},"number":7,"head_branch":"desk","conclusion":"success","created_at":"\(Date().ISO8601Format())"}]'
+        echo '[{"id":1,"name":"build","event":"push","actor":{"login":"demo"},"number":7,"head_branch":"desk","conclusion":"success","created_at":"\(Date().ISO8601Format())"},
+               {"id":2,"event":"schedule","actor":{"login":"demo"},"conclusion":"failure","created_at":"\(Date().ISO8601Format())"},
+               {"id":3,"event":"push","actor":{"login":"teammate"},"conclusion":"failure","created_at":"\(Date().ISO8601Format())"}]'
         """
         try Data(fixture.utf8).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
@@ -197,7 +199,8 @@ extension InterfaceChecks {
                     "Token 统计启动了开发效能读取")
         try await Capture.click(window, "开发效能")
         try await finish(1)
-        try require(state.report?.commits == 1 && state.report?.ci.firstPassed == 1, "开发效能未接入本机提交与内置 CI")
+        try require(state.report?.commits == 1 && state.report?.ci.firstPassed == 1 && state.report?.ci.total == 1,
+                    "开发效能应只统计本人提交触发的 CI，排除定时巡检和其他协作者")
         model.handle(Message(.open, .token))
         try await Capture.settle(window)
         try require(model.overviewTab == 0, "原有 Token 深链未打开统计页")
@@ -238,9 +241,17 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         guard let root = window.contentView?.superview else { throw Problem("工作区未挂载") }
         try Capture.save(root, work, "engineering-workspace-auto-wide")
+        for field in ["user.name", "user.email"] {
+            _ = try EfficiencyProcess("git", profile: profile, seconds: 8).output(["-C", repo.path, "config", "--unset", field])
+        }
+        try await Capture.click(window, "ci-sync-studio")
+        try await finish(9)
+        try await Capture.settle(window)
+        try require(state.statuses["studio"]?.issue.contains("全部作者") == true, "缺少身份时未说明 CI 统计范围")
+        try Capture.save(root, work, "engineering-workspace-identity-wide")
         model.setWindowVisible(false)
         model.navigate(.token)
-        try await finish(7)
+        try await finish(9)
         print("PASS Engineering sources · lazy startup, cache reuse, connection test, manual sync and hidden window")
     }
 }

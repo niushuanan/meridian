@@ -113,6 +113,7 @@ extension Core {
         try await checkInterruptedSync(root)
         try await checkPersonalCI(root, now: now)
         try checkCodeup(now)
+        try await checkCodeupSync(root, now: now)
         try checkHistoryCapacity(root: root, now: now)
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
@@ -126,24 +127,26 @@ extension Core {
             return CIRun(date: now.addingTimeInterval(Double(index - 2_501) * 1800), change: index,
                          branch: "feature/issue-\(index)", passed: passed, failed: passed ? [] : ["build"], attempt: 1)
         })
+        for run in history.runs { history.settled[run.change!] = run.date.addingTimeInterval(120) }
         history.limit(since: start, adapter: .codeup)
         equal(history.runs.count, 2_000)
         equal(history.prior.count, 500)
         equal(history.prior["500"]?.passed, false)
         let cache = EfficiencyCache(root: root.appending(path: "capacity"))
         var row = RepositoryCache(common: "example")
-        row.ci = CIHistory(runs: history.runs, prior: history.prior)
+        row.ci.record(history, at: now)
         try cache.write([row])
         let size = FileStamp(cache.file)!.size
         equal(size < 1_000_000, true)
         let saved = try cache.read()[0].ci
+        equal(saved.settled?.count, 2_000)
         let retry = CIRun(date: now, change: 500, branch: "feature/issue-500", passed: true, attempt: 2)
         var next = CIPage(runs: [retry, retry, saved.runs[0]])
         next.limit(since: start, adapter: .codeup, previous: saved)
         equal(next.runs.count, 2_000)
         equal(next.runs.filter { $0.change == 500 }.count, 1)
         equal(next.prior["500"]?.passed, false)
-        print("PASS CI capacity · 2,000 runs, 500 first rounds, overlapping pages and binary cache · \(size) B")
+        print("PASS CI capacity · 2,000 runs, 500 first rounds, 2,000 settled MRs and binary cache · \(size) B")
     }
 
     private func checkObservedRetries(_ now: Date) throws {

@@ -8,12 +8,23 @@ struct CIPage: Sendable {
     var notice = ""
     var prior = [String: CIChange.FirstRound]()
     var login = ""
+    var settled = [Int: Date]()
+    var interrupted = false
 
     mutating func warn(_ message: String) {
         notice += (notice.isEmpty ? "" : " ") + message
     }
 
+    mutating func interrupt(_ message: String) {
+        interrupted = true
+        warn(message)
+    }
+
     mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
+        if settled.count > Self.capacity {
+            let newest = settled.sorted { $0.value > $1.value }.prefix(Self.capacity)
+            settled = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
         prior = (previous.prior ?? [:]).filter { $0.value.date >= since }
         // Page boundaries may move while syncing. Match only the attempts for this run or MR.
         var positions = [Int: [Int]]()
