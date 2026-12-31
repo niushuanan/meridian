@@ -19,9 +19,9 @@ struct EfficiencyProcess: Sendable {
         return deadline.uptimeNanoseconds > now ? Double(deadline.uptimeNanoseconds - now) / 1e9 : 0
     }
 
-    func output(_ arguments: [String], allowMissing: Bool = false) throws -> Data {
+    func output(_ arguments: [String], allowMissing: Bool = false, stdin: Data? = nil) throws -> Data {
         var data = Data()
-        let status = try stream(arguments) { chunk in
+        let status = try stream(arguments, stdin: stdin) { chunk in
             guard data.count + chunk.count < 4_194_304 else { throw Problem("\(name) 返回的数据过大。") }
             data.append(chunk)
         }
@@ -32,7 +32,7 @@ struct EfficiencyProcess: Sendable {
         return data
     }
 
-    func stream(_ arguments: [String], consume: (Data) throws -> Void) throws -> Int32 {
+    func stream(_ arguments: [String], stdin: Data? = nil, consume: (Data) throws -> Void) throws -> Int32 {
         try Task.checkCancellation()
         let timeout = Problem("\(name) 读取超时，稍后可重新同步。")
         guard remaining > 0 else { throw timeout }
@@ -49,8 +49,15 @@ struct EfficiencyProcess: Sendable {
         env["GH_PROMPT_DISABLED"] = "1"
         env["GIT_DIR"] = nil
         env["GIT_WORK_TREE"] = nil
+        if let stdin {
+            // The system Git credential helper reads its host/account selector on standard input.
+            env = ["HOME": profile.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "GIT_TERMINAL_PROMPT": "0"]
+            let query = Pipe()
+            try query.fileHandleForWriting.write(contentsOf: stdin)
+            try query.fileHandleForWriting.close()
+            task.standardInput = query
+        } else { task.standardInput = FileHandle.nullDevice }
         task.environment = env
-        task.standardInput = FileHandle.nullDevice
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         task.terminationHandler = { _ in exit.signal() }
