@@ -7,17 +7,13 @@ struct TourWelcome: View {
     var body: some View {
         VStack(spacing: 0) {
             TourWelcomeArt(reducedMotion: reducedMotion)
-                .frame(height: 236)
-                .background(LinearGradient(colors: [Theme.merged.opacity(0.07), Theme.canvas],
-                                           startPoint: .top, endPoint: .bottom))
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .scrollTargetFrame("tour-art")
-            Text("让多个 AI 一起把事做完").ui(26, .semibold).padding(.top, 20)
-            Text("开口派发任务、盯紧进度与用量，需要你拍板时再出面。")
-                .ui(14, .regular, Theme.ink2).padding(.top, 10)
+            Text("智能分配任务给多个 AI 并行研发与交叉复审，\n大幅拉升代码质量——你只做最终判断与决策。")
+                .ui(14.5, .regular, Theme.ink2).lineSpacing(5).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .scrollTargetFrame("tour-value").padding(.top, 8)
             ActionButton("开始导览", kind: .primary, height: 36, radius: 9, action: tour.next)
-                .controlID("tour-start").padding(.top, 26)
-            ActionButton("跳过", height: 30) { tour.dismiss() }.controlID("tour-skip").padding(.top, 6)
+                .controlID("tour-start").padding(.top, 20)
+            ActionButton("跳过", height: 30) { tour.dismiss() }.controlID("tour-skip").padding(.top, 4)
         }
         .padding(16).frame(width: 574).floatingPanel(radius: 18)
         .overlay(alignment: .topTrailing) { TourClose(tour: tour).padding(22) }

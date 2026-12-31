@@ -28,9 +28,17 @@ extension OnboardingChecks {
             for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", "\(index + 1) / 5"] {
                 try require(try rect.contains(frame(id)), "导览内容越界 \(id)")
             }
-            let text = try frame("tour-body"), next = try frame("tour-next")
-            try require(try frame("tour-title").maxY < text.minY && text.height >= 32 && text.height < 70 &&
+            let title = try frame("tour-title"), text = try frame("tour-body"), next = try frame("tour-next")
+            let counter = try frame("\(index + 1) / 5")
+            try require(try title.height < 28 && title.maxX < counter.minX && title.maxY < text.minY &&
+                        text.height >= 32 && text.height < 50 &&
                         text.maxY < next.minY && frame("tour-back").maxX < next.minX, "说明被截断或压住按钮 \(text)")
+            let target = tour.stations[index]
+            if target == .agent || target == .pipeline {
+                let mark = try frame(target == .agent ? "tour-mark-×10" : "tour-mark-×100")
+                try require(title.maxX < mark.minX && mark.maxX < counter.minX && abs(mark.midY - title.midY) < 1 &&
+                            mark.maxY < text.minY, "手绘字标与标题、页码或说明重叠 \(mark)")
+            }
             for id in ["tour-step-0", "tour-pause", "tour-replay", "tour-cursor", "tour-proof", "tour-thumbnail"] {
                 try require(Capture.frame(window, id) == nil, "仍显示旧导览控件 \(id)")
             }

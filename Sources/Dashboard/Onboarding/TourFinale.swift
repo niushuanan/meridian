@@ -7,7 +7,13 @@ struct TourFinale: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            Text("准备好了，从第一件任务开始").ui(24, .semibold)
+            HStack(spacing: 6) {
+                Text("一切就绪，开启")
+                TourBrushMark.hundred.frame(height: 46)
+                Text("研发流")
+            }
+            .ui(24, .semibold).accessibilityElement(children: .combine)
+            .scrollTargetFrame("tour-headline")
             VStack(spacing: 10) {
                 HStack {
                     Text("交付流程").ui(16, .semibold)
