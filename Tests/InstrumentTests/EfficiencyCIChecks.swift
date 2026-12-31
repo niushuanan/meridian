@@ -107,12 +107,13 @@ extension Core {
         equal(status.ready, true)
         let updated = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(650))
         equal(updated.repositories.count, 1)
-        equal(try calls() > count + 1, true)
+        equal(try calls(), count + 2)
         try Data("#!/bin/zsh -f\nexit 1\n".utf8).write(to: tools.appending(path: "gh"))
         let failed = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(700))
         equal(failed.repositories.first?.status.ready, false)
         equal(failed.repositories.first?.changes.count, 2)
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
+        try await checkRollingHistory(root: root, reader: reader, config: config, now: now)
         let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
         let pending: CIRemoteReader.Row = ["state": "RUNNING"]
         equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [passed, pending]]) == nil, true)
@@ -142,5 +143,50 @@ extension Core {
         equal(groups.map(\.first.passed), [false, true])
         equal(groups.map { $0.attempts.count }, [3, 2])
         equal(groups[0].latest, runs[2].date)
+    }
+
+    private func checkRollingHistory(root: URL, reader: EfficiencyReader, config: WorkbenchConfig, now: Date) async throws {
+        let script = #"""
+        #!/bin/zsh -f
+        [[ "$*" == *"actions/runs?status=completed&per_page=100"* ]] || exit 1
+        echo list >> "$HOME/pages"
+        cat "$HOME/current.json"
+        """#
+        let gh = root.appending(path: ".local/bin/gh")
+        try Data((script + "\n").utf8).write(to: gh)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: gh.path)
+        func refresh(_ numbers: [Int], _ time: Int) async throws -> [CIChange] {
+            let rows: [CIRemoteReader.Row] = numbers.map { number in
+                ["id": number + time, "number": number, "name": "build", "workflow_id": 17, "run_attempt": 1,
+                 "created_at": now.addingTimeInterval(Double(time - number)).ISO8601Format(),
+                 "head_branch": "ui", "conclusion": "success"]
+            }
+            try JSONSerialization.data(withJSONObject: rows).write(to: root.appending(path: "current.json"))
+            let result = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(Double(time)))
+            let source = result.repositories[0]
+            equal(source.status.issue, "")
+            return source.changes
+        }
+        // The original failure drops entirely off one page, then the same PR reappears green.
+        let page = try await refresh(Array(101...200), 1000)
+        equal(page.count, 100)
+        let returning = try await refresh([5], 2000)
+        equal(returning.first { $0.label == "PR #5" }?.first.passed, false)
+        let competing = try await refresh([5] + Array(201...299), 3000)
+        let result = competing.first { $0.label == "PR #5" }
+        equal(result?.first.passed, false)
+        equal(result?.first.day, ActivityClock.day(now) - 2)
+        equal(competing.flatMap(\.attempts).count, 100)
+        let cache = EfficiencyCache(root: root)
+        let size = FileStamp(cache.file)!.size
+        equal(size < 100_000, true)
+        equal(try cache.read().first?.ci.prior?.count, 100)
+        equal(result?.first.failed, ["lint"])
+        let later = try await refresh([5], 92 * 86400)
+        equal(later.count, 1)
+        equal(later.first?.first.passed, true)
+        let calls = try String(contentsOf: root.appending(path: "pages"), encoding: .utf8)
+        equal(calls.split(separator: "\n").count, 4)
+        print("PASS CI history · rolling pages, retained first failure, 90-day expiry, one list per sync · \(size) B")
     }
 }

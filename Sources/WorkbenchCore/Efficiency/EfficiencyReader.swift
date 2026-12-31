@@ -21,13 +21,14 @@ package struct RepositoryActivity: Sendable {
     package let days: [CommitDay]
     package let changes: [CIChange]
 
-    package init(id: String, name: String, project: String, status: RepositoryStatus, days: [CommitDay], runs: [CIRun]) {
+    package init(id: String, name: String, project: String, status: RepositoryStatus, days: [CommitDay],
+                 runs: [CIRun], prior: [Int: CIChange.FirstRound] = [:]) {
         self.id = id
         self.name = name
         self.project = project
         self.status = status
         self.days = days
-        changes = CIChange.group(runs, project: project, name: name, adapter: status.adapter)
+        changes = CIChange.group(runs, project: project, name: name, adapter: status.adapter, prior: prior)
     }
 }
 
@@ -75,7 +76,8 @@ package struct EfficiencyReader: Sendable {
             let ci = row.ci
             let status = RepositoryStatus(ci.remote?.adapter ?? .none, synced: ci.synced, issue: ci.issue,
                                           ready: ci.synced != nil && ci.synced == ci.attempted)
-            return RepositoryActivity(id: id, name: name, project: project, status: status, days: row.days, runs: ci.runs)
+            return RepositoryActivity(id: id, name: name, project: project, status: status, days: row.days,
+                                      runs: ci.runs, prior: ci.prior ?? [:])
         }
     }
 
@@ -160,8 +162,10 @@ package struct EfficiencyReader: Sendable {
         var ci = previous
         ci.attempted = now
         do {
-            let page = try await CIRemoteReader(remote, profile: profile, service: ci.service, now: now).read()
+            let reader = CIRemoteReader(remote, profile: profile, service: ci.service, now: now)
+            let page = try await reader.read(previous: previous)
             ci.runs = page.runs
+            ci.prior = page.prior.isEmpty ? nil : page.prior
             ci.synced = now
             ci.issue = page.notice
         } catch {

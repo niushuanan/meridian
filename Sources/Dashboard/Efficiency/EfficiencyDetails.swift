@@ -86,9 +86,10 @@ struct EfficiencyDetails: View {
 
     private func gate(_ change: CIChange) -> some View {
         let initial = change.first.passed
-        let failed = change.attempts.filter { report.range.contains($0.day) }.flatMap(\.failed)
-        let gates = Dictionary(grouping: failed, by: { $0 }).keys.sorted().joined(separator: "、")
         let inRange = report.range.contains(change.first.day)
+        var failed = change.attempts.filter { report.range.contains($0.day) }.flatMap(\.failed)
+        if inRange { failed += change.first.failed }
+        let gates = Dictionary(grouping: failed, by: { $0 }).keys.sorted().joined(separator: "、")
         let status = (inRange ? "" : "此前") + (initial ? "首跑通过" : "首跑失败")
         return HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {

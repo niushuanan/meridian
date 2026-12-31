@@ -26,6 +26,12 @@ package struct CIRun: Codable, Sendable {
         replaceFailures(failed)
     }
 
+    func sameAttempt(as other: Self) -> Bool {
+        if let runID, let id = other.runID { return runID == id && attempt == other.attempt }
+        if let attempt, let version = other.attempt { return change == other.change && attempt == version }
+        return change == other.change && branch == other.branch && date == other.date
+    }
+
     mutating func replaceFailures(_ names: [String]) {
         failed = names.map { Evidence.redact(String($0.prefix(100))) }
     }
@@ -37,29 +43,33 @@ package struct CIChange: Sendable {
     package let attempts: [CIRun]
     package var latest: Date { attempts.last!.date }
 
-    package struct FirstRound: Sendable {
-        let checks: [CIRun]
-        package var day: Int { checks[0].day }
-        package var branch: String { checks[0].branch }
-        package var passed: Bool { checks.allSatisfy(\.passed) }
-        package var failed: [String] { checks.flatMap(\.failed) }
+    package struct FirstRound: Codable, Sendable {
+        let date: Date
+        package let branch: String
+        package let passed: Bool
+        package let failed: [String]
+        package var day: Int { ActivityClock.day(date) }
 
         // GitHub creates parallel workflows together, even when a runner starts much later.
         init(_ ordered: [CIRun], adapter: CIAdapter) {
             let first = ordered[0]
-            guard adapter == .github else { checks = [first]; return }
             var initial = [first]
             for run in ordered.dropFirst() {
+                guard adapter == .github else { break }
                 guard run.trigger.timeIntervalSince(first.trigger) < 60 else { break }
                 if (run.attempt ?? 1) > 1 { continue }
                 if let workflow = run.workflowID, initial.contains(where: { $0.workflowID == workflow }) { break }
                 initial.append(run)
             }
-            checks = initial.sorted { $0.date < $1.date }
+            date = initial.map(\.date).min()!
+            branch = first.branch
+            passed = initial.allSatisfy(\.passed)
+            failed = initial.flatMap(\.failed)
         }
     }
 
-    static func group(_ runs: [CIRun], project: String, name: String, adapter: CIAdapter) -> [Self] {
+    static func group(_ runs: [CIRun], project: String, name: String, adapter: CIAdapter,
+                      prior: [Int: FirstRound] = [:]) -> [Self] {
         let ordered = runs.sorted {
             ($0.trigger, $0.attempt ?? 1, $0.date) < ($1.trigger, $1.attempt ?? 1, $1.date)
         }
@@ -86,8 +96,13 @@ package struct CIChange: Sendable {
         return batches.map { batch in
             let first = batch[0]
             let number = first.change.map { (adapter == .github ? "PR #" : "MR !") + String($0) }
+            var initial = FirstRound(batch, adapter: adapter)
+            if let id = first.change, let earlier = prior[id],
+               earlier.date < initial.date || (earlier.date == initial.date && !earlier.passed) {
+                initial = earlier
+            }
             return Self(project: project, repository: name, label: number ?? first.branch,
-                        first: FirstRound(batch, adapter: adapter), attempts: batch.sorted { $0.date < $1.date })
+                        first: initial, attempts: batch.sorted { $0.date < $1.date })
         }
     }
 }

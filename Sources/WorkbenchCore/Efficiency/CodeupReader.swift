@@ -64,7 +64,8 @@ extension CIRemoteReader {
                           result["checkList"] != nil || result["commitStatuses"] != nil || result["checkStatInfo"] != nil else {
                         throw Problem("未读到云效门禁列表，请检查合并请求权限。")
                     }
-                    if let run = Self.codeupRun(number, branch: change.text("sourceBranch"), result: result, created: created) {
+                    if let run = Self.codeupRun(number, branch: change.text("sourceBranch"), result: result,
+                                                created: created, version: version.number("versionNo")) {
                         attempts.append(run)
                     }
                 }
@@ -85,7 +86,7 @@ extension CIRemoteReader {
     }
 
     // One patch is one attempt. A green gate cannot mask a failed sibling, or a gate still running.
-    static func codeupRun(_ change: Int, branch: String, result: Row, created: Date? = nil) -> CIRun? {
+    static func codeupRun(_ change: Int, branch: String, result: Row, created: Date? = nil, version: Int? = nil) -> CIRun? {
         let checks = (result["checkList"] as? [Row] ?? []).filter { ($0["invalid"] as? Bool) != true }
         let statuses = result["commitStatuses"] as? [Row] ?? []
         let counts = result["checkStatInfo"] as? Row ?? [:]
@@ -101,7 +102,7 @@ extension CIRemoteReader {
             + statuses.filter { $0.text("state") == "failed" }.map { $0.text("context") }
         let passed = failed.isEmpty && errors == 0 && result.text("status") != "FAIL"
         let names = Dictionary(grouping: failed.filter { !$0.isEmpty }, by: { $0 }).keys.sorted()
-        return CIRun(date: time, change: change, branch: branch, passed: passed, failed: names)
+        return CIRun(date: time, change: change, branch: branch, passed: passed, failed: names, attempt: version)
     }
 
     private func codeupCredential() throws -> String {

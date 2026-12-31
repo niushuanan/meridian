@@ -176,7 +176,7 @@ meridian digest --hours 1 --project 门店体验 --json
 | `codeup` | 自动读取组织和仓库路径，可用 `organizationId`、`repositoryPath` 覆盖。按更新时间读取最近 20 个合并请求。每个源版本汇总内置门禁、外部流水线回写和检查统计，仍有运行中或等待中的检查时不计入。优先使用首项检查的创建时间，只有汇总结果时使用版本创建时间。默认使用本机 `aliyun devops` 的 Codeup 命令，也可填 `keychainService`，运行时只读该服务名下的通用密码。配置只保存服务名，不填令牌。 |
 | `gitlab` | 使用已登录的 `glab` 读取 origin 主机上对应项目的流水线和失败作业。 |
 
-`Sources/WorkbenchCore/Efficiency` 供界面和 CLI 共用。缓存目录 `~/Library/Application Support/BigBrother/Efficiency/` 权限 0700，文件 0600。按 HEAD、packed-refs、refs 元信息和作者配置判断是否重扫，只保存日汇总、代表标题、文件元信息和精简 CI 记录。Git 子进程最长 8 秒，每仓 CI 同步预算 15 秒，最多同时同步两仓。CI 只取近 90 天，每仓最多 100 条。超过上限时优先保留最近有活动的变更，同一变更内先留首跑。自动同步间隔 15 分钟。失败时保留上次成功记录并提示原因。关窗不轮询。
+`Sources/WorkbenchCore/Efficiency` 供界面和 CLI 共用。缓存目录 `~/Library/Application Support/BigBrother/Efficiency/` 权限 0700，文件 0600。按 HEAD、packed-refs、refs 元信息和作者配置判断是否重扫，只保存日汇总、代表标题、文件元信息和精简 CI 记录。Git 子进程最长 8 秒，每仓 CI 同步预算 15 秒，最多同时同步两仓。CI 只取近 90 天。每仓合并本地记录和远端新页，保留最多 100 条运行。变更离开列表时，另存最多 100 条 PR/MR 首轮摘要，优先保留仍有活动的变更。摘要只用于核对首次结果，不重复计入总通过率。已读取的 GitHub 历史尝试会复用，不为翻页补发请求。自动同步间隔 15 分钟。失败时保留上次成功记录并提示原因。关窗不轮询。
 
 ```zsh
 meridian efficiency summary --range 30d --json
