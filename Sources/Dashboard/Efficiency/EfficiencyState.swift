@@ -124,7 +124,7 @@ import WorkbenchCore
                         throw Problem(result.warnings.first ?? "请先启用工作区和开发效能统计。")
                     }
                     status = row.status
-                    if let warning = result.warnings.first { status.issue = warning }
+                    if status.issue.isEmpty, let warning = result.warnings.first { status.issue = warning }
                     if status.adapter == .none { status.issue = "未能识别 origin，请选择 CI 适配器。" }
                 } else {
                     status = try await reader.probe(entry)

@@ -77,7 +77,6 @@ struct GitActivity {
         }
         let items = (configured + aliases).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
-        guard !items.isEmpty else { throw Problem("请在工作区设置中补充 Git 用户名或邮箱。") }
         return items.sorted()
     }
 

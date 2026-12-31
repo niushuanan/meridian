@@ -86,7 +86,7 @@ struct DevelopmentOverview: View {
             .init(value: EfficiencyFormat.duration(data.average), label: "平均任务耗时", caption: deliveries,
                   detail: "按收工日统计，从首次打卡到收工，包含等待时间。每单返工只计一次。"),
             .init(value: EfficiencyFormat.percent(ci.firstRate), label: "CI 一次通过率", caption: pass,
-                  detail: "按变更首次完成的结果统计。总通过率按全部完成的运行统计。",
+                  detail: "按本人代码变更的首轮结果统计，排除定时巡检。总通过率包含重跑。",
                   valueTone: ci.firstRate == nil ? Theme.ink : Theme.done),
             .init(value: data.tokensPerCommit.map { Display.count($0, unit: .million) } ?? "—",
                   label: "单次提交算力", caption: caption,

@@ -1,74 +1,51 @@
 import Foundation
 import Instrument
 
-struct CIPage: Sendable {
-    var runs = [CIRun]()
-    var notice = ""
-    var prior = [String: CIChange.FirstRound]()
-
-    mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
-        prior = (previous.prior ?? [:]).filter { $0.value.date >= since }
-        let retained = previous.runs.filter { old in
-            !runs.contains(where: { $0.sameAttempt(as: old, adapter: adapter) })
-        }
-        runs.insert(contentsOf: retained, at: 0)
-        runs.removeAll { $0.date < since }
-        guard runs.count > 100 else { return }
-        let changes = CIChange.group(runs, project: "", name: "", adapter: adapter, prior: prior)
-            .sorted { $0.latest > $1.latest }
-        runs.removeAll(keepingCapacity: true)
-        for change in changes {
-            let room = 100 - runs.count
-            if change.attempts.count <= room {
-                runs += change.attempts
-                continue
-            }
-            // A change can leave the entire page, then return. For a branch only its most recent
-            // batch can continue. The summary never counts as another run in the overall rate.
-            let key = change.attempts[0].groupKey
-            if (prior[key]?.lastTrigger ?? .distantPast) <= (change.first.lastTrigger ?? .distantFuture) {
-                prior[key] = change.first
-            }
-            runs += change.attempts.suffix(room)
-        }
-        if prior.count > 100 {
-            let active = runs.map(\.groupKey)
-            let recent = prior.sorted {
-                let left = active.contains($0.key), right = active.contains($1.key)
-                return left != right ? left : $0.value.date > $1.value.date
-            }.prefix(100)
-            prior = Dictionary(uniqueKeysWithValues: recent.map { ($0.key, $0.value) })
-        }
-    }
-}
-
 struct CIRemoteReader: Sendable {
     typealias Row = [String: Any]
+    typealias Checkpoint = @Sendable (CIPage) throws -> Void
+    private static let pageLimit = 20
     let remote: RepositoryRemote
     let service: String
     let command: EfficiencyProcess
     let since: Date
     let probe: Bool
+    var pageSize: Int { probe ? 1 : 100 }
 
-    init(_ remote: RepositoryRemote, profile: URL, service: String, now: Date, probe: Bool = false) {
+    init(_ remote: RepositoryRemote, profile: URL, service: String, now: Date, probe: Bool = false,
+         seconds: Double = 15) {
         self.remote = remote
         self.service = service
         self.probe = probe
         since = now.addingTimeInterval(-90 * 86400)
         let name = remote.adapter == .github ? "gh" : remote.adapter == .gitlab ? "glab" : "aliyun"
-        command = EfficiencyProcess(name, profile: profile, seconds: 15)
+        command = EfficiencyProcess(name, profile: profile, seconds: seconds)
     }
 
-    func read(previous: CIHistory = CIHistory()) async throws -> CIPage {
+    func read(previous: inout CIHistory, authors: [String] = [], logins: CILogins = CILogins(),
+              checkpoint: Checkpoint? = nil) async throws -> CIPage {
         try remote.validate()
+        let login = probe || remote.adapter == .codeup ? "" : try await logins.login(host: remote.host, command: command)
+        let identity = CIIdentity(authors: authors, login: login)
+        // Once another account is confirmed, a failed list request must not restore the old account.
+        if !login.isEmpty, previous.login != login {
+            previous = CIHistory(remote: remote, service: service, login: login)
+        }
+        let known = previous.login == login ? previous : CIHistory()
         var page: CIPage
         switch remote.adapter {
-        case .github: page = try github(previous.runs)
-        case .gitlab: page = try gitlab(previous.runs)
-        case .codeup: page = try await codeup()
+        case .github: page = try github(known.runs, identity: identity)
+        case .gitlab: page = try gitlab(known.runs, identity: identity)
+        case .codeup: page = try await codeup(known, identity: identity, checkpoint: checkpoint)
         default: throw Problem("请选择 CI 适配器。")
         }
-        page.limit(since: since, adapter: remote.adapter, previous: previous)
+        if !probe && identity.unknown {
+            page.warn("未识别到本人身份，CI 暂按全部作者统计。请在工作区补充 Git 作者别名。")
+        } else if !probe && remote.adapter == .github && login.isEmpty {
+            page.warn("未读到 GitHub 登录名，暂时只按 Git 身份匹配。")
+        }
+        page.login = login
+        page.limit(since: since, adapter: remote.adapter, previous: known)
         return page
     }
 
@@ -84,54 +61,87 @@ struct CIRemoteReader: Sendable {
         return list
     }
 
-    private func github(_ known: [CIRun]) throws -> CIPage {
-        let api = "repos/\(remote.project)/actions/runs"
-        let fields = "{id, workflow_id, name, created_at, run_started_at, head_branch, run_attempt, conclusion, number:.pull_requests[0].number}"
-        let query = "status=completed&per_page=\(probe ? 1 : 100)&created=%3E%3D\(since.ISO8601Format())"
-        let args = ["api", "--hostname", remote.host]
-        let data = try command.output(args + [api + "?" + query, "--jq", "[.workflow_runs[] | \(fields)]"])
-        let records = try Self.rows(data)
-        guard !probe else { return CIPage() }
+    private func pages(dateKey: String, arguments: (Int) -> [String],
+                       consume: (Row, inout CIPage) throws -> Void) throws -> CIPage {
         var page = CIPage()
+        do {
+            for index in 1...Self.pageLimit {
+                let rows = try Self.rows(command.output(arguments(index)))
+                if probe { break }
+                var reachedStart = false
+                for row in rows {
+                    if let date = Self.date(row.text(dateKey)), date < since {
+                        reachedStart = true
+                        continue
+                    }
+                    try consume(row, &page)
+                }
+                // Count the raw list. Even a full page of scheduled jobs can precede a push.
+                if reachedStart || rows.count < pageSize { break }
+                if index == Self.pageLimit { page.warn("运行记录较多，本次只读取了最近 \(index) 页。") }
+            }
+        } catch {
+            guard !page.runs.isEmpty else { throw error }
+            page.interrupt("CI 运行记录未读完，已保存本次读到的结果。")
+        }
+        return page
+    }
+
+    private func github(_ known: [CIRun], identity: CIIdentity) throws -> CIPage {
+        let api = "repos/\(remote.project)/actions/runs"
+        let fields = """
+        {id, workflow_id, name, created_at, run_started_at, head_branch, run_attempt, conclusion,
+         number:.pull_requests[0].number, event, status, actor:{login:.actor.login},
+         head_commit:{author:{email:.head_commit.author.email},committer:{email:.head_commit.committer.email}}}
+        """
+        let args = ["api", "--hostname", remote.host]
+        let previous = Dictionary(grouping: known, by: \.runID)
+        var incomplete = [Int: Bool]()
         var jobs = [(index: Int, path: String)]()
-        // The list only includes the latest outcome of a rerun. Establish the history before
-        // spending any remaining time on job names. Never count a retry as a verified first run.
-        var incomplete = [Int]()
-        for row in records {
-            guard let id = row.number("id") else { continue }
+        // Filtering by status or creation date at the API caps a search at 1,000 rows.
+        var page = try pages(dateKey: "created_at") { index in
+            args + ["\(api)?per_page=\(pageSize)&page=\(index)", "--jq", "[.workflow_runs[] | \(fields)]"]
+        } consume: { row, page in
+            guard identity.action(row), let id = row.number("id"),
+                  row.text("status").isEmpty || row.text("status") == "completed" else { return }
             let number = row.number("number"), attempts = max(1, row.number("run_attempt") ?? 1)
+            let cached = previous[id] ?? []
             var history = [(Int, Row)]()
             do {
                 for attempt in 1..<attempts {
-                    if known.contains(where: { $0.runID == id && $0.attempt == attempt }) { continue }
+                    if cached.contains(where: { $0.attempt == attempt }) { continue }
                     let path = "\(api)/\(id)/attempts/\(attempt)"
-                    guard let previous = object(try command.output(args + [path, "--jq", fields])) else {
+                    guard let earlier = object(try command.output(args + [path, "--jq", fields])) else {
                         throw Problem("无法核实 GitHub 首跑结果。")
                     }
-                    history.append((attempt, previous))
+                    history.append((attempt, earlier))
                 }
             } catch is Problem {
-                if let number { incomplete.append(number) }
+                if let number { incomplete[number] = true }
                 page.notice = "部分重跑记录未读完，已排除无法核实的变更。"
-                continue
+                return
             }
             history.append((attempts, row))
             let created = Self.date(row.text("created_at"))
             for (attempt, info) in history {
-                guard let run = Self.action(info, number: number, id: id, attempt: attempt,
+                guard var run = Self.action(info, number: number, id: id, attempt: attempt,
                                             workflow: row.number("workflow_id"), created: created) else { continue }
                 if ["failure", "timed_out"].contains(info.text("conclusion")) {
-                    jobs.append((page.runs.count, "\(api)/\(id)/attempts/\(attempt)/jobs?per_page=100"))
+                    if let prior = cached.first(where: { $0.attempt == attempt && !$0.passed }) {
+                        run = prior
+                    } else {
+                        jobs.append((page.runs.count, "\(api)/\(id)/attempts/\(attempt)/jobs?per_page=100"))
+                    }
                 }
                 page.runs.append(run)
             }
         }
         let filter = #"[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | {name}]"#
-        try loadJobs(jobs, page: &page) { args + [$0, "--jq", filter] }
+        loadJobs(jobs, page: &page) { args + [$0, "--jq", filter] }
         if !incomplete.isEmpty {
-            page.runs.removeAll { run in run.change.map { incomplete.contains($0) } ?? false }
+            page.runs.removeAll { run in run.change.flatMap { incomplete[$0] } == true }
         }
-        if page.runs.isEmpty && !page.notice.isEmpty { throw Problem(page.notice) }
+        if page.runs.isEmpty && !incomplete.isEmpty { throw Problem(page.notice) }
         return page
     }
 
@@ -146,39 +156,53 @@ struct CIRemoteReader: Sendable {
                      workflowID: workflow, createdAt: created)
     }
 
-    private func gitlab(_ known: [CIRun]) throws -> CIPage {
+    private func gitlab(_ known: [CIRun], identity: CIIdentity) throws -> CIPage {
         let path = "projects/" + remote.encodedPath + "/pipelines"
         let args = ["api", "--hostname", remote.host]
-        let url = "\(path)?per_page=\(probe ? 1 : 100)&updated_after=\(since.ISO8601Format())"
-        let records = try Self.rows(command.output(args + [url]))
-        guard !probe else { return CIPage() }
-        var page = CIPage()
+        var query = "order_by=updated_at&sort=desc&updated_after=\(since.ISO8601Format())"
+        if !identity.login.isEmpty {
+            let username = identity.login.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+            query += "&username=" + username
+        }
+        let previous = Dictionary(grouping: known, by: \.runID)
         var jobs = [(index: Int, path: String)]()
-        for row in records {
-            guard let run = Self.pipeline(row, known: known) else { continue }
-            if !run.passed, let id = row.number("id") {
-                jobs.append((page.runs.count, "\(path)/\(id)/jobs?scope%5B%5D=failed&per_page=100"))
+        var page = try pages(dateKey: "updated_at") { index in
+            args + ["\(path)?per_page=\(pageSize)&page=\(index)&\(query)"]
+        } consume: { row, page in
+            guard try identity.pipeline(row), let id = row.number("id") else { return }
+            let cached = previous[id] ?? []
+            guard var run = Self.pipeline(row, known: cached) else { return }
+            if !run.passed {
+                if let prior = cached.first(where: { !$0.passed }) {
+                    run = prior
+                } else {
+                    jobs.append((page.runs.count, "\(path)/\(id)/jobs?scope%5B%5D=failed&per_page=100"))
+                }
             }
             page.runs.append(run)
         }
-        try loadJobs(jobs, page: &page) { args + [$0] }
+        loadJobs(jobs, page: &page) { args + [$0] }
         return page
     }
 
     private func loadJobs(_ jobs: [(index: Int, path: String)], page: inout CIPage,
-                          arguments: (String) -> [String]) throws {
-        for job in jobs {
-            guard command.remaining > 1.5 else {
-                if page.notice.isEmpty { page.notice = "部分失败项仅显示工作流或流水线名称。" }
-                break
+                          arguments: (String) -> [String]) {
+        guard !jobs.isEmpty else { return }
+        let newest = jobs.sorted { page.runs[$0.index].date > page.runs[$1.index].date }
+        // Names are optional. Give all detail requests together at most five seconds.
+        let details = EfficiencyProcess(command.name, profile: command.profile, seconds: min(5, command.remaining))
+        for job in newest.prefix(20) {
+            guard command.remaining > 5, details.remaining > 0, !Task.isCancelled else {
+                page.warn("部分失败项仅显示工作流或流水线名称。")
+                return
             }
             do {
-                let rows = try Self.rows(command.output(arguments(job.path)))
+                let rows = try Self.rows(details.output(arguments(job.path)))
                 let names = rows.map { $0.text("name") }.filter { !$0.isEmpty }
                 if !names.isEmpty { page.runs[job.index].replaceFailures(names) }
-            } catch is Problem {
-                if page.notice.isEmpty { page.notice = "部分失败项仅显示工作流或流水线名称。" }
-                break
+            } catch {
+                page.warn("部分失败项仅显示工作流或流水线名称。")
+                return
             }
         }
     }
