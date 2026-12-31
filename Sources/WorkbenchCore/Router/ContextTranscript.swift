@@ -12,8 +12,8 @@ struct ContextTranscript {
         return String(safe.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
     }
 
-    private static let headers = ["会话初始化确认", "会话初始化并加载本轮附图", "<send_user_message_question_reply>",
-                                  "# AGENTS.md instructions", "<environment_context>", "<turn_aborted>", "<permissions instructions>"]
+    static let headers = ["会话初始化确认", "会话初始化并加载本轮附图", "<send_user_message_question_reply>",
+                          "# AGENTS.md instructions", "<environment_context>", "<turn_aborted>", "<permissions instructions>"]
 
     static func title(_ raw: String) -> String {
         let clean = excerpt(raw)
