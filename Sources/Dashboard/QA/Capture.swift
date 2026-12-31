@@ -116,6 +116,7 @@ import WorkbenchCore
         model.token.position.scrollTo(id: "ranking", anchor: .top)
         try await shot("07h-compact-details")
         try await agent(directory)
+        try flush()
     }
 
     static func insights(_ state: TokenState, _ window: NSWindow, _ shot: (String) async throws -> Void) async throws {
@@ -323,15 +324,13 @@ import WorkbenchCore
             (compact ? DashboardWindow.compact : (name.hasSuffix("-wide") || name == "01-token-monitor") ? wide : DashboardWindow.standard)
         try require(size == expected, "\(name) 实际尺寸 \(size)，预期 \(expected)")
         let rep = try raster(view)
-        guard let data = rep.representation(using: .png, properties: [:]) else { throw Problem("无法保存 \(name)") }
+        let width = Int(size.width * 2), height = Int(size.height * 2)
         let url = directory.appending(path: name + ".png")
-        try data.write(to: url, options: .atomic)
-        guard let image = NSBitmapImageRep(data: try Data(contentsOf: url)),
-              image.pixelsWide == Int(size.width * 2), image.pixelsHigh == Int(size.height * 2) else {
-            throw Problem("\(name) 未能以 2× 输出")
-        }
-        print("\(name).png \(image.pixelsWide) × \(image.pixelsHigh)")
+        try CaptureWriter.enqueue(rep, url: url, name: name, width: width, height: height)
+        print("\(name).png \(width) × \(height)")
     }
+
+    static func flush() throws { try CaptureWriter.flush() }
     static func raster(_ view: NSView, scale: Int = 2) throws -> NSBitmapImageRep {
         let size = view.bounds.size
         let w = Int(size.width) * scale, h = Int(size.height) * scale

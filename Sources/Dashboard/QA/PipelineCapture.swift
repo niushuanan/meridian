@@ -57,7 +57,10 @@ extension Capture {
         try await click(window, "queue-work-0-codex")
         try require(state.launch?.client == .codex && state.launch?.failed == false, "Codex 线程入口无响应")
         try await shot("v8-codex-wide")
-        try await Task.sleep(for: .seconds(2.25))
+        let dismissDeadline = ContinuousClock.now + .seconds(3.5)
+        while state.launch != nil && ContinuousClock.now < dismissDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         try require(state.launch == nil, "Codex 提示没有自动收起")
         try await click(window, "1h")
         try require(state.feedRange == 0, "播报窗口未切换")

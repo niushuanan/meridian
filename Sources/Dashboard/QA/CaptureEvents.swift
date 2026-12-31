@@ -6,6 +6,15 @@ import Instrument
 extension Capture {
     // Only click tests and captures need native locators. Other runs use the ordinary view tree.
     nonisolated static let needsControlFrames = CommandLine.arguments.contains("--capture-qa")
+    // Suppresses decorative transition delays during static QA checks; live animation suites turn it off explicitly.
+    nonisolated(unsafe) static var instantMotion = needsControlFrames
+
+    static func withLiveMotion(_ body: @MainActor () async throws -> Void) async throws {
+        let previous = instantMotion
+        instantMotion = false
+        defer { instantMotion = previous }
+        try await body()
+    }
 
     // SwiftUI also reads the pointer when laying out a new hover region. Keep the
     // window on a display for native drawing, with all controls beyond its edge.
@@ -55,6 +64,7 @@ extension Capture {
             throw Problem("无法滚动「\(key)」所在区域")
         }
         scroll.scrollWheel(with: event)
+        if instantMotion { try await Task.sleep(for: .milliseconds(220)) }
         try await settle(window)
     }
 
@@ -91,6 +101,19 @@ extension Capture {
     }
 
     static func click(_ window: NSWindow, _ key: String) async throws {
+        if let point = try? center(window, key) {
+            return try await click(window, x: point.x, y: point.y)
+        }
+        let deadline = ContinuousClock.now + .milliseconds(450)
+        while ContinuousClock.now < deadline {
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            if let point = try? center(window, key) {
+                return try await click(window, x: point.x, y: point.y)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let point = try center(window, key)
         try await click(window, x: point.x, y: point.y)
     }
@@ -132,7 +155,8 @@ extension Capture {
     static func settle(_ window: NSWindow) async throws {
         window.contentView?.superview?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        try await Task.sleep(for: .milliseconds(310))
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(instantMotion ? 45 : 310))
         window.contentView?.superview?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         CATransaction.flush()

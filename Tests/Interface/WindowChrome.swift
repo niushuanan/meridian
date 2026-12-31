@@ -53,6 +53,7 @@ extension InterfaceChecks {
                         try await Capture.click(window, ["token-filters", "CNY"])
                         try await Capture.enterSampleRate(window)
                         try await shot("01h-cny-input")
+                        try Capture.flush()
                         let data = try Data(contentsOf: output.appending(path: "01h-cny-input.png"))
                         guard let image = NSBitmapImageRep(data: data) else { throw Problem("无法读取汇率输入框截图") }
                         try UsageSurfaceChecks(image, "01h-cny-input").check()

@@ -91,12 +91,14 @@ extension InterfaceChecks {
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
         try require(try ledger.pin(id: "covers")?.status == .unread && state.sending, "Accepted without a receipt")
         _ = try await boardReply(bridge, conversation: "", ok: false)
+        try await waitForControl(window, "board-editor-submit") { !state.sending }
         try await Capture.settle(window)
         try require(state.noticeError && state.notice.contains("拒绝投递") && !state.sending && state.editingNote &&
                     state.notes["covers"] == draft && state.current?.id == "covers" && state.current?.status == .unread,
                     "Rejected receipt changed the review or lost the note")
         try await Capture.click(window, ["board-editor-submit", "board-prod-code-only"])
         _ = try await boardReply(bridge, conversation: "unexpected")
+        try await waitForControl(window, "board-abandon") { state.pendingDispatches["covers"] != nil }
         try await Capture.settle(window)
         try require(state.pendingDispatches["covers"] != nil && state.notes["covers"] == draft &&
                     Capture.frame(window, "board-carousel-start") == nil, "Uncertain receipt allowed another dispatch")
@@ -155,6 +157,7 @@ extension InterfaceChecks {
         try await Capture.click(window, "board-carousel-start")
         try require(state.production == nil && state.sending, "Extra confirmation for code-only work")
         _ = try await boardReply(bridge, conversation: UUID().uuidString.lowercased())
+        try await waitForControl(window, "board-results") { !state.sending }
         try await Capture.settle(window)
         try require(Capture.frame(window, "board-results") != nil, "Last receipt did not complete review")
         try snap("board-review-completed")
@@ -250,6 +253,8 @@ extension InterfaceChecks {
         let windowText = try await checkBoardRange(state, window, snap: snap)
         try await Capture.click(window, "board-collect-submit")
         _ = try await boardReply(bridge, conversation: sample.ag)
+        let collectDeadline = ContinuousClock.now + .seconds(2)
+        while state.tool != nil && ContinuousClock.now < collectDeadline { try await Task.sleep(for: .milliseconds(20)) }
         try await Capture.settle(window)
         let run = try ledger.runs().first
         try require(run?.environments == ["新站"] && run?.windows == [windowText] && run?.conversationID == sample.ag && state.tool == nil &&

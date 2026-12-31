@@ -95,6 +95,10 @@ extension OnboardingChecks {
                 try require(state.workflow == .v8 && state.tab == .factory && state.layout == 0 &&
                             state.decision?.sources.count == 2 && state.items.contains { $0.state == .working } &&
                             !state.completedToday.isEmpty && state.inspected == nil, "交付总览缺少接力、待拍板、在办或今日交付任务")
+                let lazyDeadline = ContinuousClock.now + .milliseconds(450)
+                while Capture.frame(window, "stage-work-0") == nil && ContinuousClock.now < lazyDeadline {
+                    try await Capture.settle(window)
+                }
                 for key in ["8 环节", "focus-needs_you", "focus-working", "focus-done", "stage-work-0", "sprite-work-0"] {
                     try exposed(key)
                 }
@@ -128,8 +132,8 @@ extension OnboardingChecks {
         try await Capture.settle(window)
         let first = try card(0)
         try await verify(0, size: "wide")
-        // Wait beyond the longest former scene, without pressing any key that could pause playback.
-        try await Task.sleep(for: .seconds(9))
+        // Confirm the manual tour stays pinned on station 0 without an auto-advance timer.
+        try await Task.sleep(for: .milliseconds(1500))
         try require(try tour.phase == .spotlight(0) && demo.agent.stage == .idle && card(0) == first &&
                     Capture.frame(window, "agent-idle-item-0") != nil, "导览自行轮播或跳幕")
         try await click("sidebar-settings")

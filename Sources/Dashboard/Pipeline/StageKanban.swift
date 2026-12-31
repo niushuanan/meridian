@@ -49,7 +49,7 @@ struct StageKanban: View {
                     if state.fixedStageAnchor != nil { alignColumns() }
                 }
                 .onChange(of: focus) {
-                    withAnimation(reduced ? nil : FactoryStyle.motion, alignColumns)
+                    withAnimation((reduced || Capture.instantMotion) ? nil : FactoryStyle.motion, alignColumns)
                 }
             }
         }.padding(.bottom, 10)

@@ -33,11 +33,13 @@ import SwiftUI
                     try await testPipelineCache(work)
                     try await testMediaControls(work.appending(path: "media"))
                     try await testControls()
-                    try await testDispatchFilms(work)
-                    try await testWorkSprites(work)
+                    try await Capture.withLiveMotion {
+                        try await testDispatchFilms(work)
+                        try await testWorkSprites(work)
+                    }
                     try await Capture.agent(work)
                     try await testPresetPicker(work)
-                    try await testAgent(work)
+                    try await Capture.withLiveMotion { try await testAgent(work) }
                     try await testBoardInterface(captureTo: work)
                     try await testScrollIndicators(work)
                     try await testWindowChrome(output: work)
@@ -49,6 +51,15 @@ import SwiftUI
                     try await testRelayControls()
                     try await SettingsChecks.run(work)
                     try await OnboardingChecks.run(work)
+                    try Capture.flush()
+                    exit(0)
+                }
+                if CommandLine.arguments.contains("--brand-proof") {
+                    try BrandChecks.run(proof: work.appending(path: "brands.png"))
+                    exit(0)
+                }
+                if CommandLine.arguments.contains("--benchmark") {
+                    try await TabSwitchBenchmark.run()
                     exit(0)
                 }
                 let app = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -60,10 +71,6 @@ import SwiftUI
                     try await Task.detached {
                         try Screens.check(SampleProcessExecutor(work: work, executable: app), keep: true)
                     }.value
-                } else if CommandLine.arguments.contains("--brand-proof") {
-                    try BrandChecks.run(proof: work.appending(path: "brands.png"))
-                } else if CommandLine.arguments.contains("--benchmark") {
-                    try await TabSwitchBenchmark.run()
                 } else if CommandLine.arguments.contains("--measure") {
                     try await testPanelRotation(measureIdle: true)
                     try await Task.detached { try IdleSample.measure(app) }.value
@@ -76,14 +83,14 @@ import SwiftUI
                     try await testConfigurableWorkbench(work)
                     try await testPipelineCache(work)
                     try await testPresetPicker(work)
-                    try await testAgent(work)
+                    try await Capture.withLiveMotion { try await testAgent(work) }
                     try await testBoardInterface()
                     try await testScrollIndicators(work)
                     try await testWindowChrome()
                     try await checkInsetSegments(nil)
                     try await testClicks()
                     try await testControls()
-                    try await testRotations()
+                    try await Capture.withLiveMotion { try await testRotations() }
                     try await testPipelineToolbar()
                     try await testDeliveryKeys()
                     try await testTitleAlignment()
@@ -104,6 +111,7 @@ import SwiftUI
                         try Screens.check(sample)
                     }.value
                 }
+                try Capture.flush()
                 exit(0)
             } catch {
                 FileHandle.standardError.write(Data(("FAIL · \(error.localizedDescription)\n").utf8))

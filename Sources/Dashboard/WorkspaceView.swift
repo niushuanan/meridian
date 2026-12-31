@@ -82,6 +82,7 @@ extension View {
         font(.ui()).foregroundStyle(Theme.ink).buttonStyle(.plain)
             .focusEffectDisabled().tint(Theme.graphite).scrollIndicators(.never)
             .transformEnvironment(\.accessibilityEnabled) { if Capture.needsControlFrames { $0 = true } }
+            .transaction { if Capture.instantMotion { $0.disablesAnimations = true } }
             .environment(\.colorScheme, .light).environment(\.locale, Locale(identifier: "zh_CN"))
     }
 }
@@ -141,6 +142,7 @@ struct MountedPages: NSViewRepresentable {
             }
             previous.alphaValue = 0
             guard window?.occlusionState.contains(.visible) == true,
+                  !Capture.instantMotion,
                   !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
                 previous.isHidden = true
                 return

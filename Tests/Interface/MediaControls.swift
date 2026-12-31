@@ -87,6 +87,7 @@ extension InterfaceChecks {
         try await Capture.click(window, "media-finish")
         try await Capture.click(window, "confirm-finish")
         await state.reload().value
+        try await Capture.settle(window)
         try require(state.finishPrompt == nil && state.preview == nil && state.selected == nil && state.queue.isEmpty &&
                     state.history.first?.media == saved.media && state.history.first?.events.count == 2 &&
                     state.launch?.title == "已标记收工" && Capture.frame(window, "launch-toast") != nil,

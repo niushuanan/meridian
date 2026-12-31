@@ -228,7 +228,7 @@ import SwiftUI
         try await Capture.settle(window)
         try await click("tour-settings")
         try require(try frame("settings-step-1").minY < 100 && !model.tourActive, "配置全局引擎未定位到 AI 引擎")
-        try await stillArt()
+        try await Capture.withLiveMotion { try await stillArt() }
         let isolated = Workspace(profile: nil, root: nil, autoOnboarding: true)
         isolated.tour.next()
         isolated.handle(Message(.voicePrepare))
