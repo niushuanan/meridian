@@ -30,7 +30,10 @@ package struct CIRun: Codable, Sendable {
         if let runID, let id = other.runID {
             return runID == id && (adapter == .gitlab ? passed == other.passed : attempt == other.attempt)
         }
-        if let attempt, let version = other.attempt { return change == other.change && attempt == version }
+        // Codeup may rerun the gates without creating a new patch version.
+        if adapter == .codeup {
+            return change == other.change && attempt == other.attempt && date == other.date && passed == other.passed
+        }
         return change == other.change && branch == other.branch && date == other.date
     }
 

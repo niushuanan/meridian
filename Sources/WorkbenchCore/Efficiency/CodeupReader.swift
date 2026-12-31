@@ -85,7 +85,7 @@ extension CIRemoteReader {
         return row["data"] as? Row ?? row
     }
 
-    // One patch is one attempt. A green gate cannot mask a failed sibling, or a gate still running.
+    // Aggregate the gates observed together. A green gate cannot mask a failed or pending sibling.
     static func codeupRun(_ change: Int, branch: String, result: Row, created: Date? = nil, version: Int? = nil) -> CIRun? {
         let checks = (result["checkList"] as? [Row] ?? []).filter { ($0["invalid"] as? Bool) != true }
         let statuses = result["commitStatuses"] as? [Row] ?? []

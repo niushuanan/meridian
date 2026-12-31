@@ -95,7 +95,7 @@ extension Core {
         equal(branch?.attempts.compactMap(\.attempt), [1, 2])
         equal(try EfficiencyCache(root: root).read().first?.ci.runs.filter { $0.runID == 9 }.compactMap(\.attempt), [1, 2])
         checkGitHubBatches(now)
-        checkGitLabHistory(now)
+        checkObservedRetries(now)
         equal(stats.failures.map(\.name), ["lint", "typecheck"])
         equal(CIResults(all, range: (today - 1)...today).firstPassed, 0)
         func calls() throws -> Int {
@@ -134,23 +134,32 @@ extension Core {
         print("PASS Efficiency CI · enterprise host, parallel checks, late retries, incomplete gates, cooldown and offline cache")
     }
 
-    private func checkGitLabHistory(_ now: Date) {
+    private func checkObservedRetries(_ now: Date) {
         let start = now.addingTimeInterval(-86400)
+        func verify(_ adapter: CIAdapter, first: CIRun, retry: ([CIRun]) -> CIRun) {
+            var history = CIHistory(runs: [first])
+            for _ in 0..<2 {
+                var page = CIPage(runs: [retry(history.runs)])
+                page.limit(since: start, adapter: adapter, previous: history)
+                history.runs = page.runs
+            }
+            let groups = CIChange.group(history.runs, project: "Desk", name: "App", adapter: adapter)
+            equal(groups.map(\.first.passed), [false])
+            equal(groups.first?.attempts.map(\.passed), [false, true])
+            equal(groups.first?.latest, now)
+        }
+
         var row: CIRemoteReader.Row = ["id": 37, "ref": "release", "status": "failed",
                                         "created_at": start.ISO8601Format(), "updated_at": now.ISO8601Format()]
         let failed = CIRemoteReader.pipeline(row, known: [])!
         row["status"] = "success"
-        var history = CIHistory(runs: [failed])
-        for _ in 0..<2 {
-            let current = CIRemoteReader.pipeline(row, known: history.runs)!
-            var page = CIPage(runs: [current])
-            page.limit(since: start, adapter: .gitlab, previous: history)
-            history.runs = page.runs
+        verify(.gitlab, first: failed) { CIRemoteReader.pipeline(row, known: $0)! }
+
+        func gate(_ state: String, at date: Date) -> CIRun {
+            let status = ["context": "build", "state": state, "createdAt": date.ISO8601Format()]
+            return CIRemoteReader.codeupRun(7, branch: "ui", result: ["commitStatuses": [status]], version: 1)!
         }
-        let groups = CIChange.group(history.runs, project: "Desk", name: "App", adapter: .gitlab)
-        equal(groups.map(\.first.passed), [false])
-        equal(groups.first?.attempts.map(\.passed), [false, true])
-        equal(groups.first?.latest, now)
+        verify(.codeup, first: gate("failed", at: start)) { _ in gate("success", at: now) }
     }
 
     private func checkGitHubBatches(_ now: Date) {
