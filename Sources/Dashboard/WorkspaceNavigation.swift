@@ -96,6 +96,8 @@ extension Workspace {
         switch message.action {
         case .routerSync: agent.routing.update()
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
+            // Let the user finish an existing recording, but never start one behind the guide.
+            guard !tourActive || agent.stage == .listening else { return }
             agent.handle(message.action, onPage: agentPageVisible)
         case .keyEnabled, .keyDisabled:
             agent.recorder.available = message.action == .keyEnabled

@@ -19,35 +19,31 @@ enum TourTarget: String, CaseIterable {
 @MainActor @Observable final class TourState {
     enum Phase: Equatable { case inactive, welcome, spotlight(Int), finale }
     private(set) var phase = Phase.inactive
-    private(set) var showcase: TourShowcase?
-    private(set) var failure = ""
+    private(set) var showcase: Workspace?
     @ObservationIgnored weak var workspace: Workspace?
 
     var active: Bool { phase != .inactive }
     var stations: [TourTarget] {
-        let pages = workspace?.visiblePrimaryPages ?? []
+        let pages = (showcase ?? workspace)?.visiblePrimaryPages ?? []
         return TourTarget.allCases.filter { $0 == .settings || pages.contains($0.page) }
     }
 
-    var target: TourTarget? { showcase?.target }
+    var target: TourTarget? {
+        guard case .spotlight(let index) = phase else { return nil }
+        return stations[index]
+    }
 
     func replay() {
         finishDemo()
-        failure = ""
         phase = .welcome
     }
 
-    func visit(_ index: Int) {
-        guard let workspace, stations.indices.contains(index) else { return }
-        do {
-            let demo = try showcase ?? TourShowcase(for: workspace.config.value)
-            demo.start(stations[index])
-            showcase = demo
-            phase = .spotlight(index)
-        } catch {
-            failure = error.localizedDescription
-            phase = .welcome
-        }
+    private func visit(_ index: Int) {
+        guard let workspace else { return }
+        let demo = showcase ?? Workspace.tourPreview(for: workspace.config.value)
+        demo.activatePage(stations[index].page)
+        showcase = demo
+        phase = .spotlight(index)
     }
 
     func next() {
@@ -71,7 +67,7 @@ enum TourTarget: String, CaseIterable {
     }
 
     private func finishDemo() {
-        showcase?.model.stop()
+        showcase?.stop()
         showcase = nil
     }
 
@@ -93,7 +89,6 @@ enum TourTarget: String, CaseIterable {
         case 53: dismiss()
         case 123: back()
         case 36, 76, 124: next()
-        case 49: showcase?.togglePause()
         default: break
         }
         return true

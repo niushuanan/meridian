@@ -197,4 +197,11 @@ extension SettingsChecks {
         window.setContentSize(Capture.wide)
         try await Capture.settle(window)
     }
+
+    static func choose(_ window: NSWindow, _ id: String, row: Int, searchable: Bool = false) async throws {
+        try await Capture.click(window, id)
+        guard let menu = SelectSurface.current(in: window) else { throw Problem("菜单未展开 \(id)") }
+        let top = menu.optionsRect.minY + SelectMetrics.inset + (searchable ? SelectMetrics.search : 0)
+        try await Capture.click(window, x: menu.optionsRect.midX, y: top + (CGFloat(row) + 0.5) * SelectMetrics.row)
+    }
 }

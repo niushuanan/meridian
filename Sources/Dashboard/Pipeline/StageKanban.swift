@@ -20,6 +20,11 @@ struct StageKanban: View {
                                 : min(264, max(254, floor((bounds.size.width - gap * 3) / 4)))
             let focus = state.stageFocusID
             ScrollViewReader { reader in
+                let alignColumns = {
+                    guard let focus, ids.contains(focus) else { return }
+                    let anchor = state.fixedStageAnchor ?? (focus == terminal ? .trailing : .center)
+                    reader.scrollTo(focus, anchor: anchor)
+                }
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: gap) {
                         ForEach(Array(stages.enumerated()), id: \.element.id) { index, stage in
@@ -39,16 +44,12 @@ struct StageKanban: View {
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting { state.stageFocusID = nil }
                 }
-                .onChange(of: ids, initial: true) {
-                    if let focus, ids.contains(focus) {
-                        reader.scrollTo(focus, anchor: focus == terminal ? .trailing : .center)
-                    }
+                .onChange(of: ids, initial: true, alignColumns)
+                .onChange(of: bounds.size.width) {
+                    if state.fixedStageAnchor != nil { alignColumns() }
                 }
                 .onChange(of: focus) {
-                    guard let focus, ids.contains(focus) else { return }
-                    withAnimation(reduced ? nil : FactoryStyle.motion) {
-                        reader.scrollTo(focus, anchor: focus == terminal ? .trailing : .center)
-                    }
+                    withAnimation(reduced ? nil : FactoryStyle.motion, alignColumns)
                 }
             }
         }.padding(.bottom, 10)
@@ -62,7 +63,6 @@ private struct StageColumn: View {
     let items: [WorkItem]
     let average: TimeInterval?
     let focused: Bool
-    @Environment(\.tourShowcasing) private var demo
     @Environment(\.factoryAnimating) private var animate
     @State private var onScreen = true
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -100,8 +100,8 @@ private struct StageColumn: View {
         }.padding(8)
             .environment(\.factoryAnimating, animate && onScreen)
             .onScrollVisibilityChange(threshold: 0.01) { onScreen = $0 }
-            .insetWell(radius: 12, color: demo ? .clear : delivered ? WorkState.done.wash.opacity(0.65) : items.isEmpty ? Theme.inset : Theme.grouped)
-            .hairline(radius: 12, color: demo ? .clear : delivered ? ink.opacity(focused ? 0.48 : 0.2) : focused ? Theme.control.opacity(0.55) : .clear)
+            .insetWell(radius: 12, color: delivered ? WorkState.done.wash.opacity(0.65) : items.isEmpty ? Theme.inset : Theme.grouped)
+            .hairline(radius: 12, color: delivered ? ink.opacity(focused ? 0.48 : 0.2) : focused ? Theme.control.opacity(0.55) : .clear)
             .animation(reduced ? nil : FactoryStyle.motion, value: focused)
     }
 
@@ -112,7 +112,6 @@ private struct StageColumn: View {
 }
 
 struct StageCard: View {
-    @Environment(\.tourShowcasing) private var demo
     let state: DeliveryState
     let item: WorkItem
     @State private var hover = false
@@ -143,7 +142,7 @@ struct StageCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(question ? 7 : 0)
                         .insetWell(radius: 7, color: question ? item.state.wash : .clear).help(event.headline)
                 }.padding(10).contentShape(Rectangle())
-            }.buttonStyle(.plain).focusEffectDisabled().controlID(key).tourCue(question ? .review : nil)
+            }.buttonStyle(.plain).focusEffectDisabled().controlID(key)
                 .overlay(alignment: .topTrailing) { WorkStateSprite(state: state, item: item).padding(10) }
             if !item.media.isEmpty {
                 MediaStrip(state: state, item: item, compact: true).padding(.horizontal, 10).padding(.bottom, 8)
@@ -156,8 +155,7 @@ struct StageCard: View {
                 FinishButton(state: state, item: item, compact: true)
             }.frame(minHeight: 27).padding([.horizontal, .bottom], 10)
         }
-        .surfaceCard(radius: 10, edge: demo ? .clear : border)
-        .overlay(alignment: .top) { if demo { Hairline() } }
+        .surfaceCard(radius: 10, edge: border)
         .onHover($hover)
         .offset(y: hover && !reduced ? -0.5 : 0)
         .animation(reduced ? nil : .easeOut(duration: 0.16), value: hover)

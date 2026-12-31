@@ -55,12 +55,6 @@ import AppKit
             let rect = try frame("settings-step-\(n)")
             try require(rect.minY >= 44 && (n == 5 || rect.minY < 98), "定位第 \(n) 步失败 \(rect)")
         }
-        func choose(_ id: String, row: Int) async throws {
-            try await click(id)
-            guard let menu = SelectSurface.current(in: window) else { throw Problem("菜单未展开 \(id)") }
-            try await Capture.click(window, x: menu.optionsRect.midX,
-                                    y: menu.optionsRect.minY + 6 + (CGFloat(row) + 0.5) * Theme.rowHeight)
-        }
         func checkScrollers(_ view: NSView) throws {
             try require(!(view is NSScroller) && !(view is NSTabView), "设置页出现滚动条或分页栏")
             for child in view.subviews { try checkScrollers(child) }
@@ -70,6 +64,9 @@ import AppKit
         try await click("sidebar-settings")
         try require(model.page == .settings, "左下角设置未打开")
         try checkScrollers(root)
+        let first = try frame("settings-anchor-1"), setupFrame = try frame("settings-setup")
+        try require(first.minX >= Theme.sidebarWidth && first.maxX < setupFrame.minX && abs(first.minY - setupFrame.minY) <= 1,
+                    "目录应位于主侧栏和设置内容之间，顶部对齐 \(first) · \(setupFrame)")
         try snap("settings-wide")
         let before = try frame("settings-step-1")
         try await click("settings-copy")
@@ -92,26 +89,19 @@ import AppKit
         try await click("runtime-antigravity")
         try await click("runtime-save")
         try await click("runtime-overrides")
-        try await choose("runtime-binding-路由", row: 2)
+        try await choose(window, "runtime-binding-路由", row: 2)
         let runtime = try store.load().runtime
         try require(runtime.bindings.route == "dsh" && runtime.defaultProvider == "antigravity", "单独设置路由引擎时改动了默认引擎")
         try snap("settings-runtime-bindings-wide")
         try await click("runtime-overrides")
         try await jump(2)
-        try await choose("settings-add-agent", row: 0)
-        try require(try store.load().agent("dsh")?.enabled == true, "添加 Agent 失败")
-        try await click("agent-enabled-dsh")
-        try require(config.value.agent("dsh")?.enabled == false, "停用 Agent 失败")
-        try await click("settings-agent-dsh")
-        try await click("agent-status-dsh")
-        try require(Capture.frame(window, "settings-skill-path") == nil, "工具路径未折叠")
-        try await click("settings-agent-advanced")
-        _ = try frame("settings-skill-path")
+        try await checkAgentForm(window, config: config, store: store, work: work)
         try await click("接力")
         try require(config.value.collaboration.loops.first?.steps.count == initial.agents.count, "没有为启用的 Agent 建立接力")
         try snap("settings-agents-unsynced-wide")
+        try await checkRelayAgent(window, config: config, store: store, work: work)
         let originalSteps = config.value.collaboration.loops[0].steps
-        try await choose("settings-add-step", row: 1)
+        try await choose(window, "settings-add-step", row: 1)
         try require(try store.load().collaboration.loops[0].steps.last?.agentID == "codex", "未加入所选 Agent 的步骤")
         try await click("settings-remove-step")
         try require(try store.load().collaboration.loops[0].steps == originalSteps, "移除步骤影响原有接力")
@@ -121,7 +111,7 @@ import AppKit
         try require(try store.load().collaboration.loops[0].steps[0].freshSession, "未保存新会话选项")
         let review = config.value.collaboration.loops[0].steps[2]
         try await click("settings-agent-" + review.id)
-        try await choose("step-reject", row: 2)
+        try await choose(window, "step-reject", row: 2)
         try await edit("step-reworks", "2")
         let steps = try store.load().collaboration.loops[0].steps
         try require(steps[2].onRejectStepID == steps[1].id && steps[2].maxReworks == 2, "打回目标或次数未保存")
@@ -141,9 +131,9 @@ import AppKit
         try require(workflow.stages.count == 5 && workflow.stages.first?.progress == 25 &&
                     workflow.stages.last?.role == .terminal && workflow.stages.count(where: { $0.role == .terminal }) == 1,
                     "编辑环节破坏终态或未保存")
-        try await choose("stage-approval", row: 0)
+        try await choose(window, "stage-approval", row: 0)
         try require(config.value.workflow.approval == nil, "不能取消确认阶段")
-        try await choose("stage-approval", row: 1)
+        try await choose(window, "stage-approval", row: 1)
         try require(config.value.workflow.approval == .code &&
                     config.value.workflow.stages.count(where: { $0.role == .approval }) == 1, "未移动确认阶段")
         try snap("settings-stages-wide")
@@ -200,7 +190,7 @@ import AppKit
         try await edit("board-env-path", profile.appending(path: "Projects/New").path)
         try await click("board-env-join")
         try checkMonitorFolder(store, path: profile.appending(path: "Projects/New").path)
-        try await choose("board-env-workspaces", row: 0)
+        try await choose(window, "board-env-workspaces", row: 0)
         try require(config.value.monitor.defaultWorkspace == "~/Projects/Studio", "未应用已有工作区")
         try await click("monitor-enabled")
         try require(model.board.snapshot.configuredEnvironments.isEmpty, "关闭监控后仍可补采")
@@ -286,7 +276,7 @@ import AppKit
         _ = try frame("settings-step-3")
         window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
-        try require(Capture.frame(window, "settings-anchor-1") == nil, "窄窗仍有右侧目录")
+        try require(Capture.frame(window, "settings-anchor-1") == nil, "窄窗仍有设置目录")
         model.handle(Message(.open, .settings, id: "section:stages"))
         try await Capture.settle(window)
         try require(try frame("settings-preview").minY > frame("stage-name-plan").maxY, "窄窗预览未移至下方")

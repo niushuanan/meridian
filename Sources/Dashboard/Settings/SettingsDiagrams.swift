@@ -81,14 +81,15 @@ struct AgentLoopDiagram: View {
     var selectedID: String?
     let onSelect: (String) -> Void
     @State private var hoveredID: String?
-    private let nodeWidth: CGFloat = 116
+    private let nodeWidth: CGFloat = 126
 
     var body: some View {
         let connected = isLoop && nodes.count > 1
+        let height: CGFloat = nodes.contains { !$0.role.isEmpty } ? 94 : 74
         ScrollView(.horizontal) {
             HStack(spacing: connected ? 0 : 12) {
                 ForEach(nodes) { node in
-                    editorButton(node)
+                    editorButton(node, height: height)
                     if connected, node.id != nodes.last?.id {
                         FlowArrow().frame(width: 26)
                     }
@@ -105,7 +106,7 @@ struct AgentLoopDiagram: View {
         .defaultScrollAnchor(.center, for: .alignment)
     }
 
-    private func editorButton(_ node: Node) -> some View {
+    private func editorButton(_ node: Node, height: CGFloat) -> some View {
         let selected = selectedID == node.id
         let fill = selected ? Theme.selection : hoveredID == node.id ? Theme.pillHover : .clear
         return Button { onSelect(node.id) } label: {
@@ -115,8 +116,7 @@ struct AgentLoopDiagram: View {
                 Text(node.name).ui(13, .semibold)
                 if !node.role.isEmpty { Text(node.role).ui(12.5, .regular, Theme.ink2) }
             }
-            .lineLimit(1).padding(.horizontal, 6)
-            .frame(width: nodeWidth, height: 94)
+            .lineLimit(1).frame(width: nodeWidth, height: height)
             .insetWell(radius: 10, color: fill)
             .contentShape(Rectangle())
         }
@@ -149,53 +149,38 @@ struct AgentLoopDiagram: View {
 }
 
 struct StageMiniPreview: View {
-    struct Stage: Identifiable {
-        let id, number, name: String
-        let progress: Int
-        let isApproval, isTerminal: Bool
+    let workflow: WorkflowConfig
+    let showsProgress: Bool
+
+    init(_ workflow: WorkflowConfig, showsProgress: Bool = true) {
+        self.workflow = workflow
+        self.showsProgress = showsProgress
     }
 
-    let stages: [Stage]
-    var onExpand: (() -> Void)?
-
     var body: some View {
-        if let onExpand {
-            HStack(spacing: 8) {
-                ForEach(stages) { column($0) }
-                ActionButton("调整阶段", icon: "slider.horizontal.3", kind: .outline, action: onExpand).controlID("settings-expand")
-            }
-        } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 8)], spacing: 8) {
-                ForEach(stages) { column($0) }
-            }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: showsProgress ? 80 : 120), spacing: 8)], spacing: 8) {
+            ForEach(workflow.stages) { column($0) }
         }
     }
 
-    private func column(_ stage: Stage) -> some View {
-        let tone = stage.isTerminal ? Theme.done : stage.isApproval ? Theme.waiting : Theme.ink2
-        let fill = stage.isTerminal || stage.isApproval ? tone.opacity(0.08) : Theme.inset
+    private func column(_ stage: StageDefinition) -> some View {
+        let tone = stage.role == .terminal ? Theme.done : stage.role == .approval ? Theme.waiting : Theme.ink2
+        let fill = stage.role == .normal ? Theme.inset : tone.opacity(0.08)
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(stage.number)
+                Text(workflow.number(stage.stage))
                 Spacer(minLength: 2)
-                Text("\(stage.progress)%")
-                    .scrollTargetFrame("preview-\(stage.id)-\(stage.progress)")
+                if showsProgress {
+                    Text("\(stage.progress)%")
+                        .scrollTargetFrame("preview-\(stage.id)-\(stage.progress)")
+                }
             }.ui(12.5, .medium, tone).lineLimit(1)
             Text(stage.name).ui(13, .semibold).lineLimit(2)
                 .scrollTargetFrame("preview-\(stage.name)")
-            ShareBar(fraction: Double(stage.progress) / 100, color: tone)
+            if showsProgress { ShareBar(fraction: Double(stage.progress) / 100, color: tone) }
         }
         .padding(9).insetWell(radius: Theme.rowRadius, color: fill)
         .accessibilityElement(children: .combine)
         .controlID("settings-stage-\(stage.id)")
-    }
-}
-
-extension StageMiniPreview {
-    init(_ workflow: WorkflowConfig, onExpand: (() -> Void)? = nil) {
-        self.init(stages: workflow.stages.enumerated().map { index, stage in
-            Stage(id: stage.id, number: String(format: "%02d", index + 1), name: stage.name, progress: stage.progress,
-                  isApproval: stage.role == .approval, isTerminal: stage.role == .terminal)
-        }, onExpand: onExpand)
     }
 }

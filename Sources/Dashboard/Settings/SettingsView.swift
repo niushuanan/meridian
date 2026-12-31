@@ -3,7 +3,6 @@ import Instrument
 
 struct SettingsView: View {
     let model: Workspace
-    @Environment(\.tourShowcase) private var demo
     @State private var current = 1
     @State private var atEnd = false
     @State private var confirmReset = false
@@ -23,17 +22,16 @@ struct SettingsView: View {
             }
             GeometryReader { area in
                 let wide = area.size.width + (model.sidebarCollapsed ? 0 : Theme.sidebarWidth) >= 1040
-                let anchor = tourAnchor(height: area.size.height)
                 ScrollViewReader { reader in
-                    HStack(alignment: .top, spacing: 22) {
+                    HStack(alignment: .top, spacing: 20) {
+                        if wide { anchors(reader) }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 0) {
                                 setup
                                     .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > 0 }
                                     action: { if $0 { current = 1 } }
                                 ForEach(1...Self.labels.count, id: \.self) { number in
-                                    section(number, columns: wide && area.size.width >= 926)
-                                        .frame(minHeight: demo == nil ? nil : area.size.height, alignment: .topLeading)
+                                    section(number, columns: wide && area.size.width >= 926, reader: reader)
                                         .id(number)
                                         .onGeometryChange(for: Bool.self) { proxy in
                                             let rect = proxy.frame(in: .scrollView(axis: .vertical))
@@ -48,17 +46,9 @@ struct SettingsView: View {
                         } action: { _, bottom in atEnd = bottom }
                         .onChange(of: model.settingsSection, initial: true) {
                             guard let section = model.settingsSection else { return }
-                            // Changing motion preferences restarts the scene at section 1.
-                            if section != 1 || anchor == nil { reader.scrollTo(section, anchor: .top) }
+                            reader.scrollTo(section, anchor: .top)
                             model.settingsSection = nil
                         }
-                        .onChange(of: anchor, initial: true) { _, anchor in
-                            guard let anchor else { return }
-                            withAnimation(demo?.reduced == true ? nil : .easeInOut(duration: 0.28)) {
-                                reader.scrollTo(anchor, anchor: .top)
-                            }
-                        }
-                        if wide || demo != nil { anchors(reader) }
                     }
                 }
                 .frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24)
@@ -71,14 +61,6 @@ struct SettingsView: View {
             Button("恢复默认", role: .destructive) { config.reset() }
         } message: {
             Text("这会替换当前配置，保留任务和用量记录。")
-        }
-    }
-
-    private func tourAnchor(height: CGFloat) -> String? {
-        switch demo?.beat.event {
-        case .advanced: height >= 640 ? "runtime-overview" : "runtime-choices"
-        case .harness where height < 640: "runtime-choices"
-        default: nil
         }
     }
 
@@ -105,7 +87,7 @@ struct SettingsView: View {
         .hairline(radius: 14).controlID("settings-setup")
     }
 
-    private func section(_ number: Int, columns: Bool) -> some View {
+    private func section(_ number: Int, columns: Bool, reader: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("0\(number)").ui(13, .medium, Theme.muted).monospacedDigit()
@@ -113,7 +95,11 @@ struct SettingsView: View {
             }.scrollTargetFrame("settings-step-\(number)")
             switch number {
             case 1: SettingsRuntimeSection(config: config)
-            case 2: SettingsAgentsSection(config: config)
+            case 2:
+                SettingsAgentsSection(config: config) { target in
+                    // The editor is inserted by the same click that requests the scroll.
+                    DispatchQueue.main.async { reader.scrollTo(target) }
+                }
             case 3: SettingsStagesSection(config: config, columns: columns)
             case 4: SettingsWorkspaceSection(model: model, columns: columns)
             default: SettingsProtocolSection(model: model, exportConfig: exportConfig)
@@ -131,11 +117,11 @@ struct SettingsView: View {
                 } label: {
                     Text("0\(number)  \(Self.labels[number - 1])")
                         .ui(13, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
-                        .frame(width: demo == nil ? 125 : 106, height: 30, alignment: .leading).contentShape(Rectangle())
+                        .frame(width: 116, height: 30, alignment: .leading).contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
-                .controlID("settings-anchor-\(number)").tourCue(number == 3 ? .stages : nil)
+                .controlID("settings-anchor-\(number)")
             }
-        }.padding(.top, 24)
+        }.padding(.top, 10)
     }
 }

@@ -6,7 +6,6 @@ import MenuPanel
 struct DecisionDrawer: View {
     let state: DeliveryState
     let item: WorkItem
-    @Environment(\.tourShowcase) private var demo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,8 +16,7 @@ struct DecisionDrawer: View {
                 StageCaption(stage: item.latest.stage, workflow: state.workflow)
                 WorkStamp(state: state, item: item)
                 ActionButton("", icon: "xmark") { state.selected = nil }
-                    .controlLabel("关闭任务详情").tourCue(.closeDrawer)
-                    .opacity(demo?.showingProof == true ? 0 : 1)
+                    .controlLabel("关闭任务详情")
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
                 .background { WindowHandle() }.ruled()
             ScrollView {
@@ -30,10 +28,7 @@ struct DecisionDrawer: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 4)
                     }
-                    if let demo, item.state == .needsYou {
-                        TourProof(demo: demo).frame(height: 138).tourCue(.proof)
-                            .controlID("tour-thumbnail")
-                    } else if !item.media.isEmpty {
+                    if !item.media.isEmpty {
                         VStack(alignment: .leading, spacing: 9) {
                             FactoryHeading(title: "验收实拍 · \(item.media.count)")
                             MediaGallery(state: state, item: item)

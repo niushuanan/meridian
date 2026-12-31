@@ -4,7 +4,6 @@ import MenuPanel
 
 struct ModelTable: View {
     @Bindable var state: TokenState
-    let rowHeight: CGFloat?
     private let limit = 6
 
     var body: some View {
@@ -27,8 +26,7 @@ struct ModelTable: View {
                 let period = item.period.isEmpty ? "区间" : item.period
                 AlignedBarRow(brand: BrandLogos.modelMark(item.name, vendor: item.vendor),
                               title: item.name, caption: caption(item), fraction: shares[index],
-                              quantity: state.count(row.tokens), amount: Metric.cost.formatted(row, fx: state.fx),
-                              height: rowHeight ?? 56)
+                              quantity: state.count(row.tokens), amount: Metric.cost.formatted(row, fx: state.fx))
                     .scrollTargetFrame("token-model-" + item.name)
                     .help("""
                     \(item.name) · \(item.vendor)
@@ -38,7 +36,7 @@ struct ModelTable: View {
             }
         }
         if rows.isEmpty { Notice(title: "所选范围没有模型记录") }
-        if rowHeight == nil && rows.count > limit {
+        if rows.count > limit {
             HStack(spacing: 8) {
                 if !summary && !state.detailsExpanded {
                     ActionButton("上一页") { state.detailsPage = page - 1 }.disabled(page == 0)

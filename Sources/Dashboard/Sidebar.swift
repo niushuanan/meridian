@@ -3,7 +3,6 @@ import Instrument
 
 struct Sidebar: View {
     let model: Workspace
-    @Environment(\.tourShowcasing) private var demo
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,16 +21,12 @@ struct Sidebar: View {
             VStack(spacing: 2) {
                 ForEach(model.visiblePrimaryPages, id: \.rawValue) { page in
                     SidebarItem(model: model, page: page, selected: model.page == page)
-                        .tourCue(page == .pipeline ? .pipeline : nil)
-                        .opacity(demo && page != model.page ? 0.48 : 1)
                 }
             }
             .padding(.horizontal, 10)
             Spacer()
             SidebarAccountSection(model: model)
-                .opacity(demo && model.page != .accounts ? 0.48 : 1)
             SidebarFooter(model: model, isSettingsSelected: model.page == .settings)
-                .opacity(demo && model.page != .settings ? 0.48 : 1)
         }
     }
 }

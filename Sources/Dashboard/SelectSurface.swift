@@ -1,5 +1,15 @@
 import SwiftUI
 
+enum SelectMetrics {
+    static let inset: CGFloat = 6
+    static let row = Theme.rowHeight
+    static let search: CGFloat = 34
+    static let height: CGFloat = 28
+    static func width(_ count: Int, triggerLimit: CGFloat = 0) -> CGFloat {
+        count > 8 || triggerLimit > 236 ? 320 : 248
+    }
+}
+
 // Host the list in the same window as its trigger. No system popover chrome, separate
 // screenshot composition or screen coordinates. The panel can extend outside a scroller.
 @MainActor final class SelectSurface: NSView {
@@ -30,11 +40,13 @@ import SwiftUI
     }
 
     func present(_ options: some View, in parent: NSView, at anchor: CGRect, width: CGFloat,
-                 sidebarWidth: CGFloat, aboveTrailing: Bool, close: @escaping () -> Void) {
+                 panelHeight: CGFloat?, sidebarWidth: CGFloat, aboveTrailing: Bool, close: @escaping () -> Void) {
         didClose = close
         let top = parent.isFlipped ? anchor.minY : parent.bounds.height - anchor.maxY
         let below = max(Theme.headerHeight + 4, top + anchor.height + 6)
-        let above = aboveTrailing || (below + 272 > parent.bounds.height && top > 272)
+        let roomBelow = parent.bounds.height - below
+        // The project and conversation panel loads asynchronously. Give it the roomier side.
+        let above = aboveTrailing || ((panelHeight ?? .infinity) > roomBelow && top - 6 > roomBelow)
         let left = Self.leftEdge(anchor: anchor, width: width, windowWidth: parent.bounds.width,
                                  sidebarWidth: anchor.midX < sidebarWidth ? 0 : sidebarWidth, alignRight: aboveTrailing)
         let list = ZStack(alignment: above ? .bottomLeading : .topLeading) {
@@ -66,6 +78,7 @@ import SwiftUI
 struct SelectAnchor<Options: View>: NSViewRepresentable {
     @Environment(Workspace.self) private var model
     let width: CGFloat
+    var panelHeight: CGFloat?
     var aboveTrailing = false
     let close: () -> Void
     @ViewBuilder let options: () -> Options
@@ -95,7 +108,7 @@ struct SelectAnchor<Options: View>: NSViewRepresentable {
             let surface = SelectSurface(frame: parent.bounds)
             anchor.surface = surface
             surface.present(options(), in: parent, at: anchor.convert(anchor.bounds, to: parent),
-                            width: width, sidebarWidth: model.sidebarCollapsed ? 0 : Theme.sidebarWidth,
+                            width: width, panelHeight: panelHeight, sidebarWidth: model.sidebarCollapsed ? 0 : Theme.sidebarWidth,
                             aboveTrailing: aboveTrailing, close: close)
         }
         return anchor

@@ -63,7 +63,7 @@ struct SidebarFooter: View {
         .onHover($replayHovered)
         .background {
             if infoOpen {
-                SelectAnchor(width: 190, close: { infoOpen = false }) {
+                SelectAnchor(width: 190, aboveTrailing: true, close: { infoOpen = false }) {
                     VStack(spacing: 0) {
                         SidebarInfoAction(title: "重新开始导览") {
                             infoOpen = false

@@ -9,14 +9,13 @@ private extension Workspace {
 
 struct AgentIdleDeck: View {
     let model: Workspace
-    @Environment(\.tourShowcasing) private var demo
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var cache: (revision: Int, items: [AgentIdleFeed.Card])?
 
     var body: some View {
         let state = model.agent
         if state.stage == .idle && !state.floating {
-            let frozen = demo || state.poster != nil
+            let frozen = state.poster != nil
             let revision = state.routing.revision
             let request = model.idleDeckVisible && !frozen && state.profile != nil ? revision : nil
             let items = if let cache, !frozen, cache.revision == revision {
