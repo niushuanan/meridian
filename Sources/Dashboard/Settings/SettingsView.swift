@@ -25,7 +25,8 @@ struct SettingsView: View {
                 let wide = area.size.width + (model.sidebarCollapsed ? 0 : Theme.sidebarWidth) >= 1040
                 let anchor = tourAnchor(height: area.size.height)
                 ScrollViewReader { reader in
-                    HStack(alignment: .top, spacing: 22) {
+                    HStack(alignment: .top, spacing: 20) {
+                        if wide || demo != nil { anchors(reader) }
                         ScrollView {
                             VStack(alignment: .leading, spacing: 0) {
                                 setup
@@ -58,7 +59,6 @@ struct SettingsView: View {
                                 reader.scrollTo(anchor, anchor: .top)
                             }
                         }
-                        if wide || demo != nil { anchors(reader) }
                     }
                 }
                 .frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24)
@@ -131,11 +131,11 @@ struct SettingsView: View {
                 } label: {
                     Text("0\(number)  \(Self.labels[number - 1])")
                         .ui(13, selected ? .semibold : .regular, selected ? Theme.ink : Theme.control)
-                        .frame(width: demo == nil ? 125 : 106, height: 30, alignment: .leading).contentShape(Rectangle())
+                        .frame(width: 116, height: 30, alignment: .leading).contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .controlID("settings-anchor-\(number)").tourCue(number == 3 ? .stages : nil)
             }
-        }.padding(.top, 24)
+        }.padding(.top, 10)
     }
 }

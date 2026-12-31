@@ -81,14 +81,15 @@ struct AgentLoopDiagram: View {
     var selectedID: String?
     let onSelect: (String) -> Void
     @State private var hoveredID: String?
-    private let nodeWidth: CGFloat = 116
+    private let nodeWidth: CGFloat = 126
 
     var body: some View {
         let connected = isLoop && nodes.count > 1
+        let height: CGFloat = nodes.contains { !$0.role.isEmpty } ? 94 : 74
         ScrollView(.horizontal) {
             HStack(spacing: connected ? 0 : 12) {
                 ForEach(nodes) { node in
-                    editorButton(node)
+                    editorButton(node, height: height)
                     if connected, node.id != nodes.last?.id {
                         FlowArrow().frame(width: 26)
                     }
@@ -105,7 +106,7 @@ struct AgentLoopDiagram: View {
         .defaultScrollAnchor(.center, for: .alignment)
     }
 
-    private func editorButton(_ node: Node) -> some View {
+    private func editorButton(_ node: Node, height: CGFloat) -> some View {
         let selected = selectedID == node.id
         let fill = selected ? Theme.selection : hoveredID == node.id ? Theme.pillHover : .clear
         return Button { onSelect(node.id) } label: {
@@ -115,8 +116,7 @@ struct AgentLoopDiagram: View {
                 Text(node.name).ui(13, .semibold)
                 if !node.role.isEmpty { Text(node.role).ui(12.5, .regular, Theme.ink2) }
             }
-            .lineLimit(1).padding(.horizontal, 6)
-            .frame(width: nodeWidth, height: 94)
+            .lineLimit(1).frame(width: nodeWidth, height: height)
             .insetWell(radius: 10, color: fill)
             .contentShape(Rectangle())
         }
