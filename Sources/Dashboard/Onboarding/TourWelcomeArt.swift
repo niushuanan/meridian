@@ -5,6 +5,23 @@ struct TourWelcomeArt: View {
     let reducedMotion: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            illustration
+                .background(LinearGradient(colors: [Theme.merged.opacity(0.07), Theme.canvas],
+                                           startPoint: .top, endPoint: .bottom))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .scrollTargetFrame("tour-art")
+            HStack(spacing: 6) {
+                Text("让软件开发与工程管理效率").ui(24, .semibold)
+                TourBrushMark.maximum.frame(height: 44)
+            }
+            .accessibilityElement(children: .combine)
+            .scrollTargetFrame("tour-headline").padding(.top, 8)
+            TourBrushMark.progression.padding(.top, 6)
+        }
+    }
+
+    private var illustration: some View {
         GeometryReader { layout in
             let spread = min(layout.size.width * 0.24, 150)
             let rise = layout.size.height * 0.22
@@ -17,7 +34,7 @@ struct TourWelcomeArt: View {
                 SpriteView(size: 88, poster: reducedMotion ? 0 : nil)
             }
         }
-        .frame(minHeight: 172, idealHeight: 216, maxHeight: 248)
+        .frame(height: 196)
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
