@@ -6,7 +6,7 @@ extension BoardState {
     var environmentSetup: (title: String, detail: String, action: String) {
         let monitor = config.monitor
         if monitor.targets.isEmpty {
-            return ("先添加监控环境", "选择代码仓库和需要巡检的环境。", "添加监控环境")
+            return ("先添加监控环境", "选择代码仓库，填写服务器地址和 SSH 登录信息。", "添加监控环境")
         }
         if !monitor.enabled {
             return ("监控已关闭", "在监控环境里打开「启用监控」，即可继续补采。", "管理监控环境")
@@ -21,13 +21,27 @@ struct BoardEnvManager: View {
     private var config: ConfigState { workspace.config }
     private var monitor: MonitorConfig { config.value.monitor }
     @State private var pendingPath: String?
+    @State private var expanded: String?
+    @State private var connections = [String: MonitorConnection]()
+    @State private var connectionIssue = ""
+    @State private var rejectedEdit = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("监控环境").ui(16, .semibold)
+                Text("监控环境").ui(16, .semibold).fixedSize()
                 Spacer()
-                ActionButton("完成") { state.tool = nil }.controlID("board-env-done")
+                let issue = connectionIssue.isEmpty ? config.error : connectionIssue
+                if !issue.isEmpty {
+                    Text(issue).ui(12, .regular, Theme.failed).fixedSize(horizontal: false, vertical: true)
+                        .controlID("board-env-error")
+                }
+                ActionButton("完成") {
+                    // The window may have committed the field on mouse-down, before the button runs.
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    if rejectedEdit && (!connectionIssue.isEmpty || !config.error.isEmpty) { rejectedEdit = false }
+                    else { state.tool = nil }
+                }.controlID("board-env-done")
             }
             ToggleSwitch(title: "启用监控", value: Binding(get: { monitor.enabled }, set: { enabled in
                 config.save { $0.monitor.enabled = enabled }
@@ -40,24 +54,18 @@ struct BoardEnvManager: View {
                 ActionButton("添加环境", action: add).controlID("monitor-add")
             }
             if monitor.targets.isEmpty {
-                Text("添加环境后，在配置文件中填写连接信息，再开启采集。")
+                Text("点「添加环境」，填写服务器地址和 SSH 登录信息，再开启采集。")
                     .ui(12, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(spacing: 6) {
-                            ForEach(monitor.targets) { target in row(target).id(target.id) }
-                        }
+                    BoardFindingList(maxHeight: 294) {
+                        ForEach(monitor.targets) { target in row(target).id(target.id) }
                     }
-                    .frame(height: min(222, CGFloat(monitor.targets.count) * 42 - 6))
-                    .scrollBounceBehavior(.basedOnSize)
-                    .onChange(of: monitor.targets.count) { before, count in
-                        if count > before, let id = monitor.targets.last?.id { reader.scrollTo(id, anchor: .bottom) }
+                    .controlID("board-env-list")
+                    .onChange(of: expanded) {
+                        if let expanded { reader.scrollTo(expanded, anchor: .top) }
                     }
                 }
-            }
-            if !config.error.isEmpty {
-                Text(config.error).ui(12, .regular, Theme.failed).fixedSize(horizontal: false, vertical: true)
             }
             if let path = config.store?.monitorFile {
                 ActionButton("在访达打开配置文件") {
@@ -66,7 +74,14 @@ struct BoardEnvManager: View {
                 }.controlID("board-env-file")
             }
         }
-        .padding(20).frame(width: 438).controlID("board-env-manager")
+        .padding(18).frame(width: 480).controlID("board-env-manager")
+        .onChange(of: monitor.targets, initial: true) {
+            guard let store = config.store else { return }
+            do {
+                connections = try store.monitorConnections(for: monitor.targets)
+                connectionIssue = ""
+            } catch { connectionIssue = error.localizedDescription }
+        }
     }
 
     private var repository: some View {
@@ -117,15 +132,45 @@ struct BoardEnvManager: View {
         if let profile = state.profile, !path.isEmpty,
            BoardRouting(profile: profile).workspaces(in: config.value, matching: path).isEmpty {
             pendingPath = path
-        } else if config.save({ $0.monitor.defaultWorkspace = path }) {
-            pendingPath = nil
+        } else {
+            rejectedEdit = !config.save { $0.monitor.defaultWorkspace = path }
+            if !rejectedEdit { pendingPath = nil }
         }
     }
 
     private func row(_ target: MonitorTarget) -> some View {
-        HStack(spacing: 12) {
+        let open = expanded == target.id
+        let connection = (config.store == nil ? state.demoConnections : connections)[target.id] ?? MonitorConnection()
+        return VStack(alignment: .leading, spacing: open ? 8 : 3) {
+            controls(target, open: open)
+            if open {
+                BoardEnvEditor(id: target.id, connection: connection) { saveConnection(target.id, $0) }
+            } else {
+                Text(connection.summary).ui(11.5, .regular, Theme.muted).lineLimit(1)
+                    .padding(.horizontal, 10).controlID("target-summary-" + target.id)
+            }
+        }.padding(.vertical, 6)
+    }
+
+    private func saveConnection(_ id: String, _ edit: (inout MonitorConnection) throws -> Void) {
+        do {
+            if let store = config.store {
+                connections[id] = try store.updateMonitorConnection(for: id, edit)
+            } else {
+                try edit(&state.demoConnections[id, default: MonitorConnection()])
+            }
+            connectionIssue = ""
+            rejectedEdit = false
+        } catch {
+            connectionIssue = error.localizedDescription
+            rejectedEdit = true
+        }
+    }
+
+    private func controls(_ target: MonitorTarget, open: Bool) -> some View {
+        HStack(spacing: 8) {
             SettingField(title: "环境名称", value: target.name) { name in
-                config.save { draft in
+                rejectedEdit = !config.save { draft in
                     guard !name.isEmpty else { throw Problem("请填写环境名称。") }
                     guard !draft.monitor.targets.contains(where: { $0.id != target.id && $0.name == name }) else {
                         throw Problem("已有同名环境，请换一个名称。")
@@ -135,6 +180,9 @@ struct BoardEnvManager: View {
                     }
                 }
             }.controlID("target-name-\(target.id)")
+            ActionButton(open ? "收起" : "配置", trailingIcon: open ? "chevron.up" : "chevron.down") {
+                expanded = open ? nil : target.id
+            }.controlID("target-config-" + target.id)
             ToggleSwitch(title: "", value: Binding(get: { target.enabled }, set: { enabled in
                 config.save { draft in
                     if let i = draft.monitor.targets.firstIndex(where: { $0.id == target.id }) {
@@ -143,16 +191,17 @@ struct BoardEnvManager: View {
                 }
             })).frame(width: 42).accessibilityLabel("采集" + target.name).controlID("target-enabled-\(target.id)")
             ActionButton("移除") {
-                config.save { draft in draft.monitor.targets.removeAll { $0.id == target.id } }
+                if config.save({ draft in draft.monitor.targets.removeAll { $0.id == target.id } }), open { expanded = nil }
             }.help("停止采集，保留本机连接信息").controlID("target-remove-\(target.id)")
-        }.frame(height: 36)
+        }
     }
 
     private func add() {
-        config.save { draft in
+        let id = UUID().uuidString.lowercased()
+        if config.save({ draft in
             var index = draft.monitor.targets.count + 1
             while draft.monitor.targets.contains(where: { $0.name == "环境 \(index)" }) { index += 1 }
-            draft.monitor.targets.append(.init(id: UUID().uuidString.lowercased(), name: "环境 \(index)", enabled: false))
-        }
+            draft.monitor.targets.append(.init(id: id, name: "环境 \(index)", enabled: false))
+        }) { expanded = id }
     }
 }

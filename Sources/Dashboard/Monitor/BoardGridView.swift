@@ -16,6 +16,11 @@ enum BoardGridFilter: String, CaseIterable {
 }
 
 extension BoardState {
+    func trackGridHover(_ id: String, inside: Bool) {
+        if inside { hoveredGridCard = id }
+        else if hoveredGridCard == id { hoveredGridCard = nil }
+    }
+
     func changeLayout() {
         if layout == .carousel { showGrid() }
         else if let entry = cards.first(where: { $0.id == selection && gridFilter.includes($0) })
@@ -122,47 +127,55 @@ struct BoardGridTiles: View {
 private struct GridDiscovery: View {
     let state: BoardState
     let entry: BoardPinEntry
-    @State private var hovered = false
+    private var hovered: Bool { state.hoveredGridCard == entry.id }
+    private let footerHeight: CGFloat = 38
 
     var body: some View {
         let pin = entry.pin
         let plan = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
         let name = state.destinationName(plan)
-        Button { state.openPin(pin.id, fromGrid: true) } label: {
+        Button(action: focus) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
                     Text(pin.severity.rawValue.uppercased()).ui(12, .semibold, pin.severity.tone)
                     Text(pin.environment).ui(11.5, .regular, Theme.control).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(entry.deliveryLabel ?? entry.status.label)
-                        .ui(11.5, .medium, entry.status == .unread ? Theme.control : BoardPalette.sage).fixedSize()
                 }.frame(height: 22)
                 Text(pin.title).ui(14, .semibold).lineSpacing(3).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(entry.signal(limit: 2)).ui(12, .regular, Theme.ink2).lineLimit(1)
-                Spacer(minLength: 0)
-                HStack(spacing: 6) {
-                    if let agent = state.receiver(plan) { AgentLogo(agent: agent, size: 14) }
-                    Text(name.isEmpty ? "选择工作区" : name).ui(11.5, .medium, Theme.control).lineLimit(1)
-                    Spacer(minLength: hovered ? 84 : 0)
-                }.frame(height: 28)
-                    .overlay(alignment: .top) { Hairline() }
             }
-            .padding(16).frame(height: 168)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, footerHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 168, alignment: .top)
             .surfaceCard(radius: 14, edge: hovered ? Theme.muted.opacity(0.6) : Theme.line)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).controlID("board-grid-card-" + pin.id)
-        .overlay(alignment: .bottomTrailing) {
-            if hovered {
-                HStack(spacing: 2) {
-                    if entry.status == .unread && state.pendingDispatches[entry.id] == nil && !pin.awaitingReceipt {
-                        ActionButton("忽略") { state.ignore(pin) }.controlID("board-grid-ignore-" + pin.id)
-                    }
-                    ActionButton("聚焦", tint: Theme.ink) { state.openPin(pin.id, fromGrid: true) }
-                }.padding(.trailing, 9).padding(.bottom, 16)
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    if let agent = state.receiver(plan) { AgentLogo(agent: agent, size: 14) }
+                    Text(name.isEmpty ? "选择工作区" : name).ui(11.5, .medium, Theme.control).lineLimit(1)
+                }.allowsHitTesting(false).scrollTargetFrame("board-grid-destination-" + pin.id)
+                Spacer(minLength: 0)
+                if hovered {
+                    let height: CGFloat = 26
+                    HStack(spacing: 2) {
+                        if entry.status == .unread && state.pendingDispatches[entry.id] == nil && !pin.awaitingReceipt {
+                            ActionButton("忽略", height: height) { state.ignore(pin) }.controlID("board-grid-ignore-" + pin.id)
+                        }
+                        ActionButton("聚焦", tint: Theme.ink, height: height, action: focus).controlID("board-grid-focus-" + pin.id)
+                    }.padding(.trailing, -7)
+                } else if entry.status != .unread {
+                    Text(entry.deliveryLabel ?? entry.status.label).ui(11.5, .medium, BoardPalette.sage).fixedSize()
+                        .allowsHitTesting(false).scrollTargetFrame("board-grid-status-" + pin.id)
+                }
             }
+            .frame(height: footerHeight).overlay(alignment: .top) { Hairline() }.padding(.horizontal, 16)
         }
-        .onHover { hovered = $0 }
+        .onHover { [weak state, id = entry.id] inside in state?.trackGridHover(id, inside: inside) }
+        .onDisappear { state.trackGridHover(entry.id, inside: false) }
     }
+
+    private func focus() { state.openPin(entry.id, fromGrid: true) }
 }

@@ -51,6 +51,21 @@ extension Scenes {
 }
 
 extension Capture {
+    static func agentLayout(_ window: NSWindow, idle: Bool) throws -> (hero: CGRect, route: CGRect, prompt: CGRect) {
+        let prefix = idle ? "agent-idle-" : "agent-"
+        guard let hero = frame(window, "agent-hero"), let route = frame(window, prefix + "route"),
+              let prompt = frame(window, prefix + "prompt") else { throw Problem("找不到精灵或双胶囊") }
+        if idle {
+            try require(frame(window, "agent-idle-card") == route.union(prompt) &&
+                        route.height == 42 && prompt.height == 96 && prompt.minY == route.maxY + 10 &&
+                        prompt.minX == route.minX && prompt.width == route.width,
+                        "待机双胶囊的外框或间距有误 \(route) \(prompt)")
+        } else {
+            try require(frame(window, "agent-idle-card") == nil, "待机胶囊遮挡了编辑器")
+        }
+        return (hero, route, prompt)
+    }
+
     // Freeze just the animation time. Each image comes from a mounted native view at its actual display size.
     static func agent(_ directory: URL) async throws {
         let model = Scenes.make()
@@ -83,15 +98,16 @@ extension Capture {
             guard let panel = frame(window, control) else { throw Problem("找不到精灵右侧面板") }
             let pulse = control == "agent-listening"
             let idle = control == "agent-idle-card"
-            let y = idle || pulse ? panel.midY : panel.minY + 96
+            let y = pulse ? panel.midY : panel.minY + 96
             try require(panel.minX == expectedX + 120 + gap && panel.width == (pulse ? 162 : width) &&
                         abs(y - hero.midY) < 1 && !hero.intersects(panel) && panel.maxX <= window.frame.width &&
                         panel.minY >= Theme.headerHeight && panel.maxY <= window.frame.height,
                         "\(control) 偏离锚点或超出窗口 \(panel)")
-            if !idle { try require(frame(window, "agent-idle-card") == nil, "待机卡片遮挡了对话") }
+            if !idle { try require(frame(window, "agent-idle-card") == nil, "待机胶囊遮挡了对话") }
         }
         try await shot("home")
         try checkStage("agent-idle-card")
+        let standard = try agentLayout(window, idle: true)
         try await click(window, "agent-scope")
         try require(agent.routing.presented, "未打开路由范围")
         try await shot("scope")
@@ -128,6 +144,7 @@ extension Capture {
         try await click(window, x: Theme.sidebarWidth + 28, y: 120)
         try require(!agent.routing.presented, "点击弹窗外部未关闭路由范围")
         try checkStage("agent-idle-card")
+        let compact = try agentLayout(window, idle: true)
         window.setContentSize(DashboardWindow.standard)
         try await settle(window)
         try await click(window, "agent-hero")
@@ -143,6 +160,7 @@ extension Capture {
         Scenes.composed(agent)
         try await shot("commander")
         try checkStage("agent-route")
+        try require(frame(window, "agent-route") == standard.route, "标准窗口待机和编辑态的路由位置不一致")
         try await click(window, "sidebar-tour-replay")
         try await shot("info")
         try await click(window, x: 300, y: 100)
@@ -165,6 +183,7 @@ extension Capture {
         window.setContentSize(DashboardWindow.compact)
         try await shot("confirm-compact")
         try checkStage("agent-route")
+        try require(frame(window, "agent-route") == compact.route, "小窗口待机和编辑态的路由位置不一致")
         window.setContentSize(DashboardWindow.standard)
         agent.flight.receipt = Scenes.receipt
         agent.stage = .dispatched

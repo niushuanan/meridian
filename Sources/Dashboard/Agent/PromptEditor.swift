@@ -90,6 +90,8 @@ final class PromptText: NSTextView {
 }
 
 struct PromptEditor: NSViewRepresentable {
+    static let pageTextHeight: CGFloat = 42
+
     struct Setting {
         let title: String
         let value: String
@@ -193,6 +195,7 @@ struct PromptEditor: NSViewRepresentable {
         }
         let cap: CGFloat = state?.attachments.isEmpty == true ? 160 : 133
         let available = min(cap, proposal.height ?? cap)
-        return .init(width: width, height: max(19, min(available, ceil(textHeight + 1))))
+        let minimum: CGFloat = state?.floating == true ? 19 : Self.pageTextHeight
+        return .init(width: width, height: max(minimum, min(available, ceil(textHeight + 1))))
     }
 }

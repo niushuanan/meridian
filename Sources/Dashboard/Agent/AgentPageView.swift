@@ -55,19 +55,19 @@ struct AgentPageView: View {
                             .transition(.identity)
                     }
                     Group {
-                        AgentIdleDeck(model: model)
-                            .frame(width: width)
-                            .position(x: leading + width / 2, y: center.y)
-                            .transition(still ? .identity : .opacity)
+                        Group {
+                            AgentIdleDeck(model: model).frame(width: width)
+                            if stage == .composing {
+                                AgentCapsules(state: state, room: area.size.height - top, width: width, ceiling: top)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.identity)
+                        .offset(x: leading, y: top)
                         if stage == .listening {
                             VoicePulse(state: state)
                                 .transition(still ? .identity : .scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
                                 .offset(x: leading, y: center.y - 22)
-                        } else if stage == .composing {
-                            AgentCapsules(state: state, room: area.size.height - top, width: width, ceiling: top)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .transition(still ? .identity : .scale(scale: 0.84, anchor: .leading).combined(with: .opacity))
-                                .offset(x: leading, y: top)
                         }
                     }
                     .opacity(state.fading ? 0 : 1)
@@ -79,7 +79,7 @@ struct AgentPageView: View {
                         pointer = CGPoint(x: p.x - center.x, y: p.y - center.y)
                     } else { pointer = nil }
                 }
-                .animation(still ? nil : .spring(duration: 0.38, bounce: 0.16), value: stage)
+                .animation(still ? nil : .spring(duration: 0.38, bounce: 0.16), value: stage == .listening)
                 .overlay(alignment: .bottom) {
                     if flight.arrived, let receipt = flight.receipt {
                         DispatchToast(receipt: receipt, agent: state.routing.agents.identity(receipt.client)) {

@@ -11,25 +11,26 @@ extension InterfaceChecks {
             try await boardText(value, in: window)
             try await boardKey(window, 36)
         }
-        try await Capture.click(window, "board-schedule")
-        try require(Capture.frame(window, "board-schedule-conflict") != nil, "漏报前 30 分钟启动的任务")
-        try await Capture.click(window, "board-schedule-suggest")
-        try require(Capture.frame(window, "board-schedule-clear") != nil && state.schedule?.time == "02:00",
-                    "建议时间没有避开冲突，或在确认前写盘")
-        try await Capture.click(window, "board-schedule-list")
-        for id in ["sync", "cleanup", "reports", "midnight"] {
-            _ = try headerFrame(window, "board-slot-" + id)
+        func checkTimeOnly() throws {
+            let panel = try headerFrame(window, "board-schedule-panel")
+            try require(panel.width <= 360 && panel.height < 220, "时间面板仍占用过多空间")
+            for id in ["board-schedule-conflict", "board-schedule-clear", "board-schedule-suggest",
+                       "board-schedule-unassessed", "board-schedule-list", "board-slot-sync",
+                       "board-slot-cleanup", "board-slot-reports", "board-slot-midnight", "board-slot-monthly"] {
+                try require(Capture.frame(window, id) == nil, "定时浮层仍显示 \(id)")
+            }
         }
-        try snap("board-08a-schedule-list")
-        try await select("board-schedule-hour", value: "03时")
-        try require(Capture.frame(window, "board-schedule-conflict") != nil &&
-                    state.schedule?.time == "02:00", "Conflict preview wrote a change or missed the overlap")
-        try snap("board-08-schedule")
-        try await boardKey(window, 53)
         let schedule = BoardSchedule(profile: profile)
-        try require(try schedule.read().time == "02:00", "Cancel changed the schedule")
+        try await Capture.click(window, "board-schedule")
+        try checkTimeOnly()
+        try await select("board-schedule-hour", value: "03时")
+        try require(Capture.frame(window, "03时") != nil && state.schedule?.time == "02:00", "修改小时提前生效或未回显")
+        try snap("board-08-schedule")
+        try await Capture.click(window, "board-schedule-cancel")
+        try require(try schedule.read().time == "02:00" && state.tool == nil, "取消后仍修改了巡检时间")
         try await Capture.click(window, "board-schedule")
         try await select("board-schedule-minute", value: "30分")
+        try checkTimeOnly()
         try await Capture.click(window, "board-schedule-save")
         try require(try schedule.read().time == "02:30" && state.schedule?.time == "02:30" &&
                     state.config.monitor.schedule?.minute == 30 &&
@@ -63,10 +64,11 @@ extension InterfaceChecks {
         state.refreshSchedule()
         try await Capture.settle(window)
         try require(state.schedule != nil && state.config.monitor.schedule == nil &&
-                    Capture.frame(window, "board-schedule-list") != nil, "面板没有同步外部恢复的开关")
+                    Capture.frame(window, "board-schedule-toggle") != nil, "面板没有同步外部恢复的开关")
         try await Capture.click(window, ["board-schedule-toggle", "board-schedule-save"])
         try require(state.schedule == nil && schedule.pausedFile.exists && !schedule.file.exists, "外部新增的任务没有真正暂停")
         try await Capture.click(window, "board-schedule")
+        try checkTimeOnly()
         try snap("board-08c-schedule-paused")
         try await Capture.click(window, ["board-schedule-toggle", "board-schedule-save"])
         let job = object(try Data(contentsOf: schedule.file))
@@ -81,10 +83,8 @@ extension InterfaceChecks {
         try Data(jobData.utf8).write(to: monthly.appending(path: "sidecar.json"))
         state.refreshSchedule()
         try await Capture.settle(window)
-        try await Capture.click(window, "board-schedule-list")
-        try require(Capture.frame(window, "board-schedule-unassessed") != nil &&
-                    state.schedule?.unassessed.first?.contains("月度汇总") == true, "没有标明未参与冲突计算的任务")
-        try snap("board-08d-schedule-other")
+        try require(try schedule.read().unassessed.first?.contains("月度汇总") == true, "巡检排班漏了月度任务")
+        try checkTimeOnly()
         try await Capture.click(window, "board-schedule-save")
         try require(try schedule.read().time == "02:45", "其他任务刷新时丢失了当前正在编辑的时刻")
     }

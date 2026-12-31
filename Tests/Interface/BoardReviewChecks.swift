@@ -68,12 +68,28 @@ extension InterfaceChecks {
             window.setContentSize(size)
             try await Capture.settle(window)
             let frames = try state.cards.map { try headerFrame(window, "board-grid-card-" + $0.id) }
+            let image = try Capture.raster(window.contentView!)
+            var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
             for (i, rect) in frames.enumerated() {
                 try require(abs(rect.height - 168) < 1 && abs(rect.width - frames[0].width) < 1 &&
                             abs(rect.minY - frames[i / columns * columns].minY) < 1 &&
                             abs(rect.minX - frames[i % columns].minX) < 1 &&
                             rect.maxX <= size.width && (i < columns || abs(rect.minY - frames[i - columns].maxY - 14) < 1),
                             "画布列数、对齐或间隔不正确 \(frames)")
+                let entry = state.cards[i]
+                let status = Capture.frame(window, "board-grid-status-" + entry.id)
+                if entry.status == .unread {
+                    try require(status == nil, "卡片重复显示了待审阅")
+                } else {
+                    try require(status.map { abs($0.midY - rect.maxY + 19) < 1 && $0.midX > rect.midX } == true,
+                                "处理状态未显示在底栏右侧")
+                }
+                for y in Int(rect.minY + 12)..<Int(rect.minY + 34) {
+                    for x in Int(rect.maxX - 68)..<Int(rect.maxX - 12) {
+                        image.getPixel(&pixel, atX: x * 2, y: y * 2)
+                        try require(pixel.prefix(3).allSatisfy { $0 >= 250 }, "卡片右上角仍有内容")
+                    }
+                }
             }
             try snap(columns == 3 ? "board-grid-wide" : "board-grid-compact")
         }
@@ -81,17 +97,32 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         let original = state.cards.map(\.id)
         guard let first = state.cards.first else { throw Problem("缺少画布数据") }
-        state.ignore(first.pin)
+        state.trackGridHover(first.id, inside: true)
         try await Capture.settle(window)
+        let card = try headerFrame(window, "board-grid-card-" + first.id)
+        let destination = try headerFrame(window, "board-grid-destination-" + first.id)
+        for action in ["ignore", "focus"] {
+            let button = try headerFrame(window, "board-grid-" + action + "-" + first.id)
+            try require(abs(button.midY - destination.midY) < 1 && abs(button.midY - (card.maxY - 19)) < 1 &&
+                        abs(card.maxY - button.maxY - 6) < 1 && button.minX > destination.maxX,
+                        "悬停按钮未与工作区居中对齐 \(button) \(destination)")
+        }
+        try snap("board-grid-hover")
+        try await Capture.click(window, "board-grid-ignore-" + first.id)
         try require(state.layout == .grid && state.cards.map(\.id) == Array(original.dropFirst()) &&
-                    Capture.target(window, "board-grid-card-" + first.id) == nil, "画布忽略未收拢卡片")
+                    state.hoveredGridCard == nil && Capture.target(window, "board-grid-card-" + first.id) == nil,
+                    "画布忽略未收拢卡片或清除悬停")
         try snap("board-grid-ignore")
         try await Capture.click(window, "board-ignore-undo")
         try require(state.cards.map(\.id) == original && state.layout == .grid, "撤销没有保留画布顺序")
         try await Capture.click(window, "board-filter-2")
         try require(Capture.frame(window, "board-grid-card-review") != nil &&
                     Capture.frame(window, "board-grid-card-polling") == nil, "处理中筛选无效")
-        try await Capture.click(window, "board-grid-card-review")
+        state.trackGridHover("review", inside: true)
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "board-grid-status-review") == nil &&
+                    Capture.frame(window, "board-grid-ignore-review") == nil, "悬停后仍显示状态或可忽略已派发的发现")
+        try await Capture.click(window, "board-grid-focus-review")
         try require(state.current?.id == "review" && state.layout == .carousel, "无法聚焦已派发的发现")
         try await Capture.click(window, "board-grid-back")
         try require(state.gridFilter == .active && state.layout == .grid, "返回画布丢失状态筛选")
