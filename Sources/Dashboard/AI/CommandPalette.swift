@@ -146,7 +146,7 @@ struct CommandPalette: View {
                     switch command.action {
                     case .page(let page): NavIcon(page: page, selected: active)
                     case .task, .digest: NavIcon(page: .pipeline, selected: active)
-                    case .today: NavIcon(page: .token, selected: active)
+                    case .today, .efficiency: NavIcon(page: .token, selected: active)
                     case .account: BrandSymbol(brand: .codex)
                     case .ask: Image(systemName: "text.bubble")
                     }

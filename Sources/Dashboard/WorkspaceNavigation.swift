@@ -5,6 +5,8 @@ import WorkbenchCore
 extension Workspace {
     func startOnboarding(replay: Bool) {
         guard replay || !config.value.onboardingDismissed else { return }
+        efficiency.setVisible(false, in: self)
+        efficiency.cancel()
         tour.replay()
     }
 
@@ -105,7 +107,10 @@ extension Workspace {
         case .open:
             if message.id == "home" {
                 if !tourActive { navigate(homePage) }
-            } else if let target = message.page { navigate(target, id: message.id) }
+            } else if let target = message.page {
+                if target == .token { overviewTab = 0 }
+                navigate(target, id: message.id)
+            }
         case .account: navigate(.accounts, id: message.id)
         case .batch: token.batch()
         case .refresh:

@@ -34,7 +34,7 @@ extension Metric {
 @Observable @MainActor final class TokenState {
     private let root: URL?
     private let preferences: UserDefaults?
-    private let feed: LedgerFeed
+    let feed: LedgerFeed
     var usage: UsageConfig {
         didSet {
             guard usage != oldValue else { return }
@@ -306,8 +306,13 @@ extension Metric {
         detailsExpanded = false
         detailsPage = 0
     }
-    func clearFilters() {
-        filters = Filters(range: range)
+    func showBill(range: Int) {
+        clearFilters(range: range)
+        position.scrollTo(edge: .top)
+        selectMetric(.cost)
+    }
+    func clearFilters(range selected: Int? = nil) {
+        filters = Filters(range: selected ?? range)
         fx = nil
     }
 
