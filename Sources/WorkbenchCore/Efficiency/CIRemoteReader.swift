@@ -4,6 +4,15 @@ import Instrument
 struct CIPage: Sendable {
     var runs = [CIRun]()
     var notice = ""
+
+    mutating func limit(since: Date, adapter: CIAdapter) {
+        runs.removeAll { $0.date < since }
+        guard runs.count > 100 else { return }
+        // A retry may be newer than the cutoff while the original attempt sits just beyond it.
+        // Keep the newest changes, retaining the first attempt before any retries for each.
+        let changes = CIChange.group(runs, project: "", name: "", adapter: adapter).sorted { $0.latest > $1.latest }
+        runs = Array(changes.flatMap(\.attempts).prefix(100))
+    }
 }
 
 struct CIRemoteReader: Sendable {
@@ -32,7 +41,7 @@ struct CIRemoteReader: Sendable {
         case .codeup: page = try await codeup()
         default: throw Problem("请选择 CI 适配器。")
         }
-        page.runs = Array(page.runs.filter { $0.date >= since }.sorted { $0.date > $1.date }.prefix(100))
+        page.limit(since: since, adapter: remote.adapter)
         return page
     }
 

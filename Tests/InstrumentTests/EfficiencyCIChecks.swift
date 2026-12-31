@@ -95,6 +95,12 @@ extension Core {
         equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [retired, passed]])?.passed, true)
         let waiting: CIRemoteReader.Row = ["checkList": [passed], "commitStatuses": [["state": "pending"]]]
         equal(CIRemoteReader.codeupRun(1, branch: "desk", result: waiting) == nil, true)
+        var history = CIPage(runs: (0...100).map { index in
+            CIRun(date: now.addingTimeInterval(Double(index - 100)), change: index % 100, branch: "work", passed: index > 0)
+        })
+        history.limit(since: now.addingTimeInterval(-300), adapter: .github)
+        equal(history.runs.count, 100)
+        equal(history.runs.filter { $0.change == 0 }.map(\.passed), [false, true])
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
         print("PASS Efficiency CI · three CLIs, first run, retry, incomplete gates, grouping, cooldown and offline cache")
