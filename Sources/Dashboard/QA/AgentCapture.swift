@@ -71,23 +71,27 @@ extension Capture {
         func checkStage(_ control: String? = nil) throws {
             guard let hero = frame(window, "agent-hero") else { throw Problem("找不到精灵") }
             let page = window.frame.width - Theme.sidebarWidth
+            let gap: CGFloat = page < 820 ? 20 : 28
+            let width: CGFloat = page < 820 ? 448 : 480
+            let expectedX = Theme.sidebarWidth + (page - gap - width) / 2
             let expectedY = Theme.headerHeight + (window.frame.height - Theme.headerHeight) * 0.46
             try require(hero.size == CGSize(width: 252, height: 252) && abs(hero.midY - expectedY) < 1,
                         "精灵尺寸或垂直基线发生变化")
-            guard let control else {
-                try require(abs(hero.midX - Theme.sidebarWidth - page / 2) < 1, "待机精灵没有居中")
-                return
-            }
+            try require(hero.midX == expectedX && hero.minX >= Theme.sidebarWidth,
+                        "精灵偏离左锚点 \(expectedX)，实际为 \(hero.midX)")
+            guard let control else { return }
             guard let panel = frame(window, control) else { throw Problem("找不到精灵右侧面板") }
             let pulse = control == "agent-listening"
-            let gap: CGFloat = page < 820 ? 20 : 28
-            let width: CGFloat = pulse ? 162 : page < 820 ? 448 : 480
-            try require(abs(panel.minX - hero.midX - 120 - gap) < 1 && panel.width == width &&
-                        abs(panel.minY - hero.midY + (pulse ? 22 : 96)) < 1 && panel.maxX <= window.frame.width,
-                        "精灵右侧的波形或输入框偏离锚点")
+            let idle = control == "agent-idle-card"
+            let y = idle || pulse ? panel.midY : panel.minY + 96
+            try require(panel.minX == expectedX + 120 + gap && panel.width == (pulse ? 162 : width) &&
+                        abs(y - hero.midY) < 1 && !hero.intersects(panel) && panel.maxX <= window.frame.width &&
+                        panel.minY >= Theme.headerHeight && panel.maxY <= window.frame.height,
+                        "\(control) 偏离锚点或超出窗口 \(panel)")
+            if !idle { try require(frame(window, "agent-idle-card") == nil, "待机卡片遮挡了对话") }
         }
         try await shot("home")
-        try checkStage()
+        try checkStage("agent-idle-card")
         try await click(window, "agent-scope")
         try require(agent.routing.presented, "未打开路由范围")
         try await shot("scope")
@@ -123,6 +127,7 @@ extension Capture {
                     "路由范围没有居中覆盖精灵")
         try await click(window, x: Theme.sidebarWidth + 28, y: 120)
         try require(!agent.routing.presented, "点击弹窗外部未关闭路由范围")
+        try checkStage("agent-idle-card")
         window.setContentSize(DashboardWindow.standard)
         try await settle(window)
         try await click(window, "agent-hero")
@@ -131,6 +136,10 @@ extension Capture {
         agent.rms = 0.71
         try await shot("listening")
         try checkStage("agent-listening")
+        window.setContentSize(DashboardWindow.compact)
+        try await settle(window)
+        try checkStage("agent-listening")
+        window.setContentSize(DashboardWindow.standard)
         Scenes.composed(agent)
         try await shot("commander")
         try checkStage("agent-route")
@@ -146,6 +155,7 @@ extension Capture {
         ]
         agent.attachments = files
         try await shot("confirm")
+        try checkStage("agent-route")
         try await click(window, "agent-route")
         try require(agent.expanded, "主窗没有展开候选")
         agent.highlighted = 1
@@ -162,11 +172,18 @@ extension Capture {
         agent.flight.start = Date()
         agent.poster = 0.22
         try await shot("dispatch")
+        try checkStage()
         agent.poster = 0.42
         try await shot("flight")
+        window.setContentSize(DashboardWindow.compact)
+        try await settle(window)
+        try checkStage()
         agent.flight.start = nil
         agent.reset()
         agent.poster = 3.8
+        try await settle(window)
+        try checkStage("agent-idle-card")
+        window.setContentSize(DashboardWindow.standard)
         var dispatch = WorkUpdate()
         dispatch.title = "调整每日简报卡片间距"
         dispatch.client = .antigravity
@@ -177,6 +194,7 @@ extension Capture {
         agent.flight.landing = true
         agent.flight.arrived = true
         try await shot("delivered")
+        try checkStage("agent-idle-card")
         agent.flight.clear()
 
         agent.floating = true

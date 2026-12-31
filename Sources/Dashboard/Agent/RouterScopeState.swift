@@ -7,7 +7,7 @@ import WorkbenchCore
     let profile: URL?
     private let summarizer: RoomSummarizer?
     @ObservationIgnored private var sync: Task<Void, Never>?
-    @ObservationIgnored private var revision = 0
+    private(set) var revision = 0
     var overview = RouterOverview()
     private(set) var agents = [AgentProfile]()
     private(set) var summaryProvider: RuntimeProvider?

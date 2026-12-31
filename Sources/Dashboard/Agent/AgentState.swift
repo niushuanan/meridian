@@ -56,7 +56,8 @@ import WorkbenchCore
     var selectedPresetID: String?
     var presetMenuOpen = false
     var presetIssue = ""
-    var selected = 0
+    // A missing pinned conversation leaves no default until the user picks a replacement.
+    var selected: Int? = 0
     var highlighted: Int?
     var expanded = false
     var editing = false
@@ -73,7 +74,10 @@ import WorkbenchCore
     var retry = false
     var fading = false
     var poster: Double?
-    var target: RouterCandidate? { candidates.indices.contains(selected) ? candidates[selected] : nil }
+    var target: RouterCandidate? {
+        guard let selected, candidates.indices.contains(selected) else { return nil }
+        return candidates[selected]
+    }
     var availablePresets: [RouterPreset] {
         presets.filter { $0.matches(target) || (locating != nil && $0.id == selectedPresetID) }
     }
@@ -147,7 +151,7 @@ import WorkbenchCore
         showHud(paused: true)
     }
 
-    func manual(focus: Bool = true) {
+    func manual(focus: Bool = true, preferred: RouterCandidate? = nil) {
         guard !locked else { return }
         flight.clear()
         if stage == .listening || promptBusy {
@@ -161,7 +165,13 @@ import WorkbenchCore
         pose = .readyToConfirm
         focusRequested = focus && panel?.acceptsKeys != false
         if focusRequested { panel?.makeKey() }
-        if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
+        if let preferred {
+            // Keep the clicked conversation selected even if typing starts before the new snapshot arrives.
+            candidates = [preferred]
+            selected = 0
+            pinned = true
+            refreshCandidates()
+        } else if candidates.isEmpty && locating == nil { locate(prompt, .snapshot) }
         else if locating == nil { routeBusy = false }
     }
 

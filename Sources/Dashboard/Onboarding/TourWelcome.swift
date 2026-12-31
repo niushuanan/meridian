@@ -13,7 +13,7 @@ struct TourWelcome: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .scrollTargetFrame("tour-art")
             Text("让不同的 AI 一起完成一件事").ui(26, .semibold).padding(.top, 20)
-            Text("用示范数据走一遍派发、跟进和验收，不会改动本机数据。")
+            Text("把任务交给不同的 AI，在一处跟进进度与验收。")
                 .ui(14, .regular, Theme.ink2).padding(.top, 10)
             if !tour.failure.isEmpty { Text(tour.failure).ui(13, .medium, Theme.failed) }
             ActionButton("开始导览", kind: .primary, height: 36, radius: 9, action: tour.next)

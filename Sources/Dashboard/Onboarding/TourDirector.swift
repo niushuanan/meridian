@@ -81,7 +81,7 @@ struct TourDirector {
                 .init(0, .opening, nil, "在系统设置里统一选择引擎和协作方式。"),
                 .init(1.15, .harness, .harness, "选择 DeepSeek Harness，查看默认启动命令。"),
                 .init(2.85, .advanced, .overrides, "问答、路由、口述和摘要也能分别指定引擎。"),
-                .init(5, .stages, .stages, "全局交付阶段在这里改，路由和监控回到各自页面调整。")
+                .init(5, .stages, .stages, "全局交付阶段在这里调整。")
             ]
         }
     }

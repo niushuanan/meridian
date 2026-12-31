@@ -27,17 +27,20 @@ struct TourDirectorDock: View {
                 Text(String(format: "%02d / %02d", current + 1, stations.count))
                     .ui(12, .medium, Theme.control).monospacedDigit()
                 Text(demo.model.title(for: demo.target.page)).ui(14, .semibold).lineLimit(1)
-                if demo.reduced {
-                    Text("静态演示").ui(12, .regular, Theme.control)
-                } else {
+                if !demo.reduced {
                     Button { demo.togglePause() } label: {
-                        Text(demo.paused ? "继续播放" : "实景演示中").ui(12, .regular, Theme.control)
-                            .frame(height: 24).contentShape(Rectangle())
-                    }.controlID("tour-pause").help("空格键暂停或继续")
+                        Image(systemName: demo.paused ? "play.fill" : "pause.fill")
+                            .ui(12, .regular, Theme.control)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                    }
+                    .controlID("tour-pause")
+                    .accessibilityLabel(demo.paused ? "继续" : "暂停")
+                    .help("空格键暂停或继续")
                 }
                 Spacer(minLength: 4)
                 if !demo.reduced {
-                    ActionButton("重播", height: 26) { tour.visit(current) }.controlID("tour-replay")
+                    ActionButton("重播", icon: "arrow.counterclockwise", height: 26) { tour.visit(current) }
+                        .controlID("tour-replay")
                 }
                 ActionButton("上一步", height: 26, action: tour.back).controlID("tour-back")
                 ActionButton("跳过", height: 26) { tour.dismiss() }.controlID("tour-skip")

@@ -65,7 +65,7 @@ struct SidebarFooter: View {
             if infoOpen {
                 SelectAnchor(width: 190, close: { infoOpen = false }) {
                     VStack(spacing: 0) {
-                        SidebarInfoAction(title: "重播新手指引") {
+                        SidebarInfoAction(title: "重新开始导览") {
                             infoOpen = false
                             model.startOnboarding(replay: true)
                         }.controlID("sidebar-tour-start")

@@ -8,12 +8,40 @@ extension InterfaceChecks {
         let model = Scenes.make()
         model.navigate(.agent)
         let state = model.agent
+        state.routing.overview = Scenes.sampleScope()
         let controller = DashboardWindow(model)
         let window = controller.window
         controller.show(activate: false)
         window.makeKey()
         Capture.isolatePointer(in: window)
         defer { window.close() }
+        model.setWindowVisible(true)
+        try await Capture.settle(window)
+        let home = Capture.frame(window, "agent-hero")
+        try require(home != nil && Capture.frame(window, "agent-idle-item-0") != nil, "没有显示待机首张卡片")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            if CommandLine.arguments.contains("--chrome"), let root = window.contentView?.superview {
+                let film = try NativeFilm(work, "agent-idle-carousel", frames: 72)
+                let clock = ContinuousClock(), start = clock.now
+                for frame in 0..<72 {
+                    try await clock.sleep(until: start + .milliseconds(frame * 50))
+                    try autoreleasepool { film.add(try NativeFilm.image(root, scale: 1), delay: 0.05) }
+                }
+                try film.finish()
+            }
+            try await waitForControl(window, "agent-idle-item-1", timeout: .seconds(4)) {
+                Capture.frame(window, "agent-idle-item-0") == nil
+            }
+            model.navigate(.token)
+            try await Task.sleep(for: .seconds(3))
+            model.navigate(.agent)
+            try await Capture.settle(window)
+            try require(Capture.frame(window, "agent-idle-item-1") != nil, "切走页面后待机卡片仍在轮播")
+        }
+        try await Capture.click(window, "agent-idle-card")
+        try require(state.stage == .composing && state.prompt.isEmpty && window.firstResponder === state.editor &&
+                    state.editor != nil && Capture.frame(window, "agent-hero") == home, "点击待机卡片没有原地聚焦空草稿")
+        state.reset()
         try await Capture.settle(window)
         func press(_ value: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) {
             let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
@@ -38,7 +66,7 @@ extension InterfaceChecks {
 
         press("b", 11)
         try await Capture.settle(window)
-        try require(state.prompt == "b" && state.stage == .composing && !state.floating,
+        try require(state.prompt == "b" && state.stage == .composing && !state.floating && Capture.frame(window, "agent-hero") == home,
                     "Typing on the idle page did not open the draft directly")
         state.reset()
         try await Capture.settle(window)
@@ -107,6 +135,7 @@ extension InterfaceChecks {
         try await testCommandIsolation(work)
         try await testDraftRouting(work)
         try await testScopeEditing()
+        try await testIdleFeed(work)
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 

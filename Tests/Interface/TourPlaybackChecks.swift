@@ -52,11 +52,17 @@ extension OnboardingChecks {
         try require(collapsed.height == 82 && collapsed.width == 580 && abs(center - collapsed.midX) < 1 &&
                     collapsed.maxY <= root.bounds.height, "演示字幕栏位置错误 \(collapsed)")
         if !demo.reduced {
+            let pause = try frame("tour-pause")
+            try require(try pause.size == CGSize(width: 24, height: 24) && collapsed.contains(pause) &&
+                        collapsed.contains(frame("tour-replay")), "暂停图标或重播按钮偏离底栏")
             let before = try frame("tour-cursor")
             try await Capture.settle(window)
             try require(try frame("tour-cursor") != before, "播放时鼠标没有移动")
             try await Capture.click(window, "tour-pause")
-            try require(demo.paused, "暂停未生效")
+            try require(try demo.paused && frame("tour-pause") == pause, "暂停后播放图标移位")
+            let stopped = demo.elapsed
+            try await Capture.click(window, "tour-pause")
+            try require(demo.playing && demo.elapsed > stopped, "点击播放图标没有继续导览")
         }
         window.setContentSize(Capture.wide)
         try await Capture.settle(window)
@@ -66,7 +72,8 @@ extension OnboardingChecks {
         try await advance(1.55, "scope")
         try require(try frame("agent-hero") == hero && model.agent.routing.presented, "路由浮层挤动了精灵")
         try await advance(3.45, "listen")
-        try require(model.agent.stage == .listening && model.agent.capture == nil, "演示开启真实录音")
+        try require(try model.agent.stage == .listening && model.agent.capture == nil && frame("agent-hero") == hero,
+                    "导览聆听时移动了精灵或开启了真实录音")
         try await advance(5.4, "agent")
         let send = try frame("agent-send")
         try require(model.agent.canSend && model.agent.target?.client == .antigravity && model.agent.prompt.contains("高危"),
@@ -125,6 +132,7 @@ extension OnboardingChecks {
         try await checkBindings(window, resizeTo: Capture.wide)
         try await advance(6, "settings-stages")
         try require(try frame("settings-step-3").minY < 110, "阶段锚点未定位")
+        try require(demo.beat.subtitle == "全局交付阶段在这里调整。", "交付阶段字幕错误")
         try await Capture.click(window, "tour-replay")
         try require(demo.elapsed < 2 && tour.target == .settings, "重播没有从当前一幕开头播放")
         try await checkLoop(tour, demo, window, work, unchanged: unchanged)
@@ -172,8 +180,8 @@ extension OnboardingChecks {
         for (index, scene) in tour.stations.enumerated() {
             tour.visit(index)
             try await Capture.settle(window)
-            try require(demo.elapsed == demo.director.still && Capture.frame(window, "tour-cursor") == nil,
-                        "减少动态效果仍在播放")
+            try require(demo.elapsed == demo.director.still && Capture.frame(window, "tour-cursor") == nil &&
+                        Capture.frame(window, "tour-pause") == nil, "减少动态效果仍在播放或显示暂停按钮")
             if scene == .token { try topSix() }
             if scene == .settings {
                 try await checkBindings(window)
