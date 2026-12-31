@@ -55,6 +55,29 @@ import SwiftUI
                 try require(try preview.contains(frame("tour-outside-" + outside.name)), "收官页没有显示当前外轨")
             }
         }
+        func checkPanel(_ name: String, workflow: WorkflowConfig? = nil) async throws {
+            for (size, suffix) in [(DashboardWindow.compact, "-compact"), (Capture.wide, "-wide"), (DashboardWindow.standard, "")] {
+                window.setContentSize(size)
+                try await Capture.settle(window)
+                let panel = try frame(workflow == nil ? "tour-welcome" : "tour-finale")
+                let title = try frame("tour-headline"), hundred = try frame("tour-mark-×100")
+                try require(root.bounds.contains(panel) && panel.contains(title) && abs(title.midX - panel.midX) < 1,
+                            "导览标题偏移或面板越界 \(name)\(suffix)")
+                if let workflow {
+                    try require(try title.contains(hundred) && title.maxY < frame("tour-workflow").minY &&
+                                panel.contains(frame("tour-copy")) && panel.contains(frame("tour-enter")), "收官页标题或入口越界")
+                    try checkWorkflow(workflow, finale: true)
+                } else {
+                    let ten = try frame("tour-mark-×10"), value = try frame("tour-value")
+                    try require(try frame("tour-art").maxY < title.minY && title.contains(frame("tour-mark-MAX")) &&
+                                title.maxY < hundred.minY && ten.maxX < hundred.minX && hundred.height > ten.height &&
+                                max(ten.maxY, hundred.maxY) < value.minY && value.height < 52 &&
+                                value.maxY < frame("tour-start").minY && panel.contains(frame("tour-skip")),
+                                "欢迎页字标、说明或按钮挤在一起")
+                }
+                try snap(name + suffix)
+            }
+        }
         func event(_ key: String, _ code: UInt16 = 0, command: Bool = false) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -89,7 +112,7 @@ import SwiftUI
         try unchanged()
         weak var welcomeArt = Capture.target(window, "tour-art")
         try require(welcomeArt != nil, "欢迎图未挂载")
-        try snap("welcome")
+        try await checkPanel("welcome")
         for name in ["1", "2", "3", "4", "5", "6", "k", "\\", ","] {
             NSApp.sendEvent(event(name, command: true))
         }
@@ -108,11 +131,10 @@ import SwiftUI
         let initial = model.config.value.workflow
         try require(initial == WorkflowConfig() && Capture.frame(window, "settings-stage-check") == nil &&
                     Capture.frame(window, "tour-outside-外轨") == nil, "新用户收官页沿用了演示流程")
-        try checkWorkflow(initial, finale: true)
+        try await checkPanel("finale", workflow: initial)
         let settings = try frame("tour-settings"), enter = try frame("tour-enter")
         try require(settings.midY == enter.midY && settings.height == enter.height && settings.maxX < enter.minX,
                     "收官页两个入口没有对齐")
-        try snap("finale")
         try await click("tour-copy")
         let text = model.config.clipboard.string(forType: .string) ?? ""
         try require(text.contains("meridian config apply") && text.contains("meridian skill install"), "收官复制失败")
@@ -196,8 +218,7 @@ import SwiftUI
         model.startOnboarding(replay: true)
         for _ in 0...tour.stations.count { tour.next() }
         try await Capture.settle(window)
-        try checkWorkflow(.v8, finale: true)
-        try snap("finale-v8")
+        try await checkPanel("finale-v8", workflow: .v8)
         try await click("settings-expand")
         try checkWorkflow(.v8, finale: false)
         try snap("workflow-v8")
@@ -239,21 +260,38 @@ import SwiftUI
     }
 
     private static func stillArt() async throws {
-        let view = NSHostingView(rootView: TourWelcomeArt(reducedMotion: true))
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 540, height: 236),
+        let view = NSHostingView(rootView: TourWelcomeArt(reducedMotion: true).frame(width: 542))
+        let window = NSWindow(contentRect: .init(origin: .zero, size: view.fittingSize),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         window.orderBack(nil)
         defer { window.close() }
         Capture.isolatePointer(in: window)
-        func pixels() throws -> Data {
-            let image = try Capture.raster(view)
-            return Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
+        func pixels(_ image: NSBitmapImageRep) -> Data {
+            Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
         }
         try await Capture.settle(window)
-        let a = try pixels()
+        let still = try Capture.raster(view)
+        let a = pixels(still)
         try await Capture.settle(window)
-        try require(try a.contains(where: { $0 != 0 }) && pixels() == a, "减少动态效果时没有使用静帧")
+        try require(try a.contains(where: { $0 != 0 }) && pixels(Capture.raster(view)) == a, "减少动态效果时没有使用静帧")
+
+        view.rootView = TourWelcomeArt(reducedMotion: false).frame(width: 542)
+        try await Capture.settle(window)
+        let live = try Capture.raster(view)
+        for label in ["MAX", "×10", "×100"] {
+            guard let frame = Capture.frame(window, "tour-mark-" + label) else { throw Problem("缺少手绘字标 \(label)") }
+            let area = frame.applying(CGAffineTransform(scaleX: 2, y: 2)).integral
+            guard let fixed = still.cgImage?.cropping(to: area), let normal = live.cgImage?.cropping(to: area) else {
+                throw Problem("未能截取手绘字标 \(label)")
+            }
+            let ink = try BrandChecks.pixels(fixed)
+            func colored(_ p: BrandChecks.Pixel) -> Bool { Int(p.b) - Int(p.r) > 45 }
+            try require(try ink == BrandChecks.pixels(normal) && ink.contains(where: colored), "字标为空或随动效变化 \(label)")
+            try require(!ink.prefix(fixed.width).contains(where: colored) && !ink.suffix(fixed.width).contains(where: colored),
+                        "字标笔锋触及画布上下边缘 \(label)")
+        }
+        print("PASS Tour art · 2× lettering, clear brush edges and identical pixels with reduced motion")
     }
 }
