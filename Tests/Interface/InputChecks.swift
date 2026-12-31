@@ -105,10 +105,13 @@ extension InterfaceChecks {
         try require(Capture.frame(window, "heat-lock") == nil, "Heatmap second click did not release the day")
         print("PASS Chart scrub · seven native drags including forecast and heatmap")
         try await click("日榜 / 周榜 / 月榜")
-        model.token.position.scrollTo(id: "ranking", anchor: .top)
+        // With both toolbars visible the first page is taller than the viewport.
+        model.token.position.scrollTo(id: "ranking", anchor: .bottom)
         try await Capture.settle(window)
         try await click("下一页")
         try require(model.token.ranking?.rows.first?.rank == 11, "Ranking pagination")
+        model.token.position.scrollTo(id: "ranking", anchor: .top)
+        try await Capture.settle(window)
         try await click("rank-11")
         try require(model.token.ranking?.selected?.rank == 11 && model.token.ranking?.selectedDays.count == 1,
                     "Ranking drill-down did not follow the selected day")

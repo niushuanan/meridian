@@ -1,7 +1,7 @@
 import Foundation
 
-final class DirectSession: NSObject, URLSessionTaskDelegate, Sendable {
-    static func make(configuration: URLSessionConfiguration = .ephemeral) -> URLSession {
+package final class DirectSession: NSObject, URLSessionTaskDelegate, Sendable {
+    package static func make(configuration: URLSessionConfiguration = .ephemeral) -> URLSession {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
@@ -10,17 +10,15 @@ final class DirectSession: NSObject, URLSessionTaskDelegate, Sendable {
         return URLSession(configuration: configuration, delegate: DirectSession(), delegateQueue: nil)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask,
+    package func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
 package typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
-package func directRequest(_ request: URLRequest, resourceTimeout: TimeInterval? = nil) async throws -> (Data, Int) {
-    let configuration = URLSessionConfiguration.ephemeral
-    if let resourceTimeout { configuration.timeoutIntervalForResource = resourceTimeout }
-    let session = DirectSession.make(configuration: configuration)
+package func directRequest(_ request: URLRequest) async throws -> (Data, Int) {
+    let session = DirectSession.make()
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: request)
     return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)

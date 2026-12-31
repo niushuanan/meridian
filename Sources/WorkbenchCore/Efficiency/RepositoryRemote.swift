@@ -19,7 +19,7 @@ package struct RepositoryRemote: Codable, Equatable, Sendable {
 
         if entry.ciAdapter != .auto { adapter = entry.ciAdapter }
         else if apiHost == "github.com" || domain.hasPrefix("github.") { adapter = .github }
-        else if domain == "codeup.aliyun.com" || domain.hasSuffix(".codeup.aliyun.com") { adapter = .codeup }
+        else if Self.isCodeupHost(domain) { adapter = .codeup }
         else if domain.split(separator: ".").contains("gitlab") { adapter = .gitlab }
         else { adapter = .none }
 
@@ -32,6 +32,10 @@ package struct RepositoryRemote: Codable, Equatable, Sendable {
             }
         } else { organization = "" }
         project = parts.joined(separator: "/")
+    }
+
+    static func isCodeupHost(_ domain: String) -> Bool {
+        domain == "codeup.aliyun.com" || domain.hasSuffix(".codeup.aliyun.com")
     }
 
     var encodedPath: String {

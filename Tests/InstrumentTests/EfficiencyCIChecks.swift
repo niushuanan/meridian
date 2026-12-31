@@ -95,7 +95,7 @@ extension Core {
         equal(branch?.attempts.compactMap(\.attempt), [1, 2])
         equal(try EfficiencyCache(root: root).read().first?.ci.runs.filter { $0.runID == 9 }.compactMap(\.attempt), [1, 2])
         checkGitHubBatches(now)
-        checkObservedRetries(now)
+        try checkObservedRetries(now)
         equal(stats.failures.map(\.name), ["lint", "typecheck"])
         equal(CIResults(all, range: (today - 1)...today).firstPassed, 0)
         func calls() throws -> Int {
@@ -116,13 +116,7 @@ extension Core {
         equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
         try await checkRollingHistory(root: root, reader: reader, config: config, now: now)
         try await checkInterruptedSync(root)
-        let passed: CIRemoteReader.Row = ["taskName": "check", "state": "PASS", "createdAt": now.ISO8601Format()]
-        let pending: CIRemoteReader.Row = ["state": "RUNNING"]
-        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [passed, pending]]) == nil, true)
-        let retired: CIRemoteReader.Row = ["state": "FAIL", "invalid": true]
-        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: ["checkList": [retired, passed]])?.passed, true)
-        let waiting: CIRemoteReader.Row = ["checkList": [passed], "commitStatuses": [["state": "pending"]]]
-        equal(CIRemoteReader.codeupRun(1, branch: "desk", result: waiting) == nil, true)
+        try checkCodeup(now)
         var history = CIPage(runs: (0...100).map { index in
             CIRun(date: now.addingTimeInterval(Double(index - 100)), change: index % 100, branch: "work", passed: index > 0)
         })
@@ -134,7 +128,7 @@ extension Core {
         print("PASS Efficiency CI · enterprise host, parallel checks, late retries, incomplete gates, cooldown and offline cache")
     }
 
-    private func checkObservedRetries(_ now: Date) {
+    private func checkObservedRetries(_ now: Date) throws {
         let start = now.addingTimeInterval(-86400)
         func verify(_ adapter: CIAdapter, first: CIRun, retry: ([CIRun]) -> CIRun) {
             var history = CIHistory(runs: [first])
@@ -155,11 +149,12 @@ extension Core {
         row["status"] = "success"
         verify(.gitlab, first: failed) { CIRemoteReader.pipeline(row, known: $0)! }
 
-        func gate(_ state: String, at date: Date) -> CIRun {
-            let status = ["context": "build", "state": state, "createdAt": date.ISO8601Format()]
-            return CIRemoteReader.codeupRun(7, branch: "ui", result: ["commitStatuses": [status]], version: 1)!
+        let gates = try [start, now].enumerated().map { index, time in
+            let outcome = index == 0 ? "failed" : "success"
+            let response = #"{"commitStatuses":[{"context":"build","state":"\#(outcome)","createdAt":"\#(time.ISO8601Format())"}]}"#
+            return try CodeupChecks.read(Data(response.utf8)).run(7, branch: "ui", version: 1)!
         }
-        verify(.codeup, first: gate("failed", at: start)) { _ in gate("success", at: now) }
+        verify(.codeup, first: gates[0]) { _ in gates[1] }
     }
 
     private func checkGitHubBatches(_ now: Date) {

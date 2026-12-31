@@ -1,18 +1,29 @@
 import Foundation
 import Instrument
-import Security
-import LocalAuthentication
 
 extension CIRemoteReader {
     // The CLI and Keychain use the same four read-only Codeup resources.
     func codeup() async throws -> CIPage {
         let token = service.isEmpty ? nil : try codeupCredential()
+        // Reuse one ephemeral connection for all requests to this repository. The whole sync
+        // shares the same deadline, including Keychain access and the last response body.
+        let session = token.map { _ in DirectSession.make() }
+        let deadline = session.map { client in
+            Task {
+                try await Task.sleep(for: .seconds(command.remaining))
+                client.invalidateAndCancel()
+            }
+        }
+        defer {
+            deadline?.cancel()
+            session?.invalidateAndCancel()
+        }
         let org = remote.organization
         let fullPath = org + "%2F" + remote.encodedPath
         func request(_ operation: String, _ path: String, _ arguments: [String],
                      query: [String: String] = [:]) async throws -> Data {
             try Task.checkCancellation()
-            guard let token else {
+            guard let token, let session else {
                 return try command.output(["devops", "codeup-" + operation, "--organization-id", org] + arguments)
             }
             guard command.remaining > 0 else { throw Problem("云效读取超时，请稍后重试。") }
@@ -24,7 +35,8 @@ extension CIRemoteReader {
             guard let url = parts.url else { throw Problem("请检查云效组织和仓库路径。") }
             var call = URLRequest(url: url, timeoutInterval: command.remaining)
             call.setValue(token, forHTTPHeaderField: "x-yunxiao-token")
-            let (bytes, status) = try await directRequest(call, resourceTimeout: command.remaining)
+            let (bytes, response) = try await session.data(for: call)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else { throw Problem("云效读取失败（\(status)），请检查仓库路径和只读权限。") }
             return bytes
         }
@@ -60,12 +72,9 @@ extension CIRemoteReader {
                     guard !key.isEmpty else { throw Problem("云效缺少合并请求版本号。") }
                     let checks = try await request("list-change-request-ci-check-list", path + "/ciCheckList",
                                                    args + ["--patch-set-biz-id", key], query: ["patchSetBizId": key])
-                    guard let result = Self.codeupObject(checks),
-                          result["checkList"] != nil || result["commitStatuses"] != nil || result["checkStatInfo"] != nil else {
-                        throw Problem("未读到云效门禁列表，请检查合并请求权限。")
-                    }
-                    if let run = Self.codeupRun(number, branch: change.text("sourceBranch"), result: result,
-                                                created: created, version: version.number("versionNo")) {
+                    let result = try CodeupChecks.read(checks)
+                    if let run = result.run(number, branch: change.text("sourceBranch"),
+                                            created: created, version: version.number("versionNo")) {
                         attempts.append(run)
                     }
                 }
@@ -83,41 +92,5 @@ extension CIRemoteReader {
     private static func codeupObject(_ data: Data) -> Row? {
         guard let row = object(data) else { return nil }
         return row["data"] as? Row ?? row
-    }
-
-    // Aggregate the gates observed together. A green gate cannot mask a failed or pending sibling.
-    static func codeupRun(_ change: Int, branch: String, result: Row, created: Date? = nil, version: Int? = nil) -> CIRun? {
-        let checks = (result["checkList"] as? [Row] ?? []).filter { ($0["invalid"] as? Bool) != true }
-        let statuses = result["commitStatuses"] as? [Row] ?? []
-        let counts = result["checkStatInfo"] as? Row ?? [:]
-        func count(_ key: String) -> Int { counts.number(key) ?? 0 }
-        guard result.text("status") != "RUNNING", count("runningCount") + count("inProgressCount") == 0,
-              checks.allSatisfy({ ["PASS", "FAIL"].contains($0.text("state")) }),
-              statuses.allSatisfy({ ["success", "failed"].contains($0.text("state")) }) else { return nil }
-        let gates = checks + statuses
-        let errors = count("failureCount") + count("errorCount")
-        guard !gates.isEmpty || count("successCount") + errors > 0,
-              let time = gates.compactMap({ date($0.text("createdAt")) }).min() ?? created else { return nil }
-        let failed = checks.filter { $0.text("state") == "FAIL" }.map { $0.text("taskName") }
-            + statuses.filter { $0.text("state") == "failed" }.map { $0.text("context") }
-        let passed = failed.isEmpty && errors == 0 && result.text("status") != "FAIL"
-        let names = Dictionary(grouping: failed.filter { !$0.isEmpty }, by: { $0 }).keys.sorted()
-        return CIRun(date: time, change: change, branch: branch, passed: passed, failed: names, attempt: version)
-    }
-
-    private func codeupCredential() throws -> String {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        let query: [String: Any] = [
-            kSecUseAuthenticationContext as String: context,
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-              let token = String(data: data, encoding: .utf8), !token.isEmpty else {
-            throw Problem("无法读取云效凭据，请检查钥匙串服务名和访问权限。")
-        }
-        return token
     }
 }
