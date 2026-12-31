@@ -5,7 +5,6 @@ import WorkbenchCore
 
 struct SettingsRuntimeSection: View {
     let config: ConfigState
-    @Environment(\.tourShowcase) private var demo
     @State private var editing: RuntimeProvider?
     @State private var command = ""
     @State private var testing = false
@@ -28,15 +27,17 @@ struct SettingsRuntimeSection: View {
     }
 
     var body: some View {
-        VStack(spacing: demo == nil ? 16 : 8) {
-            RuntimeBranchDiagram(logo: editing.flatMap { BrandLogos.resolve($0.id) },
-                                 engine: editing?.name ?? "选择引擎", agentName: config.value.agentDisplayName ?? Page.agent.title)
-                .padding(.vertical, 14).frame(maxWidth: .infinity).insetWell(radius: 12).id("runtime-overview")
+        VStack(spacing: 16) {
+            if let editing {
+                RuntimeBranchDiagram(logo: BrandLogos.resolve(editing.id), engine: editing.name,
+                                     agentName: config.value.agentDisplayName ?? Page.agent.title)
+                    .padding(.vertical, 14).frame(maxWidth: .infinity).insetWell(radius: 12)
+            }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 8) {
                 ForEach(providers) { provider in
                     choice(provider)
                 }
-            }.id("runtime-choices")
+            }
             if let provider = editing {
                 // AppKit reads the outgoing field once more when a reset removes its provider.
                 editor(Binding(get: { editing ?? provider }, set: { editing = $0 }))
@@ -48,12 +49,6 @@ struct SettingsRuntimeSection: View {
         }
         .onChange(of: runtime.defaultProvider, initial: true) { selectDefault() }
         .onChange(of: runtime.providers) { selectDefault() }
-        .onChange(of: demo?.engine, initial: true) { _, id in
-            if let id, let provider = providers.first(where: { $0.id == id }) { select(provider) }
-        }
-        .onChange(of: demo?.expanded, initial: true) { _, expanded in
-            if let expanded { overridesOpen = expanded }
-        }
         .onChange(of: editing) { result = ""; testing = false }
         .onChange(of: command) { result = ""; testing = false }
     }
@@ -86,7 +81,6 @@ struct SettingsRuntimeSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled()
-        .tourCue(provider.id == "dsh" ? .harness : nil)
         .controlID("runtime-\(provider.id)").accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
@@ -208,7 +202,7 @@ struct SettingsRuntimeSection: View {
         return VStack(alignment: .leading, spacing: 8) {
             FoldHeader(title: "分场景引擎", expanded: overridesOpen, fullWidth: true) {
                 overridesOpen.toggle()
-            }.controlID("runtime-overrides").tourCue(.overrides)
+            }.controlID("runtime-overrides")
             SectionFold(expanded: overridesOpen) {
                 VStack(spacing: 4) {
                     ForEach(scenes, id: \.title) { scene in

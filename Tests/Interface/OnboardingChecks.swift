@@ -13,7 +13,7 @@ import SwiftUI
             prefs.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: profile)
         }
-        try store.initialize()
+        try store.update { $0.agentDisplayName = "Mr.Zhuang" }
         prefs.set(true, forKey: "sidebarCollapsed")
         let ledger = BoardLedger(root: store.root)
         try ledger.setMeta("welcomeSeenDay", value: "2026-12-24")
@@ -86,15 +86,17 @@ import SwiftUI
         try unchanged()
         try await click("tour-start")
         try require(welcomeArt == nil, "离开欢迎页后动效视图仍驻留")
-        try require(tour.failure.isEmpty, "演示工作台未能启动 \(tour.failure)")
-        weak var session = tour.showcase
-        weak var demoWorkspace = session?.model
+        try require(tour.showcase?.agentName == "Mr.Zhuang", "导览没有沿用精灵名称")
+        weak var demoWorkspace = tour.showcase
         try await checkPlayback(tour, window, work, unchanged: unchanged)
         try await Capture.settle(window)
-        try require(session == nil && demoWorkspace == nil, "演示工作台或播放任务未释放")
+        try require(demoWorkspace == nil, "演示工作台未释放")
         try unchanged()
         try require(tour.phase == .finale && tour.showcase == nil, "未进入收官页")
-        for id in ["plan", "code", "review", "delivered"] { _ = try frame("settings-stage-" + id) }
+        for stage in WorkflowConfig.v8.stages {
+            try require(try frame("tour-workflow").contains(frame("settings-stage-" + stage.id)), "收官预览越界 \(stage.name)")
+            try require(Capture.frame(window, "preview-\(stage.id)-\(stage.progress)") == nil, "收官页仍显示阶段进度")
+        }
         let settings = try frame("tour-settings"), enter = try frame("tour-enter")
         try require(settings.midY == enter.midY && settings.height == enter.height && settings.maxX < enter.minX,
                     "收官页两个入口没有对齐")
@@ -131,9 +133,15 @@ import SwiftUI
         try require(tour.target == .token, "右箭头没有进入 Token 观测台")
         try await key("\u{f702}", 123)
         try require(tour.target == .agent, "左箭头没有返回 Commander")
-        weak var replayWorkspace = tour.showcase?.model
-        try await click("tour-skip")
-        try require(replayWorkspace == nil, "中途退出没有释放演示工作台")
+        weak var replayWorkspace = tour.showcase
+        try await key("\u{1b}", 53)
+        try require(replayWorkspace == nil && !tour.active, "Esc 没有退出并释放演示工作台")
+        for action in ["tour-skip", "tour-close"] {
+            model.startOnboarding(replay: true)
+            try await key("\r", 36)
+            try await click(action)
+            try dismissed()
+        }
         for action in ["tour-skip", "tour-close", "escape"] {
             model.config.save { $0.onboardingDismissed = false }
             model.startOnboarding(replay: false)
@@ -152,7 +160,7 @@ import SwiftUI
         tour.next()
         tour.next()
         try await Capture.settle(window)
-        try require(model.agent.stage == .listening && model.agent.prompt == "等待继续的真实任务" && model.page == .agent && tour.showcase?.model.page == .pipeline,
+        try require(model.agent.stage == .listening && model.agent.prompt == "等待继续的真实任务" && model.page == .agent && tour.showcase?.page == .pipeline,
                     "走读打断了录音或切换了真实页面")
         tour.dismiss()
         model.agent.stage = .idle
@@ -164,8 +172,20 @@ import SwiftUI
         for _ in 0...tour.stations.count { tour.next() }
         try await Capture.settle(window)
         try await click("settings-expand")
-        try require(try frame("settings-step-3").minY < 100 && !model.tourActive, "扩展环节未跳转至第三步")
+        try require(try frame("settings-step-3").minY < 100 && !model.tourActive, "调整阶段未定位到交付阶段")
+        model.startOnboarding(replay: true)
+        for _ in 0...tour.stations.count { tour.next() }
+        try await Capture.settle(window)
+        try await click("tour-settings")
+        try require(try frame("settings-step-1").minY < 100 && !model.tourActive, "配置全局引擎未定位到 AI 引擎")
         try await stillArt()
+        let isolated = Workspace(profile: nil, root: nil, autoOnboarding: true)
+        isolated.tour.next()
+        isolated.handle(Message(.voicePrepare))
+        isolated.handle(Message(.voiceStart))
+        try require(isolated.agent.stage == .idle && isolated.agent.panel == nil, "导览期间全局快捷键唤醒了录音面板")
+        isolated.tour.dismiss()
+        isolated.stop()
         try launchModes(profile.appending(path: "prior"))
         print("PASS Onboarding · five native scenes, data and input isolation, dismissal, replay, deep link, reduced motion")
     }

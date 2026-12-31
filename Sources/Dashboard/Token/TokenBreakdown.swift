@@ -6,7 +6,6 @@ struct TokenBreakdown: View {
     @Bindable var state: TokenState
     let report: AuditReport
     let compact: Bool
-    let rowHeight: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,14 +24,14 @@ struct TokenBreakdown: View {
                 } else if state.detailTab == 2 {
                     InsetSeg(items: ["日榜", "周榜", "月榜"], selected: $state.rankMode.choiceIndex, compact: true)
                 }
-            }.padding(.horizontal, 14).frame(height: rowHeight == nil ? 48 : 40).ruled()
+            }.padding(.horizontal, 14).frame(height: 48).ruled()
             switch state.detailTab {
             case 1: clients
             case 2: ranking
             case 3: ActivityMap(state: state).padding(16)
-            default: ModelTable(state: state, rowHeight: rowHeight)
+            default: ModelTable(state: state)
             }
-        }.surfaceCard(edge: rowHeight == nil ? Theme.line : .clear)
+        }.surfaceCard()
     }
 
     private var clients: some View {
@@ -43,7 +42,7 @@ struct TokenBreakdown: View {
                 AlignedBarRow(brand: BrandLogos.client(id), title: TokenState.clientName(id),
                               caption: "\(row.sum.calls.formatted()) 次 · 占比 " + Display.percent(fraction * 100),
                               fraction: fraction, quantity: state.count(row.sum.tokens),
-                              amount: Metric.cost.formatted(row.sum, fx: state.fx), height: rowHeight ?? 56)
+                              amount: Metric.cost.formatted(row.sum, fx: state.fx))
             }
             if report.clients.isEmpty { Notice(title: "所选范围暂无客户端用量") }
         }
@@ -114,7 +113,7 @@ struct TokenBreakdown: View {
                 AlignedBarRow(brand: BrandLogos.modelMark(model.name, vendor: model.vendor),
                               title: model.name, caption: "\(row.sum.calls.formatted()) 次 · " + model.vendor,
                               fraction: Double(row.sum.tokens) / Double(item.period.sum.tokens),
-                              quantity: state.count(row.sum.tokens), amount: Metric.cost.formatted(row.sum, fx: state.fx), height: rowHeight ?? 56)
+                              quantity: state.count(row.sum.tokens), amount: Metric.cost.formatted(row.sum, fx: state.fx))
             }
         }.background(Theme.inset)
     }

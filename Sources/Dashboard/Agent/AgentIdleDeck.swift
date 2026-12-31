@@ -3,7 +3,6 @@ import WorkbenchCore
 
 struct AgentIdleDeck: View {
     let model: Workspace
-    @Environment(\.tourShowcasing) private var demo
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var cache: (revision: Int, items: [AgentIdleFeed.Card])?
 
@@ -11,7 +10,7 @@ struct AgentIdleDeck: View {
         let state = model.agent
         if state.stage == .idle && !state.floating {
             let visible = model.agentPageVisible && !model.tourActive && !model.commands.visible && !state.routing.presented
-            let frozen = demo || state.poster != nil
+            let frozen = state.poster != nil
             let revision = state.routing.revision
             let request = visible && !frozen && state.profile != nil ? revision : nil
             let items = if let cache, !frozen, cache.revision == revision {

@@ -22,7 +22,7 @@ struct RouterScopePanel: View {
                     state.add(LocalDirectories.choose("添加目录", multiple: true))
                 }
                 .disabled(state.client == nil || (state.profile != nil && !state.loaded))
-                .controlID("scope-add").tourCue(.addFolder)
+                .controlID("scope-add")
             }
             let agents = state.agents
             if !agents.isEmpty {

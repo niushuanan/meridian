@@ -12,15 +12,14 @@ struct TourWelcome: View {
                                            startPoint: .top, endPoint: .bottom))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .scrollTargetFrame("tour-art")
-            Text("让不同的 AI 一起完成一件事").ui(26, .semibold).padding(.top, 20)
-            Text("把任务交给不同的 AI，在一处跟进进度与验收。")
+            Text("让多个 AI 一起把事做完").ui(26, .semibold).padding(.top, 20)
+            Text("开口派发任务、盯紧进度与用量，需要你拍板时再出面。")
                 .ui(14, .regular, Theme.ink2).padding(.top, 10)
-            if !tour.failure.isEmpty { Text(tour.failure).ui(13, .medium, Theme.failed) }
             ActionButton("开始导览", kind: .primary, height: 36, radius: 9, action: tour.next)
                 .controlID("tour-start").padding(.top, 26)
             ActionButton("跳过", height: 30) { tour.dismiss() }.controlID("tour-skip").padding(.top, 6)
         }
-        .padding(16).frame(width: 574).floatingPanel(radius: 20)
+        .padding(16).frame(width: 574).floatingPanel(radius: 18)
         .overlay(alignment: .topTrailing) { TourClose(tour: tour).padding(22) }
         .controlID("tour-welcome")
     }

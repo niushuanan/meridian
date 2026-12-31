@@ -93,6 +93,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
         didSet { if layout != oldValue { stageFocusID = filteredStageID } }
     }
     var stageFocusID: String?
+    @ObservationIgnored var fixedStageAnchor: UnitPoint?
     @ObservationIgnored var firstVisibleStageID: String?
     var query = ""
     var period = DigestWindow.supportedHours.count

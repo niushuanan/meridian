@@ -17,22 +17,7 @@ struct WorkspaceView: View {
         let covered = model.tourActive || finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
             || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil
         ZStack {
-            // Resize mounted hosts once. Only the sidebar slides over the new canvas.
-            WorkbenchPages(model: model)
-                .padding(.leading, model.sidebarCollapsed ? 0 : Theme.sidebarWidth)
-                .background(Theme.grouped)
-                .overlay(alignment: .topLeading) {
-                    ZStack(alignment: .topLeading) {
-                        if !model.sidebarCollapsed {
-                            Sidebar(model: model)
-                                .frame(width: Theme.sidebarWidth).background(Theme.grouped)
-                                .overlay(alignment: .trailing) { Hairline(axis: .vertical, color: Theme.line) }
-                                .transition(reduced ? .identity : .move(edge: .leading))
-                        }
-                        SidebarHeader(model: model)
-                    }
-                    .animation(reduced ? nil : .easeInOut(duration: 0.18), value: model.sidebarCollapsed)
-                }
+            WorkbenchCanvas(model: model)
                 .allowsHitTesting(!covered)
                 .accessibilityHidden(covered)
             if let preview {
@@ -68,6 +53,30 @@ struct WorkspaceView: View {
     }
 }
 
+struct WorkbenchCanvas: View {
+    let model: Workspace
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        // Resize mounted hosts once. Only the sidebar slides over the new canvas.
+        WorkbenchPages(model: model)
+            .padding(.leading, model.sidebarCollapsed ? 0 : Theme.sidebarWidth)
+            .background(Theme.grouped)
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    if !model.sidebarCollapsed {
+                        Sidebar(model: model)
+                            .frame(width: Theme.sidebarWidth).background(Theme.grouped)
+                            .overlay(alignment: .trailing) { Hairline(axis: .vertical, color: Theme.line) }
+                            .transition(reduced ? .identity : .move(edge: .leading))
+                    }
+                    SidebarHeader(model: model)
+                }
+                .animation(reduced ? nil : .easeInOut(duration: 0.18), value: model.sidebarCollapsed)
+            }
+    }
+}
+
 extension View {
     func workbenchStyle() -> some View {
         font(.ui()).foregroundStyle(Theme.ink).buttonStyle(.plain)
@@ -81,18 +90,15 @@ extension View {
 struct MountedPages: NSViewRepresentable {
     let model: Workspace
     let selected: Page
-    @Environment(\.tourShowcase) private var demo
 
     final class Stack: NSView {
         private var active: NSView?
-        weak var demo: TourShowcase?
         private var pages = [NSView?](repeating: nil, count: Page.allCases.count)
 
         private func host(for page: Page, in model: Workspace) -> NSView {
             if let host = pages[page.rawValue] { return host }
             func mount(_ body: some View) -> NSView {
-                let content = body.environment(model).environment(\.tourShowcase, demo)
-                    .coordinateSpace(name: "tour-canvas").workbenchStyle()
+                let content = body.environment(model).workbenchStyle()
                 let host: NSHostingView = page == .agent ? AgentHost(rootView: content) : NSHostingView(rootView: content)
                 if let agentHost = host as? AgentHost { agentHost.agent = model.agent }
                 host.sizingOptions = []
@@ -159,7 +165,6 @@ struct MountedPages: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Stack {
         let stack = Stack()
-        stack.demo = demo
         stack.wantsLayer = true
         return stack
     }

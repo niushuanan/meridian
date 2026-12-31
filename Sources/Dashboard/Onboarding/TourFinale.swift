@@ -1,20 +1,29 @@
 import SwiftUI
 import Instrument
-import MenuPanel
 
 struct TourFinale: View {
     let model: Workspace
-    private let logos: [BrandLogos] = [.antigravity, .codex, .claudeCode, .openCode, .fish]
+    private let workflow = WorkflowConfig.v8
 
     var body: some View {
-        VStack(spacing: 28) {
-            Text("从第一件任务开始").ui(24, .semibold)
-            StageMiniPreview(WorkflowConfig()) { openSettings("workflow") }
-                .frame(height: 86).controlID("tour-workflow")
+        VStack(spacing: 22) {
+            Text("准备好了，从第一件任务开始").ui(24, .semibold)
+            VStack(spacing: 10) {
+                HStack {
+                    Text("交付流程").ui(16, .semibold)
+                    if let outside = workflow.outside {
+                        Text("汇报和日常事务走" + outside.name).ui(12.5, .regular, Theme.control)
+                    }
+                    Spacer()
+                    ActionButton("调整阶段", icon: "slider.horizontal.3", kind: .outline) { openSettings("workflow") }
+                        .controlID("settings-expand")
+                }
+                StageMiniPreview(workflow, showsProgress: false)
+            }.controlID("tour-workflow")
             VStack(alignment: .leading, spacing: 14) {
                 Text("让你的 AI 帮你配置").ui(16, .semibold)
                 HStack(spacing: 16) {
-                    ForEach(logos, id: \.rawValue) { brand in
+                    ForEach(SettingsRuntimeSection.logos, id: \.rawValue) { brand in
                         BrandSymbol(brand: brand).frame(width: 26, height: 26)
                     }
                     Spacer()
@@ -30,7 +39,7 @@ struct TourFinale: View {
                     .controlID("tour-enter")
             }
         }
-        .padding(30).frame(width: 624).floatingPanel(radius: 20)
+        .padding(30).frame(width: 624).floatingPanel(radius: 18)
         .overlay(alignment: .topTrailing) { TourClose(tour: model.tour).padding(14) }
         .controlID("tour-finale")
     }

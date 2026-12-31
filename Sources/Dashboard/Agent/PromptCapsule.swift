@@ -126,7 +126,7 @@ private struct SendAction: View {
             }
             .buttonStyle(HudPress()).focusEffectDisabled().onHover { hovered = $0 }
             .disabled(!ready).allowsHitTesting(!state.presetMenuOpen)
-            .controlID("agent-send").tourCue(.send)
+            .controlID("agent-send")
         }
     }
 }

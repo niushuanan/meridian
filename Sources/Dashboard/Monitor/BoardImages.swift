@@ -81,7 +81,7 @@ struct EvidenceViewer<Content: View>: View {
                 Image(systemName: "xmark").ui(15, .medium, .white)
                     .frame(width: 34, height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭大图")
-                .controlID("board-image-close").tourCue(.closeProof).padding(14)
+                .controlID("board-image-close").padding(14)
         }
         .overlay(alignment: .bottom) {
             if !caption.isEmpty {

@@ -4,7 +4,6 @@ import WorkbenchCore
 
 struct BoardView: View {
     @Bindable var state: BoardState
-    @Environment(\.tourShowcasing) private var demo
     @Environment(Workspace.self) private var workspace
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -30,7 +29,7 @@ struct BoardView: View {
                            }) {
                     state.environment = $0
                     state.tool = nil
-                }.controlID("board-env-filter").tourCue(.environment)
+                }.controlID("board-env-filter")
                 let time = state.schedule.map { "定时 " + $0.time } ?? (state.pausedSchedule == nil ? "定时未设置" : "定时已暂停")
                 ActionButton(time) { state.toggle(.schedule) }
                     .controlID("board-schedule").scrollTargetFrame(time)
@@ -45,7 +44,7 @@ struct BoardView: View {
                         .allowsHitTesting(state.tool == nil)
                         .accessibilityHidden(state.tool != nil)
                     if let tool = state.tool {
-                        Theme.ink.opacity(demo ? 0 : 0.04).contentShape(Rectangle()).onTapGesture { state.tool = nil }
+                        Theme.ink.opacity(0.04).contentShape(Rectangle()).onTapGesture { state.tool = nil }
                             .accessibilityHidden(true)
                         panel(tool)
                             .floatingPanel(radius: 14)

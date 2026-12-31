@@ -77,7 +77,7 @@ struct BoardReviewBar: View {
         }
         .insetWell(radius: Theme.rowRadius, color: active ? Theme.pill : .clear)
         .accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
-            .help(title + "  G").controlID("board-layout-" + id).tourCue(layout == .grid ? .grid : nil)
+            .help(title + "  G").controlID("board-layout-" + id)
     }
 }
 
@@ -108,14 +108,12 @@ struct BoardGridTiles: View {
     let state: BoardState
     let entries: [BoardPinEntry]
     let columns: Int
-    @Environment(\.tourShowcasing) private var demo
 
     var body: some View {
-        let dense = demo && columns == 2
         let layout = Array(repeating: GridItem(.flexible(), spacing: 14), count: columns)
-        LazyVGrid(columns: layout, spacing: dense ? 4 : 14) {
+        LazyVGrid(columns: layout, spacing: 14) {
             ForEach(entries) { entry in
-                GridDiscovery(state: state, entry: entry, dense: dense)
+                GridDiscovery(state: state, entry: entry)
             }
         }
     }
@@ -124,7 +122,6 @@ struct BoardGridTiles: View {
 private struct GridDiscovery: View {
     let state: BoardState
     let entry: BoardPinEntry
-    let dense: Bool
     @State private var hovered = false
 
     var body: some View {
@@ -132,7 +129,7 @@ private struct GridDiscovery: View {
         let plan = state.pendingDispatches[pin.id]?.target.plan ?? state.route(for: pin)
         let name = state.destinationName(plan)
         Button { state.openPin(pin.id, fromGrid: true) } label: {
-            VStack(alignment: .leading, spacing: dense ? 5 : 11) {
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
                     Text(pin.severity.rawValue.uppercased()).ui(12, .semibold, pin.severity.tone)
                     Text(pin.environment).ui(11.5, .regular, Theme.control).lineLimit(1)
@@ -151,12 +148,11 @@ private struct GridDiscovery: View {
                 }.frame(height: 28)
                     .overlay(alignment: .top) { Hairline() }
             }
-            .padding(.horizontal, 16).padding(.vertical, dense ? 6 : 16).frame(height: dense ? 134 : 168)
+            .padding(16).frame(height: 168)
             .surfaceCard(radius: 14, edge: hovered ? Theme.muted.opacity(0.6) : Theme.line)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain).controlID("board-grid-card-" + pin.id)
-        .tourCue(pin.id == "polling" ? .finding : nil)
         .overlay(alignment: .bottomTrailing) {
             if hovered {
                 HStack(spacing: 2) {
@@ -164,7 +160,7 @@ private struct GridDiscovery: View {
                         ActionButton("忽略") { state.ignore(pin) }.controlID("board-grid-ignore-" + pin.id)
                     }
                     ActionButton("聚焦", tint: Theme.ink) { state.openPin(pin.id, fromGrid: true) }
-                }.padding(.trailing, 9).padding(.bottom, dense ? 6 : 16)
+                }.padding(.trailing, 9).padding(.bottom, 16)
             }
         }
         .onHover { hovered = $0 }

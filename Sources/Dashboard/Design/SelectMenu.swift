@@ -81,7 +81,7 @@ struct SelectMenu<Value: Equatable>: View {
     }
 }
 
-struct OptionList<Value: Equatable>: View {
+private struct OptionList<Value: Equatable>: View {
     let value: Value
     let options: [SelectOption<Value>]
     let width: CGFloat
@@ -130,7 +130,7 @@ struct OptionList<Value: Equatable>: View {
                     cancel()
                     footer.perform()
                 }
-                .controlID(footer.id).tourCue(.manage).padding(SelectMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
+                .controlID(footer.id).padding(SelectMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.frame(width: width).floatingPanel().focusEffectDisabled()
     }
