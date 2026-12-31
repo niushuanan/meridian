@@ -155,8 +155,9 @@ extension InterfaceChecks {
         try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
         let fixture = """
         #!/bin/zsh -f
+        if [[ "$4" == user ]]; then echo demo; exit 0; fi
         echo test >> "$HOME/connections"
-        echo '[{"id":1,"name":"build","number":7,"head_branch":"desk","conclusion":"success","created_at":"\(Date().ISO8601Format())"}]'
+        echo '[{"id":1,"name":"build","event":"push","actor":{"login":"demo"},"number":7,"head_branch":"desk","conclusion":"success","created_at":"\(Date().ISO8601Format())"}]'
         """
         try Data(fixture.utf8).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)

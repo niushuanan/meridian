@@ -7,6 +7,11 @@ struct CIPage: Sendable {
     var runs = [CIRun]()
     var notice = ""
     var prior = [String: CIChange.FirstRound]()
+    var login = ""
+
+    mutating func warn(_ message: String) {
+        notice += (notice.isEmpty ? "" : " ") + message
+    }
 
     mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
         prior = (previous.prior ?? [:]).filter { $0.value.date >= since }

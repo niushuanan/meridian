@@ -106,8 +106,14 @@ package struct EfficiencyReader: Sendable {
             do {
                 let path = git.common.path
                 var row = saved.first { $0.common == path } ?? RepositoryCache(common: path)
+                let previousAuthors = row.authors
                 var dirty = false
-                do { dirty = try row.scan(git, aliases: config.gitAuthorAliases ?? []) }
+                do {
+                    dirty = try row.scan(git, aliases: config.gitAuthorAliases ?? [])
+                    if row.authors.isEmpty {
+                        result.warnings.append("\(name) · 请在工作区设置中补充 Git 用户名或邮箱。")
+                    }
+                }
                 catch is CancellationError { throw CancellationError() }
                 catch {
                     result.warnings.append("\(name) · " + error.localizedDescription)
@@ -115,7 +121,8 @@ package struct EfficiencyReader: Sendable {
                     row.stamps = []
                 }
                 let remote = try git.remote(for: entry)
-                if row.ci.remote != remote || row.ci.service != entry.keychainService {
+                if row.ci.remote != remote || row.ci.service != entry.keychainService ||
+                    row.ci.login == nil || previousAuthors != row.authors {
                     row.ci = CIHistory(remote: remote, service: entry.keychainService)
                     dirty = true
                 }
@@ -139,20 +146,21 @@ package struct EfficiencyReader: Sendable {
             await local(result)
         }
         var finished = [RepositoryCache]()
+        let logins = CILogins()
         await withTaskGroup(of: (Int, CIHistory?).self) { group in
             var queue = pending.makeIterator()
-            func schedule(_ index: Int, _ ci: CIHistory) {
-                _ = group.addTaskUnlessCancelled { (index, await sync(ci, now: now)) }
+            func schedule(_ index: Int, _ row: RepositoryCache) {
+                _ = group.addTaskUnlessCancelled { (index, await sync(row, now: now, force: force, logins: logins)) }
             }
             for _ in 0..<2 {
-                if let i = queue.next() { schedule(i, sources[i].row.ci) }
+                if let i = queue.next() { schedule(i, sources[i].row) }
             }
             while let (index, updated) = await group.next() {
                 if let updated {
                     sources[index].row.ci = updated
                     finished.append(sources[index].row)
                 }
-                if !Task.isCancelled, let i = queue.next() { schedule(i, sources[i].row.ci) }
+                if !Task.isCancelled, let i = queue.next() { schedule(i, sources[i].row) }
             }
         }
         // Drain completed requests and commit them together even if another slot was cancelled.
@@ -162,13 +170,16 @@ package struct EfficiencyReader: Sendable {
         return result
     }
 
-    private func sync(_ previous: CIHistory, now: Date) async -> CIHistory? {
+    private func sync(_ row: RepositoryCache, now: Date, force: Bool, logins: CILogins) async -> CIHistory? {
+        let previous = row.ci
         guard !Task.isCancelled, let remote = previous.remote else { return nil }
         var ci = previous
         ci.attempted = now
         do {
-            let reader = CIRemoteReader(remote, profile: profile, service: ci.service, now: now)
-            let page = try await reader.read(previous: previous)
+            let reader = CIRemoteReader(remote, profile: profile, service: ci.service, now: now,
+                                        seconds: force || previous.runs.isEmpty ? 45 : 15)
+            let page = try await reader.read(previous: previous, authors: row.authors, logins: logins)
+            ci.login = page.login
             ci.runs = page.runs
             ci.prior = page.prior.isEmpty ? nil : page.prior
             ci.synced = now

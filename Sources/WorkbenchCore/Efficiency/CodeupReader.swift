@@ -3,7 +3,7 @@ import Instrument
 
 extension CIRemoteReader {
     // The CLI and Keychain use the same four read-only Codeup resources.
-    func codeup() async throws -> CIPage {
+    func codeup(identity: CIIdentity) async throws -> CIPage {
         let token = service.isEmpty ? nil : try codeupCredential()
         // Reuse one ephemeral connection for all requests to this repository. The whole sync
         // shares the same deadline, including Keychain access and the last response body.
@@ -52,7 +52,7 @@ extension CIRemoteReader {
         var page = CIPage()
         guard !probe else { return page }
         for change in changes {
-            guard let number = change.number("localId") else { continue }
+            guard identity.owns(change["author"] as? Row), let number = change.number("localId") else { continue }
             if let updated = Self.date(change.text("updatedAt")), updated < since { continue }
             if command.remaining < 1 || page.runs.count >= 100 {
                 page.notice = "本次仅同步了最近一部分合并请求。"

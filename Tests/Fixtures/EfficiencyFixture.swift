@@ -15,11 +15,12 @@ struct EfficiencyFixture: Sendable {
         try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
         let script = """
         #!/bin/zsh -f
+        if [[ "$4" == user ]]; then echo tester; exit 0; fi
         name=${4#repos/example/}
         name=${name%%/*}
         echo call >> "$HOME/$name.calls"
         if [[ "$name" != quick && ! -e "$HOME/resume" ]]; then exec /bin/sleep 8; fi
-        echo '[{"id":1,"number":7,"head_branch":"ui","conclusion":"success","created_at":"\(Date().ISO8601Format())"}]'
+        echo '[{"id":1,"number":7,"event":"push","actor":{"login":"tester"},"head_branch":"ui","conclusion":"success","created_at":"\(Date().ISO8601Format())"}]'
         """
         try Data(script.utf8).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)

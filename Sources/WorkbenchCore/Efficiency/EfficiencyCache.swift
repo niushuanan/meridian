@@ -12,8 +12,8 @@ struct RepositoryCache: Codable, Sendable {
         let identities = try git.authors(aliases: aliases)
         let files = git.stamps()
         guard identities != authors || files != stamps else { return false }
-        days = try git.history(authors: identities)
         authors = identities
+        days = identities.isEmpty ? [] : try git.history(authors: identities)
         stamps = files
         return true
     }
@@ -26,6 +26,8 @@ struct CIHistory: Codable, Sendable {
     var runs = [CIRun]()
     var prior: [String: CIChange.FirstRound]?
     var issue = ""
+    // Missing only in legacy caches which mixed all contributors and scheduled runs.
+    var login: String? = ""
 
     func needsSync(at date: Date, force: Bool) -> Bool {
         guard let remote, remote.adapter != .none else { return false }
@@ -56,6 +58,7 @@ struct EfficiencyCache: Sendable {
                 if let i = rows.firstIndex(where: { $0.common == row.common }) {
                     let fresh = rows[i].ci
                     if fresh.remote == row.ci.remote, fresh.service == row.ci.service,
+                       fresh.login != nil, rows[i].authors == row.authors,
                        (fresh.attempted ?? .distantPast) > (row.ci.attempted ?? .distantPast) {
                         row.ci = fresh
                     }
