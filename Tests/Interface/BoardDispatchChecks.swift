@@ -14,8 +14,8 @@ extension InterfaceChecks {
         try sample.prepare()
         try prepareBoard(sample, bridge: bridge, ledger: ledger)
         let config = try ConfigStore(profile: profile).initialize()
-        try require(config.monitor.defaultWorkspace.hasSuffix("limix-mono") &&
-                    config.monitor.environments == ["Limix 主站"], "Migration missed the board targets")
+        try require(config.monitor.defaultWorkspace.hasSuffix("studio-mono") &&
+                    config.monitor.environments == ["Studio 主站"], "Migration missed the board targets")
         let spy = ConversationSpy()
         spy.accessibilityTrusted = true
         let model = Workspace(profile: profile, root: root,
@@ -261,14 +261,14 @@ extension InterfaceChecks {
         let files = FileManager.default
         try sample.database(".gemini/antigravity/conversation_summaries.db",
                             "UPDATE conversation_summaries SET last_modified_time=datetime('now')")
-        let project = profile.appending(path: "Workspace/limix-mono")
+        let project = profile.appending(path: "Workspace/studio-mono")
         for folder in [bridge.appending(path: "queue"), bridge.appending(path: "receipts"), project] {
             try files.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        let extra = #"{"id":"limix","name":"Limix","projectResources":{"resources":[{"folderUri":"\#(project.absoluteString)"}]}}"#
-        try Data(extra.utf8).write(to: profile.appending(path: ".gemini/config/projects/limix.json"))
+        let extra = #"{"id":"studio","name":"Studio","projectResources":{"resources":[{"folderUri":"\#(project.absoluteString)"}]}}"#
+        try Data(extra.utf8).write(to: profile.appending(path: ".gemini/config/projects/studio.json"))
         try Data().write(to: bridge.appending(path: "dispatch-bridge.alive"))
-        let config = #"{"workspace":"\#(project.path)","targets":[{"name":"Limix 主站"}]}"#
+        let config = #"{"workspace":"\#(project.path)","targets":[{"name":"Studio 主站"}]}"#
         try Data(config.utf8).write(to: bridge.appending(path: "targets.json"))
         for (id, name, cron) in [("daily-monitor-board", "看板深研", "0 2"), ("sync", "主干同步", "30 1"),
                                  ("midnight", "日结", "0 0"), ("cleanup", "磁盘清理", "30 5"), ("reports", "经营日报", "0 5")] {

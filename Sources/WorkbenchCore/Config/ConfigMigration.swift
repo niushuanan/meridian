@@ -41,7 +41,7 @@ struct ConfigMigration {
         guard existing else { return config }
         config.workflow = .v8
         config.projects = [
-            .init(id: "limix", name: "Limix", aliases: ["limix", "limix-mono"]),
+            .init(id: "limix", name: "Limix"),
             .init(id: "meridian", name: "Meridian", aliases: ["xiaozhuang's big brother", "big-brother", "bigbrother"])
         ]
         config.home = "token"

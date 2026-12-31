@@ -175,7 +175,8 @@ extension Core {
         for period in ["day", "week", "month"] {
             equal(try run(["digest", period, "--offset", "-1"]).number("completed"), 0)
         }
-        let receipt = try run(["work", "update", "--id", "work", "--title", "校验企业", "--project", "Limix", "--client", "codex",
+        try ConfigStore(profile: f.root).update { $0.projects.append(.init(id: "studio", name: "Studio")) }
+        let receipt = try run(["work", "update", "--id", "work", "--title", "校验企业", "--project", "Studio", "--client", "codex",
                  "--step", "核实归属", "--stage", "02", "--note", "先试跨企业连接。",
                  "--media", "walkthrough.gif|跨企业拦截", "--media", media.png.path, "--gif", media.gif.path])
         let attached = receipt["media"] as? [[String: String]]
@@ -188,7 +189,7 @@ extension Core {
         equal(checks?.first?.text("stage"), "check")
         equal(checks?.first?.text("stageLabel"), "自检复审")
         equal(try run(["work", "list", "--stage", "deploy"]).number("count"), 0)
-        let feed = try run(["work", "feed", "--project", "Limix"])["events"] as? [[String: Any]]
+        let feed = try run(["work", "feed", "--project", "Studio"])["events"] as? [[String: Any]]
         equal(feed?.first?["media"] as? [[String: String]], attached)
         equal(feed?.first?.text("stageLabel"), "自检复审")
         try run(["work", "update", "--id", "work", "--stage", "bad"], 2)
@@ -213,9 +214,9 @@ extension Core {
         try run(["work", "done", "--id", "work", "--deliverable", "收工后的成果"], 1)
         equal(try run(["work", "list"]).number("count"), 0)
         let git = f.root.appending(path: ".git")
-        let tree = f.root.appending(path: "limix-wt-exam-apps-overhaul")
+        let tree = f.root.appending(path: "studio-wt-window-layout")
         let nested = tree.appending(path: "Sources/UI")
-        let metadata = f.root.appending(path: "limix-mono/.git/worktrees/linked")
+        let metadata = f.root.appending(path: "studio-mono/.git/worktrees/linked")
         for folder in [git, nested, metadata] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -223,12 +224,12 @@ extension Core {
         for name in ["/", ".git"] {
             try run(["work", "update", "--project", name, "--workspace", f.root.path, "--title", "核对项目名", "--client", "codex"], 1)
         }
-        try Data("gitdir: ../limix-mono/.git/worktrees/linked\n".utf8).write(to: tree.appending(path: ".git"))
+        try Data("gitdir: ../studio-mono/.git/worktrees/linked\n".utf8).write(to: tree.appending(path: ".git"))
         try Data("../..\n".utf8).write(to: metadata.appending(path: "commondir"))
         try Data("ref: refs/heads/feature/ui\n".utf8).write(to: metadata.appending(path: "HEAD"))
         let opened = try run(["work", "update", "--client", "antigravity",
                               "--conversation", "A", "--title", "核对导出", "--workspace", nested.path, "--stage", "实测验收"])
-        equal(opened.text("project"), "Limix")
+        equal(opened.text("project"), "Studio")
         equal(opened.text("branch"), "feature/ui")
         let same = try run(["work", "update", "--project", tree.lastPathComponent, "--workspace", nested.path,
                             "--conversation", "A", "--client", "codex"])
@@ -238,7 +239,7 @@ extension Core {
         for args in [[], ["--project", "LINKED"], ["--project", linked.path]] {
             let inferred = try run(["work", "update", "--workspace", linked.path, "--conversation", "A",
                                     "--title", "核对导出", "--client", "codex"] + args)
-            equal(inferred.text("project"), "Limix")
+            equal(inferred.text("project"), "Studio")
             equal(inferred.text("id"), opened.text("id"))
         }
         let domain = try run(["work", "update", "--workspace", linked.path, "--project", "门店体验",
@@ -258,16 +259,16 @@ extension Core {
         try Data("../..\n".utf8).write(to: metadata.appending(path: "commondir"))
         let handoff = try run(["work", "update", "--id", opened.text("id"), "--project", "Meridian", "--client", "codex",
                                "--conversation", "C", "--stage", "verify", "--ask", "可以发布吗？"])
-        equal(handoff.text("project"), "Limix")
+        equal(handoff.text("project"), "Studio")
         equal(handoff.text("branch"), "feature/ui")
         equal(handoff.text("stage"), "ok")
-        for alias in ["Limix", " LiMiX-MONO ", "LIMIX", "limix-wt-foo", "~/AGI/limix-mono.git"] {
+        for alias in ["Studio", " StUdiO-MONO ", "STUDIO", "studio-wt-foo", "~/AGI/studio-mono.git"] {
             let filter = ["--project", alias]
             let list = try run(["work", "list", "--stage", "05"] + filter)
             equal(list.number("count"), 1)
             equal((list["tasks"] as? [[String: Any]])?.first?.text("id"), opened.text("id"))
             let feed = try run(["work", "feed"] + filter)["events"] as? [[String: Any]]
-            equal(feed?.map { $0.text("project") }, Array(repeating: "Limix", count: 8))
+            equal(feed?.map { $0.text("project") }, Array(repeating: "Studio", count: 8))
             equal(try run(["work", "stats"] + filter).number("needsYou"), 1)
             let digest = try run(["digest", "--hours", "1"] + filter)["tasks"] as? [[String: Any]]
             equal(digest?.map { $0.text("id") }, [opened.text("id"), "work"])
@@ -275,10 +276,10 @@ extension Core {
         let move = ["work", "update", "--id", opened.text("id"), "--workspace"]
         let moved = try run(move + [f.root.path])
         equal(moved.text("branch"), "main")
-        equal(moved.text("project"), "Limix")
-        // The main limix-mono checkout lacks a HEAD, so keep the last known branch.
-        equal(try run(move + [f.root.appending(path: "limix-mono").path]).text("branch"), "main")
-        let returned = try run(["work", "update", "--project", "limix", "--conversation", "A", "--state", "working",
+        equal(moved.text("project"), "Studio")
+        // The main studio-mono checkout lacks a HEAD, so keep the last known branch.
+        equal(try run(move + [f.root.appending(path: "studio-mono").path]).text("branch"), "main")
+        let returned = try run(["work", "update", "--project", "studio", "--conversation", "A", "--state", "working",
                                 "--workspace", linked.path, "--branch", "release/next", "--stage", "送审预检"])
         equal(returned.text("id"), opened.text("id"))
         equal(returned.text("branch"), "release/next")
@@ -290,25 +291,25 @@ extension Core {
         let digest = try run(["digest", "--hours", "1", "--project", "  MERIDIAN "])
         equal((digest["tasks"] as? [[String: Any]])?.first?.text("id"), local.text("id"))
         try run(["work", "done", "--id", local.text("id")])
-        let originalTask = try run(["work", "update", "--project", "Limix", "--title", "核对旧账", "--client", "antigravity"])
+        let originalTask = try run(["work", "update", "--project", "Studio", "--title", "核对旧账", "--client", "antigravity"])
         try run(["work", "update", "--id", originalTask.text("id"), "--client", "codex", "--conversation", "handoff"])
         try f.sql(ledger.file, """
             UPDATE events SET project='Meridian', body=json_set(body,'$.project','Meridian')
             WHERE seq=(SELECT max(seq) FROM events)
             """)
-        equal(try ledger.active().map(\.project), ["Limix"])
+        equal(try ledger.active().map(\.project), ["Studio"])
         for (query, key, count) in [(["work", "list"], "tasks", 1), (["work", "feed"], "events", 2),
                                     (["digest", "--hours", "1"], "tasks", 1)] {
-            let rows = try run(query + ["--project", "limix-mono"])[key] as? [[String: Any]]
+            let rows = try run(query + ["--project", "studio-mono"])[key] as? [[String: Any]]
             let task = rows?.filter { $0.text("id") == originalTask.text("id") }
-            equal(task?.map { $0.text("project") }, Array(repeating: "Limix", count: count))
+            equal(task?.map { $0.text("project") }, Array(repeating: "Studio", count: count))
         }
         let other = try run(["work", "update", "--project", "Meridian", "--conversation", "handoff",
                              "--title", "核对新账", "--client", "codex"])
         precondition(other.text("id") != originalTask.text("id"))
-        let restored = try run(["work", "update", "--project", "limix-mono", "--conversation", "handoff"])
+        let restored = try run(["work", "update", "--project", "studio-mono", "--conversation", "handoff"])
         equal(restored.text("id"), originalTask.text("id"))
-        equal(restored.text("project"), "Limix")
+        equal(restored.text("project"), "Studio")
         print("PASS Work handoff · workspace changes, branch priority, original project after drift, ask and queries")
         try run(["skill", "install", "--target", "all"])
         let installed = try run(["skill", "check", "--target", "all"])

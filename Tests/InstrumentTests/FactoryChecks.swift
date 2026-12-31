@@ -308,19 +308,19 @@ extension Core {
         equal(try ledger.histories()[0].last?.stage, .other)
         equal(try ledger.active().first?.stage, .other)
         let aliases = """
-            UPDATE events SET project=' LiMiX-MoNo ' WHERE task='a';
-            UPDATE events SET project='limix', conversation='handoff' WHERE seq=(SELECT max(seq) FROM events);
+            UPDATE events SET project=' MeRiDiAn-MoNo ' WHERE task='a';
+            UPDATE events SET project='meridian', conversation='handoff' WHERE seq=(SELECT max(seq) FROM events);
             UPDATE events SET body=json_set(body,'$.project',project,'$.source.conversation',conversation);
             """
         equal(sqlite3_exec(db, aliases, nil, nil, nil), SQLITE_OK)
         let book = try FactorySnapshot(ledger.histories())
-        equal(book.items(project: "LIMIX").map(\.id), ["a"])
+        equal(book.items(project: "MERIDIAN").map(\.id), ["a"])
         equal(book.projects.count, 2)
         var resume = request
-        resume.project = "Limix"
+        resume.project = "Meridian"
         let resumed = try ledger.append(resume)
         equal(resumed.taskID, "a")
-        equal(resumed.project, "Limix")
+        equal(resumed.project, "Meridian")
         print("PASS Legacy ledger · stage inference, explicit other, project aliases across handoffs and task boundaries")
     }
 }
