@@ -87,43 +87,43 @@ struct UsageSurfaceChecks {
         switch name {
         case "01-token-monitor": try tokenDashboard()
         case "01c-cumulative-cny", "01n-cumulative-7d", "01o-cumulative-30d", "01p-cumulative-all":
-            try flat(510..<2270, 581..<582, 0xECECF0)
+            try flat(510..<2270, 665..<666, 0xECECF0)
             if name == "01o-cumulative-30d" {
-                let key = (347..<364).contains { y in
+                let key = (431..<448).contains { y in
                     (1900..<2050).contains { x in (0..<6).allSatisfy { color(x + $0, y) == 0xB4B4BC } }
                 }
                 try require(key, "Missing dashed comparison legend")
             }
             let rows = Swift.stride(from: 530, to: 2260, by: 32).compactMap { x in
-                (390..<583).first { color(x, $0) == 0x45474E }
+                (474..<667).first { color(x, $0) == 0x45474E }
             }
             try require(rows.count >= 48 && (rows.first ?? 0) > (rows.last ?? 0) + 80,
                         "\(name) needs a rising cumulative line across the plot")
         case "01i-token-filters":
-            try flat(1088..<1089, 150..<540, 0xE3E3E8)
-            try flat(1751..<1752, 150..<540, 0xE3E3E8)
-            try flat(1140..<1700, 100..<101, 0xE3E3E8)
-            try flat(506..<860, 284..<287, 0x45474E)
+            try flat(893..<894, 234..<624, 0xE3E3E8)
+            try flat(1556..<1557, 234..<624, 0xE3E3E8)
+            try flat(945..<1505, 184..<185, 0xE3E3E8)
+            try flat(506..<860, 368..<371, 0x45474E)
         case "01h-cny-input":
-            try flat(1235..<1246, 656..<664, 0xF9F9FB)
-            try flat(1247..<1248, 656..<664, 0x63636B)
-            try flat(1248..<1266, 656..<664, 0xFFFFFF)
-            try flat(506..<860, 284..<287, 0x45474E)
+            try flat(1040..<1051, 740..<748, 0xF9F9FB)
+            try flat(1052..<1053, 740..<748, 0x63636B)
+            try flat(1053..<1071, 740..<748, 0xFFFFFF)
+            try flat(506..<860, 368..<371, 0x45474E)
         case "01d-dropdown-client-open", "01e-dropdown-model-open", "01f-dropdown-vendor-open":
-            let y = name == "01d-dropdown-client-open" ? 316 : name == "01f-dropdown-vendor-open" ? 392 : 468
-            guard let left = (1500..<1720).first(where: { x in
+            let y = name == "01d-dropdown-client-open" ? 400 : name == "01f-dropdown-vendor-open" ? 476 : 552
+            guard let left = (1305..<1525).first(where: { x in
                 (x..<(x + 12)).allSatisfy { color($0, y) == 0xECECEF }
             }) else {
                 throw Problem("Missing active filter")
             }
             try flat(left..<(left + 1), (y - 5)..<(y + 5), 0xECECEF)
-            try flat(1096..<1097, (y + 80)..<(y + 110), 0xE3E3E8)
-            try flat(1735..<1736, (y + 80)..<(y + 110), 0xE3E3E8)
-            try flat(1260..<1500, (y + 138)..<(y + 158), 0xECECEF)
+            try flat(901..<902, (y + 80)..<(y + 110), 0xE3E3E8)
+            try flat(1540..<1541, (y + 80)..<(y + 110), 0xE3E3E8)
+            try flat(1065..<1305, (y + 138)..<(y + 158), 0xECECEF)
         case "01l-forecast-3h":
             for i in 0..<8 {
                 let x = 610 + i * 223
-                try flat(x..<(x + 8), 553..<559, i < 4 ? 0xC3C4C6 : 0xEDEDEE)
+                try flat(x..<(x + 8), 637..<643, i < 4 ? 0xC3C4C6 : 0xEDEDEE)
             }
         case "01b-token-history", "01q-token-modular-forecast":
             // A missing x-domain squeezes months of history against the right edge.
@@ -252,15 +252,15 @@ struct UsageSurfaceChecks {
     }
 
     private func tokenDashboard() throws {
-        try flat(476..<495, 162..<250, 0xFFFFFF)
-        for x in [981, 1491, 2001] { try flat(x..<(x + 1), 125..<278, 0xECECF0) }
-        try flat(506..<976, 284..<287, 0x45474E)
-        try flat(500..<2484, 569..<570, 0xECECF0)
+        try flat(476..<495, 246..<334, 0xFFFFFF)
+        for x in [981, 1491, 2001] { try flat(x..<(x + 1), 209..<362, 0xECECF0) }
+        try flat(506..<976, 368..<371, 0x45474E)
+        try flat(500..<2484, 653..<654, 0xECECF0)
         var stacked = 0
         for i in 0..<30 {
             let x = 533 + 66 * i
-            let cap = (394..<552).contains { color(x, $0) == 0x45474E }
-            if cap && color(x, 550) == 0xC3C4C6 { stacked += 1 }
+            let cap = (478..<636).contains { color(x, $0) == 0x45474E }
+            if cap && color(x, 634) == 0xC3C4C6 { stacked += 1 }
         }
         try require(stacked >= 27, "\(name) missing two-tone daily bars")
         try alignedRows(6)

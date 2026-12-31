@@ -53,7 +53,7 @@ extension Core {
             precondition(interactive.decide(HarnessCall("no", tool, input: #"{"Path":"~/.ssh"}"#)) == .reject)
         }
         equal(HarnessModel.neon.id, "gemini-4-neon")
-        equal(Evidence.redact("Token 用量与 Token 观测台"), "Token 用量与 Token 观测台")
+        equal(Evidence.redact("Token 用量与效能工程总览"), "Token 用量与效能工程总览")
         equal(Page.allCases.count, 7)
         equal(Message.destination("agent")?.page, .agent)
         equal(Message.destination("settings")?.page, .settings)

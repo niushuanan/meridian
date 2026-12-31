@@ -6,6 +6,7 @@ extension Workspace {
     static func tourPreview(for original: WorkbenchConfig) -> Workspace {
         let demo = Workspace(profile: nil, root: nil, now: Scenes.now, actions: Scenes.inertConversations)
         var config = Scenes.legacyConfig
+        TourEfficiency.configure(&config)
         config.agentDisplayName = original.agentDisplayName
         config.sidebar = original.sidebar
         config.home = original.home

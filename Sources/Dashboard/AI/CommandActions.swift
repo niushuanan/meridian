@@ -5,7 +5,7 @@ import MenuPanel
 
 struct Command: Identifiable {
     enum Action: Equatable {
-        case page(Page), account(String), task(String), today, digest, ask
+        case page(Page), account(String), task(String), today, efficiency, digest, ask
     }
     let action: Action
     let title: String
@@ -68,7 +68,10 @@ extension Workspace {
                 Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
             }
         }
-        if pages.contains(.token) { items.append(today) }
+        if pages.contains(.token) {
+            items.append(Command(action: .efficiency, title: "打开开发效能", detail: Page.token.title))
+            items.append(today)
+        }
         if pages.contains(.pipeline) { items.append(digest) }
         let term = commands.query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return items }
@@ -76,6 +79,8 @@ extension Workspace {
         var matches = items.filter { item in
             let text: String
             if case .account = item.action { text = "切号 切换账号 " + title(for: .accounts) + " " + item.title }
+            else if item.action == .page(.token) { text = item.title + " Token 统计" }
+            else if item.action == .efficiency { text = item.title + " CI 提交" }
             else { text = item.title }
             return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
         }
@@ -95,10 +100,13 @@ extension Workspace {
     func execute(_ command: Command) {
         guard !commands.busy else { return }
         switch command.action {
-        case .page(let page): navigate(page)
+        case .page(let page):
+            if page == .token { overviewTab = 0 }
+            navigate(page)
+        case .efficiency: overviewTab = 1; navigate(.token)
         case .account(let id): navigate(.accounts, id: id)
         case .task(let id): navigate(.pipeline, id: "work:" + id)
-        case .today: token.reset(); navigate(.token)
+        case .today: overviewTab = 0; token.reset(); navigate(.token)
         case .digest: navigate(.pipeline, id: "digest")
         case .ask: commands.ask(page: page, task: page == .pipeline ? (delivery.selected ?? "") : "")
         }

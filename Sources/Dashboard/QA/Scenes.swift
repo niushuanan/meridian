@@ -19,7 +19,7 @@ import WorkbenchCore
         config.routing.defaultAgentID = WorkClient.antigravity.rawValue
         config.routing.presets = try! RouterPresetStore(root: nil).load()
         config.routing.contextSources = config.routeAgents.map(\.id)
-        config.projects = [.init(id: "limix", name: "Limix", aliases: ["limix-mono"]),
+        config.projects = [.init(id: "limix", name: "Limix"),
                            .init(id: "meridian", name: "Meridian", aliases: ["big-brother"])]
         config.monitor.enabled = true
         config.monitor.timeZone = BoardSample.schedule.timeZone

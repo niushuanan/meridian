@@ -63,6 +63,7 @@ import WorkbenchCore
                     "indexed": result.indexed, "total": result.total, "text": text]
         case "status": return try await status()
         case "token": return try await token()
+        case "efficiency": return try await efficiency()
         case "accounts": return try await accounts()
         case "ask", "run": return try await ask()
         case "work": return try work()

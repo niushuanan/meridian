@@ -8,6 +8,14 @@ import WorkbenchCore
     let tour = TourState()
     var settingsSection: Int?
     let token: TokenState
+    let efficiency = EfficiencyState()
+    var overviewTab = 0 {
+        didSet {
+            guard overviewTab != oldValue else { return }
+            token.filtersOpen = false
+            updateActivity()
+        }
+    }
     let accounts: AccountState
     let board: BoardState
     let delivery: DeliveryState
@@ -75,6 +83,7 @@ import WorkbenchCore
     private func applyConfiguration(_ previous: WorkbenchConfig, _ next: WorkbenchConfig) {
         if previous.sidebar != next.sidebar { applyVisibility() }
         token.usage = next.usage
+        efficiency.changed(from: previous, to: next, in: self)
         delivery.configure(next)
         board.configure(next)
         agent.configure(next)
@@ -135,7 +144,9 @@ import WorkbenchCore
         board.setVisible(shown && page == .board && !tourActive)
         config.setActive(shown && page == .settings && !tourActive)
         guard running else { return }
-        token.setVisible(shown && page == .token)
+        token.setVisible(shown && page == .token && overviewTab == 0 && !tourActive)
+        efficiency.setVisible(shown && page == .token && overviewTab == 1 && !tourActive, in: self)
+        if !shown { efficiency.cancel() }
         memory.active = shown && page == .memory
         if memory.active {
             if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
@@ -193,6 +204,8 @@ import WorkbenchCore
         clock?.cancel()
         accountRead?.cancel()
         token.setVisible(false)
+        efficiency.setVisible(false, in: self)
+        efficiency.cancel()
         memory.active = false
         board.stop()
         delivery.stop()
@@ -207,6 +220,7 @@ import WorkbenchCore
         await clock?.value
         await accountRead?.value
         await accounts.finish()
+        await efficiency.finish()
     }
 
     func activatePage(_ target: Page) {

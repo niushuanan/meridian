@@ -60,22 +60,26 @@ package struct RouterScope: Codable, Equatable, Sendable {
     func entries(previous: [WorkspaceEntry], projects: [ProjectRule]) -> [WorkspaceEntry] {
         var entries = [WorkspaceEntry]()
         for folder in folders {
-            let id = folder.client.rawValue
-            if let i = entries.firstIndex(where: { $0.path == folder.path && $0.enabled == folder.enabled }) {
-                entries[i].agentAliases[id] = folder.alias
-                continue
+            guard !entries.contains(where: { $0.path == folder.path && $0.enabled == folder.enabled }) else { continue }
+            var aliases = [String: String]()
+            for member in folders where member.path == folder.path && member.enabled == folder.enabled {
+                aliases[member.client.rawValue] = member.alias
             }
-            let prior = previous.first { item in
-                item.path == folder.path && item.applies(to: id)
+            // When two client rows collapse, keep the settings that were actually in use.
+            let matches = previous.filter { item in
+                item.path == folder.path && aliases.keys.contains(where: item.applies(to:))
             }
+            let prior = matches.first(where: \.enabled) ?? matches.first
             let project = WorkProject(folder.name, rules: projects)
             let projectID = projects.first { $0.id == project.key }?.id ?? ""
             var number = entries.count + 1
             while (previous + entries).contains(where: { $0.id == "workspace-\(number)" }) { number += 1 }
             let reuse = prior.flatMap { item in entries.contains { $0.id == item.id } ? nil : item.id }
-            entries.append(.init(id: reuse ?? "workspace-\(number)", path: folder.path,
-                                 name: prior?.name ?? folder.name, projectID: prior?.projectID ?? projectID,
-                                 enabled: folder.enabled, agentAliases: [id: folder.alias]))
+            var entry = prior ?? WorkspaceEntry(id: "", path: folder.path, name: folder.name, projectID: projectID)
+            entry.id = reuse ?? "workspace-\(number)"
+            entry.enabled = folder.enabled
+            entry.agentAliases = aliases
+            entries.append(entry)
         }
         return entries
     }

@@ -8,7 +8,7 @@ package enum Page: Int, Sendable, Codable, CaseIterable {
         primaryCases.first { $0.configID == id }
     }
     package var shortcut: Int { (Self.primaryCases.firstIndex(of: self) ?? 0) + 1 }
-    package var title: String { ["Token 观测台", "Codex 账号台", "监控看板", "交付流水线", "内存看板", "Commander", "系统设置"][rawValue] }
+    package var title: String { ["效能工程总览", "Codex 账号台", "监控看板", "交付流水线", "内存看板", "Commander", "系统设置"][rawValue] }
 }
 
 package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {

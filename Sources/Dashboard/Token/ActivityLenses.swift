@@ -22,9 +22,7 @@ struct ActivityMap: View {
                 }.ui(10, .regular, Theme.control)
             }
             if let start = days.first {
-                let monday = start.id - (start.id + 3) % 7
-                let weeks = (days.count + start.id - monday + 6) / 7
-                weeksView(days, monday: monday, columns: weeks).frame(height: 112)
+                ActivityGrid(name: "heat", start: start.id, levels: days.map(\.level), cursor: cursor).frame(height: 112)
             }
             if let last = days.last {
                 CursorLayer(cursor: cursor) { selection in
@@ -38,53 +36,6 @@ struct ActivityMap: View {
                         Spacer()
                         Text(value(day) + " · \(day.calls.formatted()) 次调用").ui(12, .medium, Theme.graphite)
                     }
-                }
-            }
-        }
-    }
-
-    private func weeksView(_ days: [ActivityCell], monday: Int, columns: Int) -> some View {
-        let offset = monday - days[0].id
-        return HStack(spacing: 6) {
-            VStack(spacing: 0) {
-                Text("一")
-                Spacer()
-                Text("四")
-                Spacer()
-                Text("日")
-            }.ui(10, .regular, Theme.control)
-            GeometryReader { geo in
-                let cell = CGSize(width: geo.size.width / CGFloat(columns), height: geo.size.height / 7)
-                let dayAt: (CGPoint) -> Int? = { point in
-                    guard let week = ChartScrub.column(point, width: geo.size.width, count: columns),
-                          cell.height > 0 else { return nil }
-                    let i = week * 7 + min(6, max(0, Int(point.y / cell.height))) + offset
-                    return days.indices.contains(i) ? days[i].id : nil
-                }
-                Canvas { context, _ in
-                    for week in 0..<columns {
-                        for weekday in 0..<7 {
-                            let i = week * 7 + weekday + offset
-                            guard days.indices.contains(i) else { continue }
-                            let day = days[i]
-                            let rect = CGRect(x: CGFloat(week) * cell.width, y: CGFloat(weekday) * cell.height,
-                                              width: max(1, cell.width - 2), height: max(1, cell.height - 2))
-                            context.fill(Path(roundedRect: rect, cornerRadius: 2),
-                                         with: .color(Self.colors[day.level]))
-                        }
-                    }
-                }.overlay {
-                    CursorLayer(cursor: cursor) { selection in
-                        if let selection, days.indices.contains(selection - days[0].id) {
-                            let slot = selection - monday
-                            RoundedRectangle(cornerRadius: 2).fill(Theme.ink)
-                                .frame(width: max(1, cell.width - 2), height: max(1, cell.height - 2))
-                                .position(x: (CGFloat(slot / 7) + 0.5) * cell.width - 1,
-                                          y: (CGFloat(slot % 7) + 0.5) * cell.height - 1)
-                        }
-                    }.allowsHitTesting(false)
-                }.scrub("heat", size: geo.size, click: { cursor.toggle(dayAt($0)) }) {
-                    cursor.move($0.flatMap(dayAt))
                 }
             }
         }

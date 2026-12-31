@@ -23,6 +23,7 @@ import SwiftUI
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
                 if CommandLine.arguments.contains("--chrome") {
+                    try await testEfficiency(work)
                     try BrandChecks.run(proof: nil)
                     try checkSprite()
                     try testVoice()
@@ -70,6 +71,7 @@ import SwiftUI
                     try checkSprite()
                     try testVoice()
                     try await testVisibility(work)
+                    try await testEfficiency(work)
                     try await testNavigation()
                     try await testConfigurableWorkbench(work)
                     try await testPipelineCache(work)

@@ -146,7 +146,7 @@ extension Core {
         let fields = (workList?["inputSchema"] as? Row)?["properties"] as? Row
         let numbers = ["01", "02", "03", "04", "05", "06", "07", "08"]
         equal((fields?["stage"] as? Row)?["enum"] as? [String], WorkflowConfig.v8.all.map(\.id) + numbers)
-        let active = try call("work_list", ["project": "limix-wt-ui", "stage": "check"])
+        let active = try call("work_list", ["project": "studio-wt-ui", "stage": "check"])
         let current = (active["tasks"] as? [Row])?.first
         let media = current?["media"] as? [[String: String]]
         equal(media?.compactMap { $0["kind"] }, ["gif", "image"])
@@ -154,7 +154,7 @@ extension Core {
         try require(paths.count == 2 && paths.allSatisfy { FileManager.default.isReadableFile(atPath: $0) },
                     "MCP 未返回可用的本机归档路径")
         equal(current?.text("id"), "work")
-        equal(current?.text("project"), "Limix")
+        equal(current?.text("project"), "Studio")
         equal(current?.text("stageLabel"), "自检复审")
         equal((try call("work_list", ["stage": "deploy"])["tasks"] as? [Row])?.count, 0)
         try call("work_list", ["stage": "invalid"], fails: true)
@@ -183,8 +183,8 @@ extension Core {
         for question in questions { precondition(ISO8601DateFormatter().date(from: question.text("at")) != nil) }
         let recent = try call("digest", ["hours": 3])
         equal((recent["tasks"] as? [Row])?.count, 2)
-        let project = try call("digest", ["hours": 3, "project": "LIMIX_MONO"])
-        equal((project["tasks"] as? [Row])?.map { $0.text("project") }, ["Limix"])
+        let project = try call("digest", ["hours": 3, "project": "STUDIO_MONO"])
+        equal((project["tasks"] as? [Row])?.map { $0.text("project") }, ["Studio"])
         try call("work_inspect", ["id": "missing"], fails: true)
         try call("codex_threads", ["project": "Evidence"])
         let last = try call("codex_relay", ["action": "read", "thread": thread])

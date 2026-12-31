@@ -6,6 +6,7 @@ struct Args {
         "router": ["sync"],
         "config": ["show", "detect", "doctor", "init", "apply", "export", "reset"],
         "token": ["summary", "models", "forecast"],
+        "efficiency": ["summary", "sync"],
         "accounts": ["list", "current", "refresh", "add", "switch", "policy", "check-limit"],
         "work": ["update", "done", "list", "feed", "stats"],
         "board": ["list", "add", "act", "decline", "restore", "run-start", "run-finish", "memories", "collect",
@@ -28,6 +29,8 @@ struct Args {
     meridian router sync [--backfill] [--profiles-only] [--limit N] [--json]
     先更新项目画像，再更新对话摘要。--backfill 补齐历史，--profiles-only 只更新画像，--limit 限制本轮摘要请求总数。
     meridian mcp [--router]  （仅用于标准输入输出协议）
+    meridian efficiency summary [--range today|7d|30d|all] [--project 项目] [--include-merges] [--json]
+    meridian efficiency sync [--json]
     meridian token [summary|models|forecast] [--range today|7d|30d|all] [--client X] [--model X] [--top N] [--cny R]
     meridian accounts [list|current|refresh [ID]|add]
     meridian accounts switch [ID|邮箱|中转名] [--restore-official] [--restart|--later|--no-restart] [--confirm-new-thread]
@@ -88,6 +91,7 @@ struct Args {
         command = action.isEmpty || rolling ? name : name + "." + action
         var flags = [String](), keys = [String](), positional: String?
         switch command {
+        case "efficiency.summary": keys = ["range", "project"]; flags = ["include-merges"]
         case "router.sync": flags = ["backfill", "profiles-only"]; keys = ["limit"]
         case "config.show": keys = ["section", "for"]
         case "config.init": flags = ["dry-run"]

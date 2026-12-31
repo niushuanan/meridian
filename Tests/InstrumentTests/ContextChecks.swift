@@ -53,7 +53,8 @@ extension Core {
         let manual = sample.profile.appending(path: "Manual")
         try FileManager.default.createDirectory(at: manual, withIntermediateDirectories: true)
         try store.update {
-            $0.workspaces = [.init(id: "shared", path: sample.folder.path + "/.", name: "共用目录", projectID: "meridian"),
+            $0.projects = [.init(id: "studio", name: "Studio")]
+            $0.workspaces = [.init(id: "shared", path: sample.folder.path + "/.", name: "共用目录", projectID: "studio"),
                              .init(id: "added", path: "~/Manual", name: "手动添加", agentAliases: ["codex": ""])]
             $0.monitor.dispatchAgentID = "codex"
         }
@@ -68,7 +69,21 @@ extension Core {
         try scope.save(profile: sample.profile)
         let split = try store.load().workspaces.filter { $0.path == sample.folder.path }
         equal(split.map(\.name), ["共用目录", "共用目录"])
-        equal(split.map(\.projectID), ["meridian", "meridian"])
+        equal(split.map(\.projectID), ["studio", "studio"])
         equal(split[0].id == split[1].id, false)
+
+        try store.update { config in
+            let i = config.workspaces.firstIndex { $0.id == split[1].id }!
+            config.workspaces[i].trackEfficiency = false
+            config.workspaces[i].ciAdapter = .codeup
+            config.workspaces[i].keychainService = "Studio CI"
+        }
+        scope.folders[0].enabled = true
+        try scope.save(profile: sample.profile)
+        let merged = try store.load().workspaces.filter { $0.path == sample.folder.path }
+        equal(merged.map(\.id), [split[1].id])
+        equal(merged.first?.trackEfficiency, false)
+        equal(merged.first?.ciAdapter, .codeup)
+        equal(merged.first?.keychainService, "Studio CI")
     }
 }

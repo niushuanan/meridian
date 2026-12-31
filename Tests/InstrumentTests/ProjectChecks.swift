@@ -5,23 +5,25 @@ import SQLite3
 
 extension Core {
     func testProjects(_ request: WorkUpdate, root: URL) throws {
-        for name in ["Limix", "liMIx-mono", "LIMIX_MONO", "limix mono", "limix-monorepo", "limix-wt-fix",
-                     "limix-wt_ui", "limix wt ui", "limix_worktree-fix",
-                     "limix_wt_1", "limix-worktree-release", " ~/AGI/limix-mono.git/ ", "/tmp/LiMiX-mono-wt-ui"] {
-            equal(WorkProject(name).key, "limix")
-            equal(WorkProject(name).displayName, "Limix")
+        let rules = [ProjectRule(id: "studio", name: "Studio")]
+        for name in ["Studio", "stUDio-mono", "STUDIO_MONO", "studio mono", "studio-monorepo", "studio-wt-fix",
+                     "studio-wt_ui", "studio wt ui", "studio_worktree-fix",
+                     "studio_wt_1", "studio-worktree-release", " ~/AGI/studio-mono.git/ ", "/tmp/StUdiO-mono-wt-ui"] {
+            equal(WorkProject(name, rules: rules).key, "studio")
+            equal(WorkProject(name, rules: rules).displayName, "Studio")
         }
-        for name in ["meridian", "xiaozhuang's big brother", "big-brother", "bigbrother"] {
-            equal(WorkProject(name).key, "meridian")
-            equal(WorkProject(name).displayName, "Meridian")
+        let aliases = [ProjectRule(id: "editor", name: "Editor", aliases: ["desktop app", "writer"])]
+        for name in ["editor", "desktop app", "desktop-app", "writer"] {
+            equal(WorkProject(name, rules: aliases).key, "editor")
+            equal(WorkProject(name, rules: aliases).displayName, "Editor")
         }
-        for name in ["DSH", "iOS App", "门店体验", "Limix 官网"] {
+        for name in ["DSH", "iOS App", "门店体验", "Studio 官网"] {
             equal(WorkProject(name).displayName, name)
         }
-        let website = WorkProject(" Limix   官网 ")
-        equal(website.displayName, "Limix 官网")
-        equal(website.key, "limix官网")
-        precondition(website.matches("limix-官网") && !website.matches("Limix"))
+        let website = WorkProject(" Studio   官网 ")
+        equal(website.displayName, "Studio 官网")
+        equal(website.key, "studio官网")
+        precondition(website.matches("studio-官网") && !website.matches("Studio"))
 
         try legacyConfig(root, root: root)
         let ledger = FactoryLedger(root: root)

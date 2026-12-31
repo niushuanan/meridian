@@ -25,11 +25,12 @@ extension OnboardingChecks {
             let area = root.bounds
             try require(try frame("tour-shade") == area && rect.width == 560 && abs(area.midX - rect.midX) < 1 &&
                         abs(area.maxY - rect.maxY - 24) < 1 && area.contains(rect), "遮罩或导览浮窗位置不对 \(rect)")
-            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", "\(index + 1) / 5"] {
+            let page = "\(index + 1) / \(tour.stations.count)"
+            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", page] {
                 try require(try rect.contains(frame(id)), "导览内容越界 \(id)")
             }
             let title = try frame("tour-title"), text = try frame("tour-body"), next = try frame("tour-next")
-            let counter = try frame("\(index + 1) / 5")
+            let counter = try frame(page)
             try require(try title.height < 28 && title.maxX < counter.minX && title.maxY < text.minY &&
                         text.height >= 32 && text.height < 50 &&
                         text.maxY < next.minY && frame("tour-back").maxX < next.minX, "说明被截断或压住按钮 \(text)")
@@ -67,10 +68,20 @@ extension OnboardingChecks {
                 try require(demo.agent.stage == .idle && demo.agent.capture == nil && demo.agent.shipment == nil,
                             "点击穿透到了录音或派发入口")
             case .token:
+                try require(demo.overviewTab == 0, "账本导览没有切回 Token 统计")
                 try checkLedger(demo.token)
                 try exposed("scrub-bars")
                 try await click("30 天")
                 try require(demo.token.range == 3 && !demo.token.filtersOpen, "点击切换了示范账本")
+            case .efficiency:
+                let report = demo.efficiency.report
+                try require(demo.overviewTab == 1 && !demo.efficiency.refreshing && report?.commits == 1486 &&
+                            report?.completed == 64 && report?.ci.firstPassed == 48 && report?.ci.firstCount == 57,
+                            "开发效能演示数据或切页有误")
+                try exposed("scrub-efficiency")
+                try exposed("efficiency-settings")
+                try await click("Token 统计")
+                try require(demo.overviewTab == 1, "遮罩未拦住总览切页")
             case .board:
                 let board = demo.board
                 try require(board.briefOpen && board.cards.count == 6 && board.schedule != nil &&

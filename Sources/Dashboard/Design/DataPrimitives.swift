@@ -5,6 +5,7 @@ struct StatsStrip: View {
     struct Item {
         let value, label, caption, detail: String
         var tone = Theme.control
+        var valueTone = Theme.ink
     }
     let items: [Item]
     @Binding var selected: Int
@@ -15,7 +16,7 @@ struct StatsStrip: View {
                 let item = items[i]
                 Button { selected = i } label: {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.value).ui(20, .semibold).tracking(-0.2)
+                        Text(item.value).ui(20, .semibold, item.valueTone).tracking(-0.2)
                         Text(item.label).ui(11, .semibold, Theme.control).tracking(0.44)
                         Text(item.caption).ui(11, .regular, item.tone).fixedSize()
                     }.padding(.horizontal, 14).padding(.vertical, 11)

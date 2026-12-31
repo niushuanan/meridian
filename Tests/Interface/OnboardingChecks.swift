@@ -108,7 +108,7 @@ import SwiftUI
             reopened.stop()
         }
 
-        try require(tour.phase == .welcome && tour.stations == [.agent, .token, .board, .pipeline, .settings], "新用户未进入完整导览")
+        try require(tour.phase == .welcome && tour.stations == [.agent, .token, .efficiency, .board, .pipeline, .settings], "新用户未进入完整导览")
         try unchanged()
         weak var welcomeArt = Capture.target(window, "tour-art")
         try require(welcomeArt != nil, "欢迎图未挂载")
@@ -164,7 +164,11 @@ import SwiftUI
         try await key("\r", 36)
         try require(tour.target == .agent, "回车没有开始走读")
         try await key("\u{f703}", 124)
-        try require(tour.target == .token, "右箭头没有进入 Token 观测台")
+        try require(tour.target == .token && tour.showcase?.overviewTab == 0, "右箭头没有进入 Token 统计")
+        try await key("\u{f703}", 124)
+        try require(tour.target == .efficiency && tour.showcase?.overviewTab == 1, "右箭头没有进入开发效能")
+        try await key("\u{f702}", 123)
+        try require(tour.target == .token && tour.showcase?.overviewTab == 0, "后退没有切回 Token 统计")
         try await key("\u{f702}", 123)
         try require(tour.target == .agent, "左箭头没有返回 Commander")
         weak var replayWorkspace = tour.showcase
@@ -233,7 +237,7 @@ import SwiftUI
         isolated.tour.dismiss()
         isolated.stop()
         try launchModes(profile.appending(path: "prior"))
-        print("PASS Onboarding · five native scenes, data and input isolation, dismissal, replay, deep link, reduced motion")
+        print("PASS Onboarding · six native scenes, data and input isolation, dismissal, replay, deep link, reduced motion")
     }
 
     private static func launchModes(_ profile: URL) throws {

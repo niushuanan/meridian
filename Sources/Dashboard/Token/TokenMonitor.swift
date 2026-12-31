@@ -5,6 +5,7 @@ import WorkbenchCore
 
 struct TokenMonitor: View {
     @Bindable var state: TokenState
+    @Environment(Workspace.self) private var model
     @State private var rateOpen = false
     @State private var filterHover = false
     @State private var filterOriginX: CGFloat = 0
@@ -23,45 +24,23 @@ struct TokenMonitor: View {
     var body: some View {
         GeometryReader { size in
             let compact = size.size.width < 910
-            let panelX = max(16, min(filterOriginX, size.size.width - TokenFilterPanel.width - 16))
+            @Bindable var workspace = model
             VStack(spacing: 0) {
-                header
-                ZStack(alignment: .topLeading) {
-                    if let report = state.report {
-                        ScrollView {
-                            VStack(spacing: 10) {
-                                stats(report, compact).id("metrics")
-                                ForecastChart(state: state, report: report, compact: compact).id("forecast")
-                                TokenBreakdown(state: state, report: report, compact: compact).id("ranking")
-                                TokenLenses(state: state, report: report, compact: compact).id("lenses")
-                            }.scrollTargetLayout().frame(maxWidth: Theme.maxPageWidth)
-                                .padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity)
-                        }.scrollPosition($state.position).scrollBounceBehavior(.basedOnSize)
-                    } else if state.failure.isEmpty {
-                        Notice(title: "正在读取本机账本")
-                    } else {
-                        Notice(title: state.failure)
-                    }
-                    if state.filtersOpen {
-                        Color.black.opacity(0.001).contentShape(Rectangle())
-                            .onTapGesture {
-                                state.filtersOpen = false
-                                rateOpen = false
-                            }
-                            .accessibilityHidden(true)
-                        TokenFilterPanel(state: state, rateOpen: $rateOpen, input: $input,
-                                         hasConditions: !conditions.isEmpty)
-                            .padding(.leading, panelX).padding(.top, 6)
-                            .transition(reduced ? .identity : .opacity)
-                    }
+                PageHeader(page: .token) { tight in
+                    InsetSeg(items: ["Token 统计", "开发效能"], selected: $workspace.overviewTab, compact: tight)
+                    Spacer(minLength: 0)
+                    let development = model.overviewTab == 1
+                    ActionButton("", icon: "arrow.clockwise", spinning: development && model.efficiency.refreshing) {
+                        if development { model.efficiency.refresh(model, force: true) }
+                        else { state.refresh(force: true) }
+                    }.controlID("overview-refresh").accessibilityLabel("刷新").help("刷新当前页")
                 }
-                .animation(reduced ? nil : .easeOut(duration: 0.14), value: state.filtersOpen)
-                .overlay(alignment: .bottom) {
-                    if state.report != nil && !state.failure.isEmpty {
-                        FloatingToast(text: state.failure, tone: Theme.waiting) {
-                            ActionButton("重试", kind: .outline, height: 24) { state.refresh(force: true) }
-                        }.padding(.bottom, 18)
-                    }
+                if model.overviewTab == 0 {
+                    toolbar(compact: compact)
+                        .frame(maxWidth: Theme.maxPageWidth).padding(.horizontal, 24).padding(.top, 14)
+                    content(compact: compact, width: size.size.width)
+                } else {
+                    DevelopmentOverview(state: model.efficiency, compact: compact)
                 }
             }
             .coordinateSpace(name: "token-page")
@@ -71,8 +50,49 @@ struct TokenMonitor: View {
         }
     }
 
-    private var header: some View {
-        PageHeader(page: .token) { compact in
+    private func content(compact: Bool, width: CGFloat) -> some View {
+        let panelX = max(16, min(filterOriginX, width - TokenFilterPanel.width - 16))
+        return ZStack(alignment: .topLeading) {
+            if let report = state.report {
+                ScrollView {
+                    VStack(spacing: 10) {
+                        stats(report, compact).id("metrics")
+                        ForecastChart(state: state, report: report, compact: compact).id("forecast")
+                        TokenBreakdown(state: state, report: report, compact: compact).id("ranking")
+                        TokenLenses(state: state, report: report, compact: compact).id("lenses")
+                    }.scrollTargetLayout().frame(maxWidth: Theme.maxPageWidth)
+                        .padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: .infinity)
+                }.scrollPosition($state.position).scrollBounceBehavior(.basedOnSize)
+            } else if state.failure.isEmpty {
+                Notice(title: "正在读取本机账本")
+            } else {
+                Notice(title: state.failure)
+            }
+            if state.filtersOpen {
+                Color.black.opacity(0.001).contentShape(Rectangle())
+                    .onTapGesture {
+                        state.filtersOpen = false
+                        rateOpen = false
+                    }
+                    .accessibilityHidden(true)
+                TokenFilterPanel(state: state, rateOpen: $rateOpen, input: $input,
+                                 hasConditions: !conditions.isEmpty)
+                    .padding(.leading, panelX).padding(.top, 6)
+                    .transition(reduced ? .identity : .opacity)
+            }
+        }
+        .animation(reduced ? nil : .easeOut(duration: 0.14), value: state.filtersOpen)
+        .overlay(alignment: .bottom) {
+            if state.report != nil && !state.failure.isEmpty {
+                FloatingToast(text: state.failure, tone: Theme.waiting) {
+                    ActionButton("重试", kind: .outline, height: 24) { state.refresh(force: true) }
+                }.padding(.bottom, 18)
+            }
+        }
+    }
+
+    private func toolbar(compact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 12) {
             InsetSeg(items: ["今天", "7 天", "30 天", "全部"], selected: $state.range, compact: compact)
             let suffix = conditions.isEmpty ? "" : " \(conditions.count)"
             Button {

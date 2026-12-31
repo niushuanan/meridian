@@ -8,6 +8,7 @@ package struct WorkbenchConfig: Codable, Equatable, Sendable {
     package var workflow = WorkflowConfig()
     package var projects = [ProjectRule]()
     package var workspaces = [WorkspaceEntry]()
+    package var gitAuthorAliases: [String]?
     package var monitor = MonitorConfig()
     package var routing = RoutingConfig()
     package var usage = UsageConfig()
@@ -38,23 +39,6 @@ package struct ProjectRule: Codable, Equatable, Sendable, Identifiable {
         self.id = id
         self.name = name
         self.aliases = aliases
-    }
-}
-
-package struct WorkspaceEntry: Codable, Equatable, Sendable, Identifiable {
-    package var id, path, name, projectID: String
-    package var enabled: Bool
-    package var agentAliases: [String: String]
-    package func applies(to agentID: String) -> Bool { agentAliases.isEmpty || agentAliases[agentID] != nil }
-
-    package init(id: String, path: String, name: String = "", projectID: String = "",
-                 enabled: Bool = true, agentAliases: [String: String] = [:]) {
-        self.id = id
-        self.path = path
-        self.name = name
-        self.projectID = projectID
-        self.enabled = enabled
-        self.agentAliases = agentAliases
     }
 }
 
