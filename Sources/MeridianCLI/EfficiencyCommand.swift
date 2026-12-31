@@ -13,25 +13,28 @@ extension Meridian {
         let sync = args.action == "sync"
         let result = try await reader.refresh(config, force: sync, now: now)
         func optional(_ number: Double?) -> Any { number.map { $0 as Any } ?? NSNull() }
-        let statuses = result.repositories.map { item -> Record in
+        let project = args["project"] ?? ""
+        let selected = result.repositories.filter { project.isEmpty || $0.project == project }
+        if !project.isEmpty && selected.isEmpty { throw Failure.missing }
+        let statuses = selected.map { item -> Record in
             let status = item.status
             return ["name": Output.safe(item.name), "project": Output.safe(item.project),
                     "adapter": status.adapter.rawValue, "connected": status.ready,
                     "lastSync": status.synced?.ISO8601Format() ?? "", "issue": Output.safe(status.issue)]
         }
-        let warnings = result.warnings + result.repositories.map(\.status.issue).filter { !$0.isEmpty }
+        let warnings = result.warnings + selected.map(\.status.issue).filter { !$0.isEmpty }
         var data: Record = ["repositories": statuses.count, "sources": statuses, "warnings": warnings.map(Output.safe),
-                            "connected": result.repositories.count { $0.status.ready }]
+                            "connected": selected.count { $0.status.ready }]
         if sync { return data }
 
         let source = isolated ? TokenSource(base: profile, fetch: { nil }) : TokenSource(base: profile)
         let ledger = await EfficiencyLedger.read(root: root, config: config, feed: LedgerFeed(base: profile, source: source),
                                                  previous: FactorySnapshot(rules: config.projects), now: now)
-        let project = args["project"] ?? ""
-        if !project.isEmpty, !result.repositories.contains(where: { $0.project == project }) { throw Failure.missing }
         let report = EfficiencyReport(snapshot: result, ledger: ledger, rules: config.projects,
                                       days: length == 0 ? nil : length, project: project, includeMerges: args.has("include-merges"))
         data["range"] = range
+        data["includeMerges"] = args.has("include-merges")
+        if !project.isEmpty { data["project"] = Output.safe(project) }
         data["warnings"] = report.warnings.map(Output.safe)
         data["commits"] = report.commits
         data["activeDays"] = report.active

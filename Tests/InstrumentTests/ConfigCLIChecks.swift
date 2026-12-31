@@ -116,12 +116,24 @@ extension Core {
         _ = try git.output(["-C", repo.path, "config", "user.name", "Tester"])
         _ = try git.output(["-C", repo.path, "config", "user.email", "test@example.invalid"])
         _ = try git.output(["-C", repo.path, "commit", "--allow-empty", "-m", "fix: 修正导出"])
-        let workspace = Data(#"{"workspaces":[{"id":"editor","path":"~/editor","ciAdapter":"none"}]}"#.utf8)
+        let site = profile.appending(path: "site")
+        _ = try git.output(["init", "-b", "trunk", site.path])
+        _ = try git.output(["-C", site.path, "config", "user.name", "Tester"])
+        let workspace = Data(#"""
+        {"workspaces":[{"id":"editor","path":"~/editor","ciAdapter":"none"},
+                       {"id":"site","path":"~/site","ciAdapter":"none"}]}
+        """#.utf8)
         try run(["config", "apply", "--stdin"], input: workspace)
         let summary = try run(["efficiency", "summary", "--range", "30d"])
         equal(summary.number("commits"), 1)
         equal(summary["ciFirstPassRate"] is NSNull, true)
-        equal(try run(["efficiency", "sync"]).number("repositories"), 1)
+        equal(summary.number("repositories"), 2)
+        let project = try run(["efficiency", "summary", "--project", "editor", "--range", "today", "--include-merges"])
+        equal(project.number("repositories"), 1)
+        equal(project.number("commits"), 1)
+        equal(project["includeMerges"] as? Bool, true)
+        equal(project["freshTokensPerCommit"] is NSNull && project["costUSDPerCommit"] is NSNull, true)
+        equal(try run(["efficiency", "sync"]).number("repositories"), 2)
         try run(["efficiency", "summary", "--range", "3d"], exit: 2)
         print("PASS Config CLI · detect, doctor, init, show, apply, export, reset, custom terminal, multi-agent skills")
     }
