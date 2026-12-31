@@ -8,7 +8,7 @@ struct PromptCapsule: View {
     @State private var recoil = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        PromptBody(state: state) {
             if !state.attachments.isEmpty { AttachmentStrip(state: state) }
             if state.awaitingText {
                 CapsuleProgress(state: state, recording: true)
@@ -21,12 +21,8 @@ struct PromptCapsule: View {
                     }
                     .controlID("agent-editor")
                 if !state.issue.isEmpty { issueLine.controlID("agent-issue") }
-                footer
             }
         }
-        .padding(.horizontal, 15).padding(.vertical, 11)
-        .frame(minHeight: 73)
-        .modifier(HudSurface(floating: state.floating, radius: 18, busy: state.awaitingText, poster: state.poster))
         .overlay {
             if state.dragging {
                 Text("松开以添加图片或文件").ui(12, .medium, HudPalette.primary)
@@ -59,36 +55,83 @@ struct PromptCapsule: View {
             .buttonStyle(.plain).focusEffectDisabled()
         } else { message }
     }
+}
+
+// Without an editor the entire footer is passive, including the send label.
+struct PromptBody<Content: View>: View {
+    var state: AgentState?
+    var hovered = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let busy = state?.awaitingText == true
+        VStack(alignment: .leading, spacing: 8) {
+            content()
+            if !busy { footer }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 11)
+        .frame(minHeight: 73)
+        .modifier(HudSurface(floating: state?.floating == true, radius: 18,
+                             fill: hovered ? HudPalette.hover : HudPalette.surface, busy: busy, poster: state?.poster))
+    }
 
     private var footer: some View {
         HStack(spacing: 5) {
-            PromptTool(symbol: "paperclip", label: "添加附件", action: state.chooseFiles)
-            PromptTool(symbol: "mic", label: "继续口述", action: state.listen)
-            PresetTrigger(state: state)
-            if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
-            else if !state.attachments.isEmpty {
-                Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
+            PromptTool(symbol: "paperclip", label: "添加附件", action: state?.chooseFiles)
+            PromptTool(symbol: "mic", label: "继续口述", action: state?.listen)
+            if let state {
+                PresetTrigger(state: state)
+                if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
+                else if !state.attachments.isEmpty {
+                    Text("\(state.attachments.count) 个附件").ui(11, .regular, HudPalette.muted)
+                }
+                Spacer(minLength: 2)
+                if state.editing && state.issue.isEmpty { Text("⇧↩ 换行").ui(10.5, .regular, HudPalette.muted) }
+                SendAction(state: state)
+            } else {
+                PresetLabel()
+                Spacer(minLength: 2)
+                SendLabel().scrollTargetFrame("agent-idle-send")
             }
-            Spacer(minLength: 2)
-            if state.editing && state.issue.isEmpty { Text("⇧↩ 换行").ui(10.5, .regular, HudPalette.muted) }
-            SendAction(state: state)
         }.frame(height: 24)
     }
 }
 
 private struct PromptTool: View {
     let symbol, label: String
-    let action: () -> Void
+    let action: (() -> Void)?
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).ui(13, .medium, hovered ? HudPalette.primary : HudPalette.muted)
-                .frame(width: 24, height: 24)
-                .insetWell(radius: 6, color: hovered ? HudPalette.hover : .clear).contentShape(Rectangle())
+        let icon = Image(systemName: symbol).ui(13, .medium, hovered ? HudPalette.primary : HudPalette.muted)
+            .frame(width: 24, height: 24)
+        if let action {
+            Button(action: action) {
+                icon.insetWell(radius: 6, color: hovered ? HudPalette.hover : .clear).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
+            .accessibilityLabel(label).help(label)
+        } else {
+            icon
         }
-        .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .accessibilityLabel(label).help(label)
+    }
+}
+
+private struct SendLabel: View {
+    var title: String?
+    var ready = true
+    var hovered = false
+    var streaming: AgentState?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let streaming { MatchingArc(state: streaming, compact: true) }
+            Text(title ?? "发送 ↩").ui(11.5, .semibold, ready ? .white : HudPalette.muted)
+        }
+        .padding(.horizontal, 10).frame(height: 24)
+        .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
+        .animation(.easeOut(duration: 0.16), value: ready)
+        .fixedSize().contentShape(Capsule())
     }
 }
 
@@ -96,14 +139,14 @@ private struct SendAction: View {
     let state: AgentState
     @State private var hovered = false
 
-    private var label: String {
+    private var label: String? {
         if state.sending { return "正在派发" }
         if let pending = state.pending { return pending.canCheck ? "再查回执 ↩" : "待核对" }
         if state.retry { return "重试 ↩" }
         if state.streaming { return "正在整理" }
         if state.routeBusy || state.locating != nil { return state.target == nil ? "正在匹配" : "正在复核" }
         if state.savingFiles { return "正在添加" }
-        return "发送 ↩"
+        return nil
     }
 
     var body: some View {
@@ -115,14 +158,7 @@ private struct SendAction: View {
         } else {
             let ready = state.canSend
             Button(action: state.send) {
-                HStack(spacing: 5) {
-                    if state.streaming { MatchingArc(state: state, compact: true) }
-                    Text(label).ui(11.5, .semibold, ready ? .white : HudPalette.muted)
-                }
-                .padding(.horizontal, 10).frame(height: 24)
-                .background(ready ? (hovered ? HudPalette.soft : HudPalette.accent) : HudPalette.hover, in: Capsule())
-                .animation(.easeOut(duration: 0.16), value: ready)
-                .fixedSize().contentShape(Capsule())
+                SendLabel(title: label, ready: ready, hovered: hovered, streaming: state.streaming ? state : nil)
             }
             .buttonStyle(HudPress()).focusEffectDisabled().onHover { hovered = $0 }
             .disabled(!ready).allowsHitTesting(!state.presetMenuOpen)

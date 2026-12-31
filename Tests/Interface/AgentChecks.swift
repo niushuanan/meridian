@@ -4,28 +4,43 @@ import AppKit
 @testable import WorkbenchCore
 
 extension InterfaceChecks {
+    func showIdleWindow(_ controller: DashboardWindow) -> NSWindow {
+        let window = controller.window
+        controller.show(activate: false)
+        Capture.isolatePointer(in: window)
+        // Keep the visible edge clear of other capture windows so AppKit can report real visibility.
+        window.level = .floating
+        window.orderFrontRegardless()
+        window.makeKey()
+        return window
+    }
+
     func testAgent(_ work: URL) async throws {
         let model = Scenes.make()
         model.navigate(.agent)
         let state = model.agent
         state.routing.overview = Scenes.sampleScope()
-        let controller = DashboardWindow(model)
-        let window = controller.window
-        controller.show(activate: false)
-        window.makeKey()
-        Capture.isolatePointer(in: window)
+        let controller = DashboardWindow(model, size: Capture.wide)
+        let window = showIdleWindow(controller)
         defer { window.close() }
-        model.setWindowVisible(true)
+        try await waitForControl(window, "agent-idle-card") { model.agentPageVisible }
         try await Capture.settle(window)
-        let home = Capture.frame(window, "agent-hero")
-        try require(home != nil && Capture.frame(window, "agent-idle-item-0") != nil, "没有显示待机首张卡片")
+        let home = try Capture.agentLayout(window, idle: true)
+        guard let root = window.contentView?.superview, let send = Capture.frame(window, "agent-idle-send") else {
+            throw Problem("没有显示待机发送位")
+        }
+        try require(Capture.frame(window, "agent-idle-item-0") != nil && Capture.frame(window, "agent-send") == nil,
+                    "待机首条未显示，或挂载了真实发送按钮")
+        try Capture.save(root, work, "agent-home-wide")
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            if CommandLine.arguments.contains("--chrome"), let root = window.contentView?.superview {
+            if CommandLine.arguments.contains("--chrome") {
                 let film = try NativeFilm(work, "agent-idle-carousel", frames: 72)
                 let clock = ContinuousClock(), start = clock.now
                 for frame in 0..<72 {
                     try await clock.sleep(until: start + .milliseconds(frame * 50))
-                    try autoreleasepool { film.add(try NativeFilm.image(root, scale: 1), delay: 0.05) }
+                    try autoreleasepool { film.add(try NativeFilm.image(root), delay: 0.05) }
+                    try require(Capture.agentLayout(window, idle: true) == home && Capture.frame(window, "agent-idle-send") == send,
+                                "轮播第 \(frame) 帧的外框或底栏发生位移")
                 }
                 try film.finish()
             }
@@ -36,12 +51,24 @@ extension InterfaceChecks {
             try await Task.sleep(for: .seconds(3))
             model.navigate(.agent)
             try await Capture.settle(window)
-            try require(Capture.frame(window, "agent-idle-item-1") != nil, "切走页面后待机卡片仍在轮播")
+            try require(Capture.frame(window, "agent-idle-item-1") != nil, "切走页面后待机胶囊仍在轮播")
         }
-        try await Capture.click(window, "agent-idle-card")
+        let catalog = ContextSnapshot(candidates: [RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian")],
+                                      profile: work)
+        state.snapshot = Task { catalog }
+        let tap = Task { @MainActor in try await Capture.click(window, "agent-idle-send") }
+        try await waitForControl(window, "agent-editor")
+        for _ in 0..<12 {
+            try require(Capture.agentLayout(window, idle: false) == home, "点击接管时精灵或双胶囊跳动")
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try await tap.value
         try require(state.stage == .composing && state.prompt.isEmpty && window.firstResponder === state.editor &&
-                    state.editor != nil && Capture.frame(window, "agent-hero") == home, "点击待机卡片没有原地聚焦空草稿")
+                    state.editor != nil && state.target?.isNew == true && !state.canSend && state.shipment == nil,
+                    "点击待机发送位没有聚焦新对话空草稿或发生误投")
+        try Capture.save(root, work, "agent-idle-takeover-wide")
         state.reset()
+        window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
         func press(_ value: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) {
             let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
@@ -64,11 +91,18 @@ extension InterfaceChecks {
         press("\u{1B}", 53)
         try require(state.recorder.binding.label == "⌥ Space" && !state.recorder.recording, "Cancel changed the binding")
 
+        let compact = try Capture.agentLayout(window, idle: true)
+        try Capture.save(root, work, "agent-home-compact")
+        state.snapshot = Task { catalog }
         press("b", 11)
         try await Capture.settle(window)
-        try require(state.prompt == "b" && state.stage == .composing && !state.floating && Capture.frame(window, "agent-hero") == home,
-                    "Typing on the idle page did not open the draft directly")
+        try require(Capture.agentLayout(window, idle: false) == compact && state.prompt == "b" && state.stage == .composing &&
+                    !state.floating && window.firstResponder === state.editor && state.shipment == nil,
+                    "直接打字时双胶囊移动、首字丢失或混入了待机口述")
+        try Capture.save(root, work, "agent-idle-typing-compact")
+        print("PASS Commander · idle → editor · wide \(home.route), compact \(compact.route) · identical hero and both capsules")
         state.reset()
+        window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
         try await Capture.click(window, "agent-hero")
         try require(state.stage == .listening && !state.floating, "Page opened the desktop HUD")

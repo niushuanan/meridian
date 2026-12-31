@@ -70,26 +70,36 @@ private extension RouterPreset {
     }
 }
 
+struct PresetLabel: View {
+    var name: String?
+    var tint = HudPalette.muted
+    var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(name ?? "无预设后缀").ui(11.5, .medium, tint).lineLimit(1)
+            Image(systemName: "chevron.down").ui(8.5, .semibold, tint)
+                .rotationEffect(.degrees(expanded ? 180 : 0))
+                .animation(reduced ? nil : .easeOut(duration: 0.18), value: expanded)
+        }
+        .padding(.horizontal, 8).frame(height: 24)
+    }
+}
+
 struct PresetTrigger: View {
     let state: AgentState
     @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         let preset = state.activePreset
         let active = hovered || state.presetMenuOpen
         let tint = preset == nil ? HudPalette.muted : preset?.speedLabel == nil ? HudPalette.soft : HudPalette.warning
         Button(action: state.togglePresets) {
-            HStack(spacing: 5) {
-                Text(preset?.name ?? (state.presetIssue.isEmpty ? "无预设后缀" : "检查预设"))
-                    .ui(11.5, .medium, tint).lineLimit(1)
-                Image(systemName: "chevron.down").ui(8.5, .semibold, tint)
-                    .rotationEffect(.degrees(state.presetMenuOpen ? 180 : 0))
-                    .animation(reduced ? nil : .easeOut(duration: 0.18), value: state.presetMenuOpen)
-            }
-            .padding(.horizontal, 8).frame(height: 24)
-            .insetWell(radius: 7, color: active ? HudPalette.hover : .clear)
-            .contentShape(Rectangle())
+            PresetLabel(name: preset?.name ?? (state.presetIssue.isEmpty ? nil : "检查预设"),
+                        tint: tint, expanded: state.presetMenuOpen)
+                .insetWell(radius: 7, color: active ? HudPalette.hover : .clear)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusEffectDisabled().controlID("agent-preset")
         .onHover { hovered = $0 }
