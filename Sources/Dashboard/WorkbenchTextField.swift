@@ -8,6 +8,7 @@ struct WorkbenchTextField: View {
     var height: CGFloat = 30
     var size: CGFloat = 12.5
     var plain = false
+    private let secure, digitsOnly: Bool
     var focusOnAppear = false
     var submitOnBlur = false
     var submit: () -> Void = {}
@@ -16,10 +17,11 @@ struct WorkbenchTextField: View {
     private var emphasize = false
     @State private var focused = false
     @State private var hovered = false
+    @State private var revealed = false
 
     init(_ prompt: String, text: Binding<String>, icon: String? = "magnifyingglass",
-         height: CGFloat = 30, size: CGFloat = 12.5, plain: Bool = false,
-         focusOnAppear: Bool = false, submitOnBlur: Bool = false,
+         height: CGFloat = 30, size: CGFloat = 12.5, plain: Bool = false, secure: Bool = false,
+         digitsOnly: Bool = false, focusOnAppear: Bool = false, submitOnBlur: Bool = false,
          submit: @escaping () -> Void = {}, cancel: (() -> Void)? = nil) {
         self.prompt = prompt
         _text = text
@@ -27,6 +29,8 @@ struct WorkbenchTextField: View {
         self.height = height
         self.size = size
         self.plain = plain
+        self.secure = secure
+        self.digitsOnly = digitsOnly
         self.focusOnAppear = focusOnAppear
         self.submitOnBlur = submitOnBlur
         self.submit = submit
@@ -42,13 +46,19 @@ struct WorkbenchTextField: View {
     }
 
     var body: some View {
+        let masked = secure && !revealed
         HStack(spacing: percentage ? 3 : 7) {
             if let icon { Image(systemName: icon).ui(size - 1, .regular, Theme.control) }
             Input(prompt: prompt, value: $text, focused: $focused, size: size,
-                  percentage: percentage, emphasize: emphasize,
+                  percentage: percentage, emphasize: emphasize, secure: masked, digitsOnly: digitsOnly,
                   autofocus: focusOnAppear, submitOnBlur: submitOnBlur, submit: submit, cancel: cancel)
-                .frame(height: ceil(size * 1.5)).focusEffectDisabled()
+                .id(masked).frame(height: ceil(size * 1.5)).focusEffectDisabled()
             if percentage { Text("%").ui(11.5, .regular, Theme.control).fixedSize() }
+            if secure {
+                let label = revealed ? "隐藏密码" : "显示密码"
+                ActionButton("", icon: revealed ? "eye.slash" : "eye") { revealed.toggle() }
+                    .controlLabel(label).help(label)
+            }
         }
         .padding(.horizontal, plain ? 0 : percentage ? 8 : 10)
         .frame(height: height)
@@ -69,7 +79,7 @@ struct WorkbenchTextField: View {
         @Binding var value: String
         @Binding var focused: Bool
         let size: CGFloat
-        let percentage, emphasize: Bool
+        let percentage, emphasize, secure, digitsOnly: Bool
         let autofocus, submitOnBlur: Bool
         let submit: () -> Void
         let cancel: (() -> Void)?
@@ -128,10 +138,13 @@ struct WorkbenchTextField: View {
             func controlTextDidChange(_ note: Notification) {
                 guard let field = note.object as? NSTextField else { return }
                 let text = field.stringValue
-                if !input.percentage { input.value = text; return }
-                if text.utf8.count <= 2 && text.utf8.allSatisfy({ (48...57).contains($0) }) {
-                    draft = text
-                } else { field.stringValue = draft }
+                if input.percentage || input.digitsOnly {
+                    guard (!input.percentage || text.utf8.count <= 2) && text.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                        field.stringValue = input.percentage ? draft : input.value
+                        return
+                    }
+                }
+                if input.percentage { draft = text } else { input.value = text }
             }
             func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
                 guard !textView.hasMarkedText() else { return false }
@@ -148,14 +161,14 @@ struct WorkbenchTextField: View {
             }
         }
         func makeCoordinator() -> Coordinator { Coordinator(self) }
-        func sizeThatFits(_ proposal: ProposedViewSize, nsView: Field, context: Context) -> CGSize? {
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
             guard let width = proposal.width else { return nil }
             return CGSize(width: width, height: ceil(size * 1.5))
         }
 
-        func makeNSView(context: Context) -> Field {
-            let field = Field(frame: .zero)
-            field.primary = autofocus
+        func makeNSView(context: Context) -> NSTextField {
+            let field: NSTextField = secure ? NSSecureTextField(frame: .zero) : Field(frame: .zero)
+            (field as? Field)?.primary = autofocus
             field.delegate = context.coordinator
             field.isBordered = false
             field.isBezeled = false
@@ -176,7 +189,7 @@ struct WorkbenchTextField: View {
             return field
         }
 
-        func updateNSView(_ field: Field, context: Context) {
+        func updateNSView(_ field: NSTextField, context: Context) {
             context.coordinator.input = self
             field.isEnabled = context.environment.isEnabled
             if percentage {

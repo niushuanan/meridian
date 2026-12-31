@@ -213,8 +213,7 @@ import AppKit
         try await click("board-collector-add")
         try require(model.board.tool == .environments, "无可用环境时未直达环境管理")
         try await click("monitor-enabled")
-        try await click("monitor-add")
-        guard let added = config.value.monitor.targets.last, added.id != "live" else { throw Problem("没有添加环境") }
+        let added = try await checkBoardConnection(window, config: config, store: store, work: work)
         try await edit("target-name-" + added.id, "测试站")
         try await click("target-enabled-" + added.id)
         try await edit("target-name-live", "生产站")
@@ -262,6 +261,7 @@ import AppKit
         let exported = config.clipboard.string(forType: .string) ?? ""
         let saved = try store.load()
         try require(!exported.isEmpty && !exported.contains("fixture.invalid"), "导出为空或带出监控私有信息")
+        try checkPublicTargets(Data(exported.utf8))
         config.save { $0.workflow.outside = nil }
         try await Capture.settle(window)
         try await click("settings-import")

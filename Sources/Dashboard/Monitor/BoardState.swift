@@ -37,6 +37,7 @@ import WorkbenchCore
         didSet { if environment != oldValue { resetReview() } }
     }
     var tool: Tool?
+    var demoConnections = [String: MonitorConnection]()
     var mode = Mode.review
     var layout = Layout.carousel
     var fromGrid = false

@@ -27,6 +27,8 @@ struct SettingsCopyButton: View {
 struct SettingField: View {
     let title: String
     let value: String
+    var secure = false
+    var digitsOnly = false
     var preview: ((String?) -> Void)?
     let save: (String) -> Void
     @State private var draft: String?
@@ -35,7 +37,7 @@ struct SettingField: View {
         WorkbenchTextField(title, text: Binding(get: { draft ?? value }, set: { text in
             draft = text
             preview?(text)
-        }), icon: nil, size: 13, submitOnBlur: true, submit: {
+        }), icon: nil, size: 13, secure: secure, digitsOnly: digitsOnly, submitOnBlur: true, submit: {
             if let draft, draft != value { save(draft) }
             draft = nil
             preview?(nil)
