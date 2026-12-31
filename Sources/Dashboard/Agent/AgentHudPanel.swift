@@ -88,6 +88,7 @@ import SwiftUI
         state.focusRequested = false
         state.inputKeys.removeAll()
         state.presetMenuOpen = false
+        state.clearPreview()
         state.expanded = false
         state.highlighted = nil
         if firstResponder is PromptText { makeFirstResponder(nil) }
@@ -139,6 +140,7 @@ import SwiftUI
     }
 
     func hide() {
+        state.clearPreview()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }

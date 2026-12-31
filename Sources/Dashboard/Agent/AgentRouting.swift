@@ -9,6 +9,7 @@ extension AgentState {
         guard !locked else { return }
         stopLocating()
         plan = nil
+        clearPreview()
         expanded = false
         let current = target
         candidates.removeAll { !routing.overview.scope.allows($0.client, $0.folderPath) }
@@ -81,6 +82,7 @@ extension AgentState {
         candidates.removeAll { row in !agents.contains { $0.client == row.client } }
         selected = previous.flatMap { candidates.firstIndex(of: $0) } ?? (pinned ? nil : 0)
         highlighted = nil
+        clearPreview()
         if candidates.isEmpty { expanded = false }
         reconcilePreset()
         guard stage == .composing, profile != nil else { return }
@@ -102,6 +104,7 @@ extension AgentState {
                 matches.removeAll { $0 == kept }
                 matches.insert(kept, at: 0)
             }
+            clearPreview()
             candidates = matches
             selected = pinned && kept == nil ? nil : 0
             if selected == nil {
@@ -155,6 +158,7 @@ extension AgentState {
             case .request(let clip): audio = clip
             case .snapshot, .edit:
                 if target == nil {
+                    clearPreview()
                     candidates = snapshot.fallback(for: text)
                     selected = 0
                 }
@@ -169,6 +173,7 @@ extension AgentState {
                 audio = nil
             }
             guard let router else {
+                clearPreview()
                 candidates = snapshot.fallback(for: text)
                 selected = 0
                 reconcilePreset()
@@ -193,6 +198,7 @@ extension AgentState {
     private func suggest(_ plan: RoutePlan) {
         self.plan = plan
         let changed = target != plan.candidates.first
+        clearPreview()
         candidates = plan.candidates
         title = plan.title
         mode = plan.mode

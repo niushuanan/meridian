@@ -23,6 +23,14 @@ import WorkbenchCore
     let voice = VoiceController()
     let flight = AgentFlight()
     @ObservationIgnored var panel: AgentHudPanel?
+    @ObservationIgnored var previewPanel: CandidatePreviewPanel?
+    @ObservationIgnored weak var candidateListView: NSView?
+    @ObservationIgnored var hoveredCandidate: Int?
+    @ObservationIgnored var previewTask: Task<Void, Never>?
+    @ObservationIgnored var previewLoadingTask: Task<Void, Never>?
+    @ObservationIgnored var previewShowTask: Task<Void, Never>?
+    @ObservationIgnored var previewHideTask: Task<Void, Never>?
+    @ObservationIgnored var previewGeneration = 0
     @ObservationIgnored var idle: () -> Void = {}
     @ObservationIgnored var snapshot: Task<ContextSnapshot, Never>?
     @ObservationIgnored var capture: Task<Void, Never>?
@@ -59,7 +67,12 @@ import WorkbenchCore
     // A missing pinned conversation leaves no default until the user picks a replacement.
     var selected: Int? = 0
     var highlighted: Int?
-    var expanded = false
+    var previewIndex: Int?
+    var previewLoading = false
+    var turnPreviews = [String: ConversationTurnPreview]()
+    var expanded = false {
+        didSet { if oldValue && !expanded { clearPreview() } }
+    }
     var editing = false
     var focusRequested = false
     var routeBusy = false
@@ -182,6 +195,7 @@ import WorkbenchCore
     func dismiss() {
         guard !sending, !fading else { return }
         cancelInput()
+        clearPreview()
         expanded = false
         presetMenuOpen = false
         if stage != .dispatched { pose = .dismissing }
@@ -220,6 +234,7 @@ import WorkbenchCore
         if floating || flight.start != nil { flight.clear() }
         cancelInput()
         stopObservingHudConfig()
+        clearPreview()
         panel?.hide()
         panel = nil
         stage = .idle

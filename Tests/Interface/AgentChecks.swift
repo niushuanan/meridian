@@ -170,6 +170,7 @@ extension InterfaceChecks {
         try await testDraftRouting(work)
         try await testScopeEditing()
         try await testIdleFeed(work)
+        try await testCandidatePreview(work)
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 
