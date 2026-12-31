@@ -285,7 +285,7 @@ extension Core {
         equal(returned.text("branch"), "release/next")
         equal(try run(["work", "done", "--id", opened.text("id")]).text("branch"), "release/next")
         let local = try run(["work", "update", "--project", "MERIDIAN", "--title", "本地验收", "--client", "codex"])
-        equal(local.text("project"), "Meridian")
+        equal(local.text("project"), "MERIDIAN")
         equal(local.text("branch"), "main")
         equal(try run(["work", "feed", "--project", "meridian"]).number("count"), 1)
         let digest = try run(["digest", "--hours", "1", "--project", "  MERIDIAN "])

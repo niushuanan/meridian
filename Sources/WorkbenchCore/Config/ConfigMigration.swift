@@ -16,6 +16,16 @@ struct ConfigMigration {
         }
     }
 
+    private func recordedProjects() throws -> [String] {
+        let file = root.appending(path: "Factory/events.sqlite")
+        guard (FileStamp(file)?.size ?? 0) > 0 else { return [] }
+        return try Database.readSQLite(.file(file)) { db in
+            var projects = [String]()
+            try db.query("SELECT DISTINCT project FROM events ORDER BY project") { projects.append($0.text(0)) }
+            return projects
+        }
+    }
+
     func seed() throws -> WorkbenchConfig {
         let scopeFile = root.appending(path: "Router/scope.json")
         let scope: RouterScope? = (FileStamp(scopeFile)?.size ?? 0) > 0 ? try scopeFile.decode(RouterScope.self) : nil
@@ -24,8 +34,8 @@ struct ConfigMigration {
         let schedule = BoardSchedule(profile: profile)
         let daily = (FileStamp(schedule.file)?.size ?? 0) > 0 ? try schedule.read() : nil
         let monitor = try MonitorFiles(profile: profile).read()
-        let existing = try scope != nil || presets != nil || daily != nil || monitor != nil ||
-            populated(root.appending(path: "Factory/events.sqlite"), ["events"]) ||
+        let recorded = try recordedProjects()
+        let existing = try scope != nil || presets != nil || daily != nil || monitor != nil || !recorded.isEmpty ||
             populated(root.appending(path: "Monitor/board.sqlite"), ["pins", "runs"])
         var config = WorkbenchConfig()
         let detect = ConfigDetect(profile: profile)
@@ -40,21 +50,22 @@ struct ConfigMigration {
         config.routing.contextSources = config.routeAgents.map(\.id)
         guard existing else { return config }
         config.workflow = .v8
-        config.projects = [
-            .init(id: "limix", name: "Limix"),
-            .init(id: "meridian", name: "Meridian", aliases: ["xiaozhuang's big brother", "big-brother", "bigbrother"])
-        ]
         config.home = "token"
         config.onboardingDismissed = true
         config.routing.contextSources.append("coord")
-        if let scope {
-            config.workspaces = scope.entries(previous: [], projects: config.projects)
-        } else {
+        let workspaces: RouterScope
+        if let scope { workspaces = scope }
+        else {
             let probe = ContextProbe(profile: profile)
             let rows = config.routeAgents.flatMap { probe.rows($0.client, .index).map(\.candidate) }
-            config.workspaces = RouterScope.discover(rows, profile: profile, saved: nil)
-                .entries(previous: [], projects: config.projects)
+            workspaces = RouterScope.discover(rows, profile: profile, saved: nil)
         }
+        var names = WorkProject.Names(rules: [])
+        for project in recorded { names.include(project) }
+        // A folder alone is not an explicit assignment. A linked checkout can have a different name.
+        config.workspaces = workspaces.entries(previous: [], projects: names.inferredRules)
+        for entry in config.workspaces { names.include(entry.name) }
+        config.projects = names.inferredRules
         config.routing.presets = try presets ?? RouterPresetStore(root: nil).load()
         config.collaboration.mode = .loop
         config.collaboration.defaultLoopID = "ag-codex"

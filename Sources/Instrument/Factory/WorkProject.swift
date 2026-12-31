@@ -79,6 +79,13 @@ package struct WorkProject: Sendable {
             }
         }
 
+        package var inferredRules: [ProjectRule] {
+            groups.compactMap { group in
+                let project = group.best
+                return project.key.isEmpty ? nil : ProjectRule(id: project.key, name: project.displayName)
+            }
+        }
+
         package func displayName(for spelling: String) -> String {
             if let group = groups.first(where: { $0.aliases.contains(spelling) }) { return group.best.displayName }
             let incoming = WorkProject(spelling, rules: rules)

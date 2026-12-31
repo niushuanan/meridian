@@ -67,6 +67,12 @@ extension Core {
         try checkOpenWorkflow(store)
         try await checkDrivers(store)
         try checkMigration(profile.appending(path: "upgrade"))
+        let folders = ConfigStore(profile: profile.appending(path: "only-folders"))
+        let scope = RouterScope(folders: [.init(.codex, path: "/demo/studio-mono"), .init(.antigravity, path: "/demo/desk")])
+        let directory = folders.root.appending(path: "Router")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(scope).write(to: directory.appending(path: "scope.json"))
+        equal(try folders.initialize().projects.map(\.name), ["studio", "desk"])
         let old = ConfigStore(profile: profile.appending(path: "only-events"))
         let ledger = FactoryLedger(root: old.root)
         expectFailure { try ledger.append(WorkUpdate()) }
@@ -76,7 +82,9 @@ extension Core {
         opened.project = "本地"
         opened.title = "升级前的任务"
         try ledger.append(opened)
-        equal(try old.initialize().workflow, .v8)
+        let restored = try old.initialize()
+        equal(restored.workflow, .v8)
+        equal(restored.projects.map(\.name), ["本地"])
         print("PASS Config · empty startup, migration, private targets, schedule, stages, windows, drivers and command receipts")
     }
 
@@ -247,13 +255,22 @@ extension Core {
         let legacy = presetsOnly.root.appending(path: "Router")
         try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
         try JSONEncoder().encode([preset]).write(to: legacy.appending(path: "presets.json"))
-        equal(try presetsOnly.initialize().routing.presets, [preset])
+        let migrated = try presetsOnly.initialize()
+        equal(migrated.routing.presets, [preset])
+        equal(migrated.projects, [])
         let jobOnly = ConfigStore(profile: profile.appending(path: "job-only"))
         let job = BoardSchedule(profile: jobOnly.profile).file
         try FileManager.default.createDirectory(at: job.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: schedule.file, to: job)
         equal(try jobOnly.initialize().monitor.schedule?.minute, 30)
+        var previous = WorkUpdate()
+        previous.client = .codex
+        previous.project = "Upgrade"
+        previous.title = "迁移已有项目"
+        try FactoryLedger(root: store.root).append(previous)
         let config = try store.initialize()
+        equal(config.projects, [.init(id: "upgrade", name: "Upgrade")])
+        equal(config.workspaces.map(\.projectID), ["upgrade", "upgrade"])
         equal(config.home, "token")
         equal(config.onboardingDismissed, true)
         equal(config.workflow, .v8)
