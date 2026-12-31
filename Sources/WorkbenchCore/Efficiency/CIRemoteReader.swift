@@ -8,9 +8,10 @@ struct CIPage: Sendable {
 
     mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
         prior = (previous.prior ?? [:]).filter { $0.value.date >= since }
-        for old in previous.runs where !runs.contains(where: { $0.sameAttempt(as: old) }) {
-            runs.append(old)
+        let retained = previous.runs.filter { old in
+            !runs.contains(where: { $0.sameAttempt(as: old, adapter: adapter) })
         }
+        runs.insert(contentsOf: retained, at: 0)
         runs.removeAll { $0.date < since }
         guard runs.count > 100 else { return }
         let changes = CIChange.group(runs, project: "", name: "", adapter: adapter, prior: prior)
@@ -64,7 +65,7 @@ struct CIRemoteReader: Sendable {
         var page: CIPage
         switch remote.adapter {
         case .github: page = try github(previous.runs)
-        case .gitlab: page = try gitlab()
+        case .gitlab: page = try gitlab(previous.runs)
         case .codeup: page = try await codeup()
         default: throw Problem("请选择 CI 适配器。")
         }
@@ -146,7 +147,7 @@ struct CIRemoteReader: Sendable {
                      workflowID: workflow, createdAt: created)
     }
 
-    private func gitlab() throws -> CIPage {
+    private func gitlab(_ known: [CIRun]) throws -> CIPage {
         let path = "projects/" + remote.encodedPath + "/pipelines"
         let args = ["api", "--hostname", remote.host]
         let url = "\(path)?per_page=\(probe ? 1 : 100)&updated_after=\(since.ISO8601Format())"
@@ -155,7 +156,7 @@ struct CIRemoteReader: Sendable {
         var page = CIPage()
         var jobs = [(index: Int, path: String)]()
         for row in records {
-            guard let run = Self.pipeline(row) else { continue }
+            guard let run = Self.pipeline(row, known: known) else { continue }
             if !run.passed, let id = row.number("id") {
                 jobs.append((page.runs.count, "\(path)/\(id)/jobs?scope%5B%5D=failed&per_page=100"))
             }
@@ -183,13 +184,18 @@ struct CIRemoteReader: Sendable {
         }
     }
 
-    static func pipeline(_ row: Row) -> CIRun? {
+    static func pipeline(_ row: Row, known: [CIRun]) -> CIRun? {
         let result = row.text("status"), ref = row.text("ref")
-        guard ["success", "failed"].contains(result), let date = date(row.text("created_at")) else { return nil }
+        guard ["success", "failed"].contains(result), let created = date(row.text("created_at")) else { return nil }
+        let passed = result == "success", id = row.number("id")
+        // A retry can change the outcome in place. Only count transitions observed in the list.
+        let history = known.filter { id != nil && $0.runID == id }
+        let observed = history.first { $0.passed == passed }?.date
+        let time = observed ?? (history.isEmpty ? created : date(row.text("updated_at")) ?? created)
         let parts = ref.split(separator: "/")
         let number = parts.count >= 3 && parts[0] == "refs" && parts[1] == "merge-requests" ? Int(parts[2]) : nil
         let label = row.text("name")
-        return CIRun(date: date, change: number, branch: ref, passed: result == "success",
-                     failed: result == "failed" ? [label.isEmpty ? "GitLab CI" : label] : [], runID: row.number("id"))
+        return CIRun(date: time, change: number, branch: ref, passed: passed,
+                     failed: passed ? [] : [label.isEmpty ? "GitLab CI" : label], runID: id)
     }
 }

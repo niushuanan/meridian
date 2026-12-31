@@ -26,8 +26,10 @@ package struct CIRun: Codable, Sendable {
         replaceFailures(failed)
     }
 
-    func sameAttempt(as other: Self) -> Bool {
-        if let runID, let id = other.runID { return runID == id && attempt == other.attempt }
+    func sameAttempt(as other: Self, adapter: CIAdapter) -> Bool {
+        if let runID, let id = other.runID {
+            return runID == id && (adapter == .gitlab ? passed == other.passed : attempt == other.attempt)
+        }
         if let attempt, let version = other.attempt { return change == other.change && attempt == version }
         return change == other.change && branch == other.branch && date == other.date
     }
