@@ -83,11 +83,11 @@ extension Core {
         }
         try work.write(["workflow_runs": first], to: "first")
         var rows = [action(101, "push"), action(102, "pull_request", "other"),
-                    action(103, "pull_request_target", "other"), action(104, "merge_group", "other"),
+                    action(103, "pull_request_target", "other"), action(104, "merge_group", "OWNER"),
                     action(105, "push", "other"), action(106, "push")]
         rows[1]["head_commit"] = ["author": ["email": "DEV@example.invalid"]]
         rows[2]["head_commit"] = ["committer": ["email": "former@example.invalid"]]
-        rows[3]["triggering_actor"] = ["login": "OWNER"]
+        rows[4]["triggering_actor"] = ["login": "OWNER"]
         rows[4]["run_attempt"] = 2
         rows[5]["created_at"] = now.addingTimeInterval(-91 * 86400).ISO8601Format()
         for id in 110...132 {
@@ -103,10 +103,10 @@ extension Core {
              "created_at": date, "updated_at": date]
         }
         try work.write((1...100).map { pipeline($0, "schedule") }, to: "pipes-1")
-        var pipes = [pipeline(101, "push"), pipeline(102, "web", "other"), pipeline(103, "merge_request_event"),
+        var pipes = [pipeline(101, "push"), pipeline(102, "web"), pipeline(103, "merge_request_event"),
                      pipeline(104, "parent_pipeline"), pipeline(105, "trigger"), pipeline(106, "external"),
-                     pipeline(107, "push", "robot")]
-        pipes[1]["user"] = ["email": "former@example.invalid"]
+                     pipeline(107, "push", "robot"), pipeline(108, "push", "other")]
+        pipes[7]["user"] = ["email": "former@example.invalid"]
         pipes[2]["user"] = nil
         try work.write(pipes, to: "pipes-2")
         let snapshot = try await work.reader.refresh(work.config, now: now)
@@ -120,7 +120,7 @@ extension Core {
         equal(calls.first, "page")
         equal(calls.count, 21)
         equal(try work.calls("unexpected"), [])
-        equal(snapshot.repositories[2].changes.flatMap(\.attempts).compactMap(\.runID).sorted(), [101, 102, 103, 104])
+        equal(snapshot.repositories[2].changes.flatMap(\.attempts).compactMap(\.runID).sorted(), [101, 103, 108])
         let day = ActivityClock.day(now)
         let stats = CIResults(snapshot.repositories[0].changes, range: (day - 29)...day)
         equal([stats.firstPassed, stats.firstCount, stats.total], [4, 27, 27])
@@ -141,6 +141,16 @@ extension Core {
         }
         equal(migrated.repositories[0].changes.count, 0)
         equal(migrated.repositories[0].status.synced, now.addingTimeInterval(2))
-        print("PASS Personal CI · full scheduled pages, allowed events, two hosts, one login lookup and 20 newest jobs")
+
+        work.config.gitAuthorAliases = nil
+        try work.tool("gh", #"[[ "$4" == user ]] && echo "new-owner" || exit 1"#)
+        let switched = try await work.reader.refresh(work.config, force: true, only: "actions", now: now.addingTimeInterval(3))
+        equal(switched.repositories[0].changes.count, 0)
+        equal(switched.repositories[0].status.ready, false)
+        let cleared = try work.cache.read().first { $0.common.hasSuffix("/actions/.git") }!.ci
+        equal(cleared.login, "new-owner")
+        equal(cleared.synced, nil)
+        equal(cleared.runs.count, 0)
+        print("PASS Personal CI · full scheduled pages, allowed events, two hosts, account switch on failed fetch and 20 newest jobs")
     }
 }

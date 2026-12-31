@@ -22,13 +22,15 @@ extension CIRemoteReader {
             session?.invalidateAndCancel()
         }
         let reader = CodeupReader(source: self, token: token, session: session)
-        return try await reader.read(previous, identity: identity, checkpoint: checkpoint)
+        do { return try await reader.read(previous, identity: identity, checkpoint: checkpoint) }
+        catch URLError.userAuthenticationRequired { throw Problem(CodeupReader.denied) }
     }
 }
 
 // Both transports use the same read-only resources and the same repository deadline.
 struct CodeupReader: Sendable {
     static let concurrency = 4
+    static let denied = "云效授权失败，请检查凭据和仓库读取权限。"
     private static let partial = "云效门禁尚未读完，已保存进度，下次同步会继续。"
     let source: CIRemoteReader
     let token: String?
@@ -54,6 +56,7 @@ struct CodeupReader: Sendable {
         call.setValue(token, forHTTPHeaderField: "x-yunxiao-token")
         let (bytes, response) = try await session.data(for: call)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 { throw URLError(.userAuthenticationRequired) }
         guard status == 200 else { throw Problem("云效读取失败（\(status)），请检查仓库路径和只读权限。") }
         return bytes
     }
@@ -75,7 +78,7 @@ struct CodeupReader: Sendable {
         var page = CIPage(settled: (previous.settled ?? [:]).filter { $0.value >= source.since })
         var seen = [Int: Bool]()
         var saved = 0
-        for index in 1...CIRemoteReader.pageLimit {
+        for index in 1... {
             do {
                 let data = try await request("list-change-requests", "changeRequests",
                                              ["--project-ids", String(id), "--per-page", count, "--page", String(index),
@@ -101,12 +104,9 @@ struct CodeupReader: Sendable {
                 }
                 try await load(pending, repository: id, page: &page)
                 if reachedStart || rows.count < source.pageSize { break }
-                if index == CIRemoteReader.pageLimit {
-                    page.warn("合并请求较多，本次只读取了最近 \(index) 页。")
-                    break
-                }
             } catch {
                 guard !page.runs.isEmpty || page.settled != (previous.settled ?? [:]) else { throw error }
+                if (error as? URLError)?.code == .userAuthenticationRequired { page.warn(Self.denied) }
                 page.interrupt(Self.partial)
                 break
             }
@@ -132,7 +132,7 @@ struct CodeupReader: Sendable {
     private func load(_ pending: [Change], repository: Int, page: inout CIPage) async throws {
         guard !pending.isEmpty else { return }
         var failure: Error?
-        // Stop admitting work on cancellation or failure, but drain completed siblings.
+        // Only a repository-wide failure stops the queue. Drain completed siblings before returning.
         await withTaskGroup(of: Detail.self) { group in
             var queue = pending.makeIterator()
             func schedule() {
@@ -143,7 +143,16 @@ struct CodeupReader: Sendable {
             while let item = await group.next() {
                 page.runs += item.runs
                 page.settled[item.number] = item.settled
-                if let error = item.error { failure = error }
+                if let error = item.error {
+                    let code = (error as? URLError)?.code
+                    if Task.isCancelled || error is CancellationError || command.remaining == 0 ||
+                        code == .timedOut || code == .cancelled || code == .userAuthenticationRequired {
+                        failure = error
+                    } else if page.notice.isEmpty {
+                        let reason = (error as? Problem)?.localizedDescription ?? "门禁读取失败。"
+                        page.warn("部分合并请求未读完，已继续同步其他记录。!\(item.number) \(reason)")
+                    }
+                }
                 schedule()
             }
         }

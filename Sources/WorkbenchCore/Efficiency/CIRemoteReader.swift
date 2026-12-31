@@ -4,7 +4,7 @@ import Instrument
 struct CIRemoteReader: Sendable {
     typealias Row = [String: Any]
     typealias Checkpoint = @Sendable (CIPage) throws -> Void
-    static let pageLimit = 20
+    private static let pageLimit = 20
     let remote: RepositoryRemote
     let service: String
     let command: EfficiencyProcess
@@ -22,11 +22,15 @@ struct CIRemoteReader: Sendable {
         command = EfficiencyProcess(name, profile: profile, seconds: seconds)
     }
 
-    func read(previous: CIHistory = CIHistory(), authors: [String] = [], logins: CILogins = CILogins(),
+    func read(previous: inout CIHistory, authors: [String] = [], logins: CILogins = CILogins(),
               checkpoint: Checkpoint? = nil) async throws -> CIPage {
         try remote.validate()
         let login = probe || remote.adapter == .codeup ? "" : try await logins.login(host: remote.host, command: command)
         let identity = CIIdentity(authors: authors, login: login)
+        // Once another account is confirmed, a failed list request must not restore the old account.
+        if !login.isEmpty, previous.login != login {
+            previous = CIHistory(remote: remote, service: service, login: login)
+        }
         let known = previous.login == login ? previous : CIHistory()
         var page: CIPage
         switch remote.adapter {
@@ -88,7 +92,6 @@ struct CIRemoteReader: Sendable {
         let fields = """
         {id, workflow_id, name, created_at, run_started_at, head_branch, run_attempt, conclusion,
          number:.pull_requests[0].number, event, status, actor:{login:.actor.login},
-         triggering_actor:{login:.triggering_actor.login},
          head_commit:{author:{email:.head_commit.author.email},committer:{email:.head_commit.committer.email}}}
         """
         let args = ["api", "--hostname", remote.host]

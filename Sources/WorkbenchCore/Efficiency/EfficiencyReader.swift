@@ -49,7 +49,9 @@ package struct EfficiencyReader: Sendable {
     package func probe(_ entry: WorkspaceEntry) async throws -> RepositoryStatus {
         let git = try GitActivity(entry: entry, profile: profile)
         let remote = try git.remote(for: entry)
-        _ = try await CIRemoteReader(remote, profile: profile, service: entry.keychainService, now: Date(), probe: true).read()
+        var history = CIHistory()
+        _ = try await CIRemoteReader(remote, profile: profile, service: entry.keychainService, now: Date(), probe: true)
+            .read(previous: &history)
         return RepositoryStatus(remote.adapter, ready: true)
     }
 
@@ -181,7 +183,7 @@ package struct EfficiencyReader: Sendable {
         do {
             let reader = CIRemoteReader(remote, profile: profile, service: ci.service, now: now,
                                         seconds: previous.budget(force: force))
-            let page = try await reader.read(previous: previous, authors: row.authors, logins: logins) { partial in
+            let page = try await reader.read(previous: &ci, authors: row.authors, logins: logins) { partial in
                 var snapshot = row
                 snapshot.ci.record(partial, at: now)
                 try cache.write([snapshot])

@@ -21,6 +21,7 @@ extension Core {
             cat "$HOME/list-$10" ;;
           codeup-list-change-request-patch-sets)
             echo "$8" >> "$HOME/patches"
+            if [[ "$8" == 8 ]]; then exit 1; fi
             if [[ "$8" != 1 && ! -e "$HOME/resume" ]]; then exec /bin/sleep 10; fi
             if [[ "$8" == 3 ]]; then
               echo '[{"patchSetBizId":"first","relatedMergeItemType":"MERGE_SOURCE","versionNo":1},
@@ -99,11 +100,27 @@ extension Core {
         equal(updated.settled?.keys.sorted(), [1, 2, 3, 5, 6, 101])
         let remote = RepositoryRemote(origin, entry: work.config.workspaces[0])
         try work.write([change(7, "CLOSED", ["name": "Any Author"])], to: "list-1")
-        let unknown = try await CIRemoteReader(remote, profile: work.root, service: "", now: now).read()
+        var history = CIHistory()
+        let reader = CIRemoteReader(remote, profile: work.root, service: "", now: now, seconds: 45)
+        let unknown = try await reader.read(previous: &history)
         equal(unknown.runs.compactMap(\.change), [7])
         equal(unknown.notice.contains("全部作者"), true)
+        // One inaccessible MR must not block an older change beyond 2,000 team records.
+        for page in 1...20 {
+            let rows = (1...100).map { index in
+                let id = (page - 1) * 100 + index
+                return change(id, "MERGED", id == 8 ? me : ["name": "team"])
+            }
+            try work.write(rows, to: "list-\(page)")
+        }
+        try work.write([change(2001, "MERGED", me)], to: "list-21")
+        let recovered = try await reader.read(previous: &history, authors: ["dev@example.invalid"])
+        equal(recovered.runs.compactMap(\.change), [2001])
+        equal(recovered.settled.keys.sorted(), [2001])
+        equal(recovered.notice.contains("!8"), true)
+        equal(recovered.interrupted, false)
         try await checkCodeupHTTP(root, remote: remote, now: now)
-        print("PASS Codeup sync · 4 slots, cancellation, local resume, 2 pages, author aliases, changed and pending gates")
+        print("PASS Codeup sync · 4 slots, cancellation, local resume, 21 pages, author aliases and isolated MR failure")
     }
 }
 

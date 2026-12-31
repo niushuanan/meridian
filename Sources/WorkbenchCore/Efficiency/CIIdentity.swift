@@ -51,15 +51,12 @@ struct CIIdentity: Sendable {
         for key in ["author", "committer"] {
             if matches((commit?[key] as? Row)?.text("email")) { return true }
         }
-        for key in ["actor", "triggering_actor"] {
-            guard let name = (row[key] as? Row)?.text("login"), !name.isEmpty else { continue }
-            if login.isEmpty ? matches(name) : login == name.lowercased() { return true }
-        }
-        return false
+        guard let name = (row["actor"] as? Row)?.text("login"), !name.isEmpty else { return false }
+        return login.isEmpty ? matches(name) : login == name.lowercased()
     }
 
     func pipeline(_ row: Row) throws -> Bool {
-        guard ["push", "merge_request_event", "web", "parent_pipeline"].contains(row.text("source")) else { return false }
+        guard ["push", "merge_request_event"].contains(row.text("source")) else { return false }
         // GitLab's list normally omits user. In that case rely on the API's username filter.
         if let user = row["user"] as? Row {
             return owns(user) || (!login.isEmpty && user.text("username").lowercased() == login)
