@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import Instrument
 @testable import Dashboard
 @testable import WorkbenchCore
@@ -47,6 +48,7 @@ extension InterfaceChecks {
         main.makeKey()
         Capture.isolatePointer(in: main)
         try await Capture.settle(main)
+        try await checkMenuPlacement(controller)
         func select(_ id: String, _ term: String) async throws -> NSSize {
             if !model.token.filtersOpen { try await Capture.click(main, "token-filters") }
             try await waitForControl(main, id)
@@ -116,6 +118,41 @@ extension InterfaceChecks {
         try require(model.token.model == "gpt-6.3-astra" && model.token.range == 1 &&
                     memory.snapshot?.system.generatedAt == snapshot, "Page state was lost")
         print("PASS Controls · vendor + Astra6.3 search, click/Return, matching popups, quota bands, treemap, PID sort, state retention")
+    }
+
+    private func checkMenuPlacement(_ controller: DashboardWindow) async throws {
+        let window = controller.window
+        guard let parent = window.contentView else { throw Problem("下拉菜单所在窗口未挂载") }
+        let options = (1...9).map { SelectOption($0, "选项 \($0)") }
+        let short = Array(options.prefix(3))
+        let footer = SelectFooter(title: "管理", id: "placement-footer", perform: {})
+        let controls = HStack(spacing: 20) {
+            SelectMenu(value: 1, options: short, choose: { _ in }).controlID("short")
+            SelectMenu(value: 1, options: short, footer: footer, choose: { _ in }).controlID("footer")
+            SelectMenu(value: 1, options: options, choose: { _ in }).controlID("search")
+        }.environment(controller.model).workbenchStyle()
+        let host = NSHostingView(rootView: controls)
+        host.sizingOptions = []
+        parent.addSubview(host)
+        defer { host.removeFromSuperview() }
+        func check(_ id: String, room: CGFloat, above: Bool) async throws {
+            host.frame = CGRect(x: 340, y: room + 6, width: 490, height: SelectMetrics.height)
+            try await Capture.settle(window)
+            try await Capture.click(window, id)
+            guard let trigger = Capture.frame(window, id), let list = SelectSurface.current(in: window)?.optionsRect else {
+                throw Problem("未打开菜单 \(id)")
+            }
+            let gap = above ? trigger.minY - list.maxY : list.minY - trigger.maxY
+            try require(abs(gap - 6) <= 0.5 && (list.height > room) == above && parent.bounds.contains(list),
+                        "菜单方向或高度错误 \(id) · \(trigger) · \(list)")
+            NSApp.sendEvent(key("\u{1b}", code: 53, cmd: false, window))
+            try await Capture.settle(window)
+        }
+        try await check("short", room: 125, above: false)
+        try await check("footer", room: 125, above: true)
+        try await check("search", room: 235, above: true)
+        try await check("short", room: 75, above: true)
+        print("PASS SelectMenu · short list below, footer, search and insufficient room above")
     }
 
     func testDeliveryKeys() async throws {

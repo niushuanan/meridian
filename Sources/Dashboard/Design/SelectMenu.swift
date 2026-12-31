@@ -20,15 +20,6 @@ struct SelectOption<Value: Equatable> {
     }
 }
 
-enum SelectMetrics {
-    static let row = Theme.rowHeight
-    static let search: CGFloat = 34
-    static let height: CGFloat = 28
-    static func width(_ count: Int, triggerLimit: CGFloat = 0) -> CGFloat {
-        count > 8 || triggerLimit > 236 ? 320 : 248
-    }
-}
-
 struct SelectFooter {
     let title: String
     let id: String
@@ -79,12 +70,12 @@ struct SelectMenu<Value: Equatable>: View {
             .background {
                 if open {
                     let width = SelectMetrics.width(options.count, triggerLimit: maxWidth)
-                    SelectAnchor(width: width, close: { open = false }) {
-                        OptionList(value: value, options: options, width: width, footer: footer, cancel: { open = false }) { next in
-                            open = false
-                            choose(next)
-                        }
+                    let close = { open = false }
+                    let list = OptionList(value: value, options: options, width: width, footer: footer, cancel: close) { next in
+                        close()
+                        choose(next)
                     }
+                    SelectAnchor(width: width, panelHeight: list.panelHeight, close: close) { list }
                 }
             }
     }
@@ -100,6 +91,12 @@ struct OptionList<Value: Equatable>: View {
     @State private var query = ""
     @State private var hovered: Int?
     private var searchable: Bool { options.count > 8 || options.contains { $0.matches != nil } }
+    private func rowsHeight(_ count: Int) -> CGFloat { SelectMetrics.row * CGFloat(min(searchable ? 7 : 8, count)) }
+    var panelHeight: CGFloat {
+        let padding = 2 * SelectMetrics.inset
+        let footerHeight = footer == nil ? 0 : Theme.pixel + SelectMetrics.height + padding
+        return rowsHeight(options.count) + padding + (searchable ? SelectMetrics.search : 0) + footerHeight
+    }
     private var filtered: [Int] {
         options.indices.filter {
             query.isEmpty || options[$0].label.localizedCaseInsensitiveContains(query) || options[$0].matches?(query) == true
@@ -125,16 +122,15 @@ struct OptionList<Value: Equatable>: View {
                         }
                     }
                 }.scrollBounceBehavior(.basedOnSize)
-                    .frame(height: SelectMetrics.row * CGFloat(min(searchable ? 7 : 8, rows.count)))
-                    .padding(6)
+                    .frame(height: rowsHeight(rows.count)).padding(SelectMetrics.inset)
             }
             if let footer {
                 Hairline()
-                ActionButton(footer.title) {
+                ActionButton(footer.title, height: SelectMetrics.height) {
                     cancel()
                     footer.perform()
                 }
-                .controlID(footer.id).tourCue(.manage).padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                .controlID(footer.id).tourCue(.manage).padding(SelectMetrics.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.frame(width: width).floatingPanel().focusEffectDisabled()
     }
