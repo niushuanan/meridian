@@ -1,47 +1,6 @@
 import Foundation
 import Instrument
 
-struct CIPage: Sendable {
-    var runs = [CIRun]()
-    var notice = ""
-    var prior = [String: CIChange.FirstRound]()
-
-    mutating func limit(since: Date, adapter: CIAdapter, previous: CIHistory = CIHistory()) {
-        prior = (previous.prior ?? [:]).filter { $0.value.date >= since }
-        let retained = previous.runs.filter { old in
-            !runs.contains(where: { $0.sameAttempt(as: old, adapter: adapter) })
-        }
-        runs.insert(contentsOf: retained, at: 0)
-        runs.removeAll { $0.date < since }
-        guard runs.count > 100 else { return }
-        let changes = CIChange.group(runs, project: "", name: "", adapter: adapter, prior: prior)
-            .sorted { $0.latest > $1.latest }
-        runs.removeAll(keepingCapacity: true)
-        for change in changes {
-            let room = 100 - runs.count
-            if change.attempts.count <= room {
-                runs += change.attempts
-                continue
-            }
-            // A change can leave the entire page, then return. For a branch only its most recent
-            // batch can continue. The summary never counts as another run in the overall rate.
-            let key = change.attempts[0].groupKey
-            if (prior[key]?.lastTrigger ?? .distantPast) <= (change.first.lastTrigger ?? .distantFuture) {
-                prior[key] = change.first
-            }
-            runs += change.attempts.suffix(room)
-        }
-        if prior.count > 100 {
-            let active = runs.map(\.groupKey)
-            let recent = prior.sorted {
-                let left = active.contains($0.key), right = active.contains($1.key)
-                return left != right ? left : $0.value.date > $1.value.date
-            }.prefix(100)
-            prior = Dictionary(uniqueKeysWithValues: recent.map { ($0.key, $0.value) })
-        }
-    }
-}
-
 struct CIRemoteReader: Sendable {
     typealias Row = [String: Any]
     let remote: RepositoryRemote

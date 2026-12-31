@@ -117,15 +117,37 @@ extension Core {
         try await checkRollingHistory(root: root, reader: reader, config: config, now: now)
         try await checkInterruptedSync(root)
         try checkCodeup(now)
-        var history = CIPage(runs: (0...100).map { index in
-            CIRun(date: now.addingTimeInterval(Double(index - 100)), change: index % 100, branch: "work", passed: index > 0)
-        })
-        history.limit(since: now.addingTimeInterval(-300), adapter: .github)
-        equal(history.runs.count, 100)
-        equal(history.runs.filter { $0.change == 0 }.map(\.passed), [false, true])
+        try checkHistoryCapacity(root: root, now: now)
         let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
         equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
         print("PASS Efficiency CI · enterprise host, parallel checks, late retries, incomplete gates, cooldown and offline cache")
+    }
+
+    private func checkHistoryCapacity(root: URL, now: Date) throws {
+        let start = now.addingTimeInterval(-90 * 86400)
+        var history = CIPage(runs: (1...2_501).map { index in
+            let passed = index % 5 != 0
+            return CIRun(date: now.addingTimeInterval(Double(index - 2_501) * 1800), change: index,
+                         branch: "feature/issue-\(index)", passed: passed, failed: passed ? [] : ["build"], attempt: 1)
+        })
+        history.limit(since: start, adapter: .codeup)
+        equal(history.runs.count, 2_000)
+        equal(history.prior.count, 500)
+        equal(history.prior["500"]?.passed, false)
+        let cache = EfficiencyCache(root: root.appending(path: "capacity"))
+        var row = RepositoryCache(common: "example")
+        row.ci = CIHistory(runs: history.runs, prior: history.prior)
+        try cache.write([row])
+        let size = FileStamp(cache.file)!.size
+        equal(size < 1_000_000, true)
+        let saved = try cache.read()[0].ci
+        let retry = CIRun(date: now, change: 500, branch: "feature/issue-500", passed: true, attempt: 2)
+        var next = CIPage(runs: [retry, retry, saved.runs[0]])
+        next.limit(since: start, adapter: .codeup, previous: saved)
+        equal(next.runs.count, 2_000)
+        equal(next.runs.filter { $0.change == 500 }.count, 1)
+        equal(next.prior["500"]?.passed, false)
+        print("PASS CI capacity · 2,000 runs, 500 first rounds, overlapping pages and binary cache · \(size) B")
     }
 
     private func checkObservedRetries(_ now: Date) throws {
@@ -171,11 +193,11 @@ extension Core {
 
         // A busy repository can push an entire branch out of a page within its quiet hour.
         let initial = CIHistory(runs: [run(1, 10, 0, false), run(2, 10, 1500, true)])
-        var full = CIPage(runs: (1...100).map {
+        var full = CIPage(runs: (1...2_000).map {
             CIRun(date: now.addingTimeInterval(1800 + Double($0)), change: $0, branch: "other", passed: true)
         })
         full.limit(since: now, adapter: .github, previous: initial)
-        equal(full.runs.count, 100)
+        equal(full.runs.count, 2_000)
         let next = [run(3, 10, 4000, true), run(4, 10, 8000, true)]
         let resumed = CIChange.group(next, project: "Desk", name: "App", adapter: .github, prior: full.prior)
         equal(resumed.map(\.first.passed), [false, true])
@@ -226,19 +248,19 @@ extension Core {
             return source.changes
         }
         // The original failure drops entirely off one page, then the same PR reappears green.
-        let page = try await refresh(Array(101...200), 1000)
-        equal(page.count, 100)
+        let page = try await refresh(Array(101...199), 1000)
+        equal(page.count, 101)
         let returning = try await refresh([5], 2000)
         equal(returning.first { $0.label == "PR #5" }?.first.passed, false)
-        let competing = try await refresh([5] + Array(201...299), 3000)
+        let competing = try await refresh([5] + Array(201...298), 3000)
         let result = competing.first { $0.label == "PR #5" }
         equal(result?.first.passed, false)
         equal(result?.first.day, ActivityClock.day(now) - 2)
-        equal(competing.flatMap(\.attempts).count, 100)
+        equal(competing.flatMap(\.attempts).count, 204)
         let cache = EfficiencyCache(root: root)
         let size = FileStamp(cache.file)!.size
         equal(size < 100_000, true)
-        equal(try cache.read().first?.ci.prior?.count, 100)
+        equal(try cache.read().first?.ci.prior == nil, true)
         equal(result?.first.failed, ["lint"])
         let later = try await refresh([5], 92 * 86400)
         equal(later.count, 1)
