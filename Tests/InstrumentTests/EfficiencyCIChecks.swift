@@ -1,0 +1,84 @@
+import Foundation
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension Core {
+    func testEfficiencyCI() async throws {
+        let root = Self.scratch.appending(path: "efficiency-ci")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tools = root.appending(path: ".local/bin")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        let now = try Date("2026-11-15T08:00:00Z", strategy: .iso8601)
+        let reader = EfficiencyReader(profile: root, root: root)
+        var config = WorkbenchConfig()
+        func source(_ name: String, _ origin: String, _ script: String) throws {
+            let repo = root.appending(path: name)
+            let file = tools.appending(path: name)
+            try Data(("#!/bin/zsh -f\necho test >> \"$HOME/calls\"\n" + script).utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            let git = EfficiencyProcess("git", profile: root, seconds: 8)
+            _ = try git.output(["init", "-b", "trunk", repo.path])
+            _ = try git.output(["-C", repo.path, "config", "user.name", "tester"])
+            _ = try git.output(["-C", repo.path, "remote", "add", "origin", origin])
+            config.workspaces.append(.init(id: name, path: repo.path, name: name))
+        }
+        try source("gh", "git@github.com:example/studio.git", #"""
+        case "$*" in
+          *attempts/1/jobs*) echo '[{"name":"lint"}]' ;;
+          *attempts/1*) echo '{"name":"build","head_branch":"ui","conclusion":"failure","created_at":"2026-11-13T00:00:00Z"}' ;;
+          *repos/example/studio/actions/runs*) echo '[{"id":7,"number":5,"name":"build","run_attempt":2,"head_branch":"ui","conclusion":"success","run_started_at":"2026-11-14T01:00:00Z"}]' ;;
+          *) exit 1 ;;
+        esac
+        """#)
+        try source("glab", "ssh://git@gitlab.example.org:2222/team/web/app.git", #"""
+        [[ "$*" == *"gitlab.example.org projects/team%2Fweb%2Fapp/pipelines?"* ]] || exit 1
+        echo '[{"id":17,"ref":"refs/merge-requests/5/head","status":"success","created_at":"2026-11-13T00:01:00.000Z"},
+               {"id":18,"ref":"work","status":"running","created_at":"2026-11-14T00:01:00Z"}]'
+        """#)
+        try source("aliyun", "https://codeup.aliyun.com/studio/group/desk.git", #"""
+        case "$*" in
+          *codeup-get-repository*"studio%2Fgroup%2Fdesk"*) echo '{"id":123}' ;;
+          *codeup-list-change-requests*"--project-ids 123"*) echo '[{"localId":5,"sourceBranch":"desk"}]' ;;
+          *patch-sets*) echo '[{"patchSetBizId":"first","relatedMergeItemType":"MERGE_SOURCE","versionNo":1}]' ;;
+          *ci-check-list*"--patch-set-biz-id first"*) echo '{"checkList":[
+              {"taskName":"lint","state":"PASS","createdAt":"2026-11-14T06:00:00+08:00"},
+              {"taskName":"typecheck","state":"FAIL","createdAt":"2026-11-14T06:00:01+08:00"}]}' ;;
+          *) exit 1 ;;
+        esac
+        """#)
+        config.workspaces.append(.init(id: "copy", path: config.workspaces[0].path))
+        config.workspaces.append(.init(id: "disabled", path: "/missing", enabled: false))
+        var off = WorkspaceEntry(id: "off", path: "/other")
+        off.trackEfficiency = false
+        config.workspaces.append(off)
+        let first = try await reader.refresh(config, now: now)
+        equal(first.repositories.map(\.status.adapter), [.github, .gitlab, .codeup])
+        equal(first.warnings, [])
+        equal(first.repositories.map(\.status.issue), ["", "", ""])
+        let all = first.repositories.flatMap(\.changes)
+        let today = ActivityClock.day(now)
+        let stats = CIResults(all, range: (today - 6)...today)
+        equal([stats.firstPassed, stats.firstCount, stats.passed, stats.total], [1, 3, 2, 4])
+        equal(stats.failures.map(\.name), ["lint", "typecheck"])
+        equal(CIResults(all, range: (today - 1)...today).firstPassed, 0)
+        func calls() throws -> Int {
+            try String(contentsOf: root.appending(path: "calls"), encoding: .utf8).split(separator: "\n").count
+        }
+        let count = try calls()
+        _ = try await reader.refresh(config, now: now.addingTimeInterval(600))
+        equal(try calls(), count)
+        let status = try await reader.probe(config.workspaces[0])
+        equal(status.ready, true)
+        let updated = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(650))
+        equal(updated.repositories.count, 1)
+        equal(try calls() > count + 1, true)
+        try Data("#!/bin/zsh -f\nexit 1\n".utf8).write(to: tools.appending(path: "gh"))
+        let failed = try await reader.refresh(config, force: true, only: "gh", now: now.addingTimeInterval(700))
+        equal(failed.repositories.first?.status.ready, false)
+        equal(failed.repositories.first?.changes.count, 1)
+        equal(failed.repositories.first?.status.synced, now.addingTimeInterval(650))
+        let runs = [0.0, 600, 4800].map { CIRun(date: now.addingTimeInterval($0), branch: "release", passed: $0 > 0) }
+        equal(CIChange.group(runs, project: "Desk", name: "App", adapter: .gitlab).count, 2)
+        print("PASS Efficiency CI · three CLIs, first run, retry, incomplete gates, grouping, cooldown and offline cache")
+    }
+}

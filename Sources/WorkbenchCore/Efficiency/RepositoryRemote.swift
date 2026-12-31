@@ -44,7 +44,7 @@ package struct RepositoryRemote: Codable, Equatable, Sendable {
         }
         switch adapter {
         case .codeup:
-            guard !organization.isEmpty, !organization.contains("/") else { throw Problem("请填写云效组织 ID。") }
+            guard organization.matchesPattern(#"^[a-zA-Z0-9_-]+$"#) else { throw Problem("请填写云效组织 ID。") }
         case .github:
             guard project.split(separator: "/").count == 2 else { throw Problem("请检查 GitHub 仓库路径。") }
         case .gitlab:

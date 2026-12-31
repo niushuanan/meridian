@@ -1,0 +1,148 @@
+import Foundation
+import Instrument
+
+package struct RepositoryStatus: Sendable {
+    package var adapter: CIAdapter
+    package var synced: Date?
+    package var issue: String
+    package var ready: Bool
+
+    package init(_ adapter: CIAdapter, synced: Date? = nil, issue: String = "", ready: Bool = false) {
+        self.adapter = adapter
+        self.synced = synced
+        self.issue = issue
+        self.ready = ready
+    }
+}
+
+package struct RepositoryActivity: Sendable {
+    package let id, name, project: String
+    package let status: RepositoryStatus
+    package let days: [CommitDay]
+    package let changes: [CIChange]
+
+    package init(id: String, name: String, project: String, status: RepositoryStatus, days: [CommitDay], runs: [CIRun]) {
+        self.id = id
+        self.name = name
+        self.project = project
+        self.status = status
+        self.days = days
+        changes = CIChange.group(runs, project: project, name: name, adapter: status.adapter)
+    }
+}
+
+package struct RepositorySnapshot: Sendable {
+    package var repositories = [RepositoryActivity]()
+    package var warnings = [String]()
+    package init() {}
+}
+
+package struct EfficiencyReader: Sendable {
+    private let profile: URL
+    private let cache: EfficiencyCache
+    package init(profile: URL, root: URL) {
+        self.profile = profile
+        cache = EfficiencyCache(root: root)
+    }
+
+    package func probe(_ entry: WorkspaceEntry) async throws -> RepositoryStatus {
+        let git = try GitActivity(entry: entry, profile: profile)
+        let remote = try git.remote(for: entry)
+        _ = try await CIRemoteReader(remote, profile: profile, service: entry.keychainService, now: Date(), probe: true).read()
+        return RepositoryStatus(remote.adapter, ready: true)
+    }
+
+    private struct Source: Sendable {
+        let id, name, project: String
+        var row: RepositoryCache
+        var dirty: Bool
+
+        var activity: RepositoryActivity {
+            let ci = row.ci
+            let status = RepositoryStatus(ci.remote?.adapter ?? .none, synced: ci.synced, issue: ci.issue,
+                                          ready: ci.synced != nil && ci.synced == ci.attempted)
+            return RepositoryActivity(id: id, name: name, project: project, status: status, days: row.days, runs: ci.runs)
+        }
+    }
+
+    // Paint the local results before waiting for the network. A settings sync touches only its own row.
+    package func refresh(_ config: WorkbenchConfig, force: Bool = false, only: String? = nil, now: Date = Date(),
+                         local: (@Sendable (RepositorySnapshot) async -> Void)? = nil) async throws -> RepositorySnapshot {
+        let saved = try cache.read()
+        var sources = [Source](), result = RepositorySnapshot()
+        for entry in config.workspaces where entry.enabled && entry.trackEfficiency && (only == nil || only == entry.id) {
+            try Task.checkCancellation()
+            let name = entry.name.isEmpty ? (entry.path as NSString).lastPathComponent : entry.name
+            do {
+                let git = try GitActivity(entry: entry, profile: profile)
+                let path = git.common.path
+                guard !sources.contains(where: { $0.row.common == path }) else { continue }
+                var row = saved.first { $0.common == path } ?? RepositoryCache(common: path)
+                var dirty = false
+                do { dirty = try row.scan(git, aliases: config.gitAuthorAliases ?? []) }
+                catch is CancellationError { throw CancellationError() }
+                catch {
+                    result.warnings.append("\(name) · " + error.localizedDescription)
+                    row.days = []
+                    row.stamps = []
+                }
+                let remote = try git.remote(for: entry)
+                if row.ci.remote != remote || row.ci.service != entry.keychainService {
+                    row.ci = CIHistory(remote: remote, service: entry.keychainService)
+                    dirty = true
+                }
+                let rule = config.projects.first { $0.id == entry.projectID }
+                let unassigned = WorkProject(name, rules: config.projects)
+                let project = rule?.name ?? (unassigned.displayName.isEmpty ? name : unassigned.displayName)
+                sources.append(Source(id: entry.id, name: name, project: project, row: row, dirty: dirty))
+            } catch is CancellationError { throw CancellationError() }
+            catch { result.warnings.append("\(name) · " + error.localizedDescription) }
+        }
+
+        let pending = sources.indices.filter { sources[$0].row.ci.needsSync(at: now, force: force) }
+        if !pending.isEmpty, let local {
+            result.repositories = sources.map(\.activity)
+            await local(result)
+        }
+        try await withThrowingTaskGroup(of: (Int, CIHistory).self) { group in
+            var queue = pending.makeIterator()
+            func schedule(_ index: Int, _ ci: CIHistory) {
+                group.addTask { (index, try await sync(ci, now: now)) }
+            }
+            for _ in 0..<2 {
+                if let i = queue.next() { schedule(i, sources[i].row.ci) }
+            }
+            while let (index, updated) = try await group.next() {
+                sources[index].row.ci = updated
+                sources[index].dirty = true
+                if let i = queue.next() { schedule(i, sources[i].row.ci) }
+            }
+        }
+        try Task.checkCancellation()
+        let active = sources.map(\.row.common)
+        let updates = sources.filter(\.dirty).map(\.row)
+        let complete = only == nil && result.warnings.isEmpty
+        if !updates.isEmpty || (complete && saved.count != active.count) {
+            try cache.write(updates, keeping: complete ? active : nil)
+        }
+        result.repositories = sources.map(\.activity)
+        return result
+    }
+
+    private func sync(_ previous: CIHistory, now: Date) async throws -> CIHistory {
+        try Task.checkCancellation()
+        guard let remote = previous.remote else { return previous }
+        var ci = previous
+        ci.attempted = now
+        do {
+            let page = try await CIRemoteReader(remote, profile: profile, service: ci.service, now: now).read()
+            ci.runs = page.runs
+            ci.synced = now
+            ci.issue = page.notice
+        } catch {
+            try Task.checkCancellation()
+            ci.issue = (error as? Problem)?.localizedDescription ?? "CI 同步失败，请检查网络后重试。"
+        }
+        return ci
+    }
+}
