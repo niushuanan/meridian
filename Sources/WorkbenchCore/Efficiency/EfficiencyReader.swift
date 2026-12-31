@@ -52,6 +52,20 @@ package struct EfficiencyReader: Sendable {
         return RepositoryStatus(remote.adapter, ready: true)
     }
 
+    private struct Checkout {
+        let git: GitActivity
+        let entry: WorkspaceEntry
+        let name: String
+        let group: String?
+        var root: URL { WorkProject.repositoryRoot(common: git.common) }
+
+        // A configured project wins even when a linked checkout appears after the primary one.
+        var priority: (Int, Int, String, String) {
+            let primary = URL(fileURLWithPath: git.location).standardizedFileURL.path == root.path
+            return (group == nil ? 1 : 0, primary ? 0 : 1, git.location, entry.id)
+        }
+    }
+
     private struct Source: Sendable {
         let id, name, project: String
         var row: RepositoryCache
@@ -69,14 +83,25 @@ package struct EfficiencyReader: Sendable {
     package func refresh(_ config: WorkbenchConfig, force: Bool = false, only: String? = nil, now: Date = Date(),
                          local: (@Sendable (RepositorySnapshot) async -> Void)? = nil) async throws -> RepositorySnapshot {
         let saved = try cache.read()
-        var sources = [Source](), result = RepositorySnapshot()
+        var checkouts = [Checkout](), sources = [Source](), result = RepositorySnapshot()
         for entry in config.workspaces where entry.enabled && entry.trackEfficiency && (only == nil || only == entry.id) {
             try Task.checkCancellation()
             let name = entry.name.isEmpty ? (entry.path as NSString).lastPathComponent : entry.name
             do {
                 let git = try GitActivity(entry: entry, profile: profile)
+                let group = config.projects.first { $0.id == entry.projectID }?.name
+                let checkout = Checkout(git: git, entry: entry, name: name, group: group)
+                if let i = checkouts.firstIndex(where: { $0.git.common.path == git.common.path }) {
+                    if checkout.priority < checkouts[i].priority { checkouts[i] = checkout }
+                } else { checkouts.append(checkout) }
+            } catch is CancellationError { throw CancellationError() }
+            catch { result.warnings.append("\(name) · " + error.localizedDescription) }
+        }
+        for checkout in checkouts {
+            try Task.checkCancellation()
+            let git = checkout.git, entry = checkout.entry, name = checkout.name
+            do {
                 let path = git.common.path
-                guard !sources.contains(where: { $0.row.common == path }) else { continue }
                 var row = saved.first { $0.common == path } ?? RepositoryCache(common: path)
                 var dirty = false
                 do { dirty = try row.scan(git, aliases: config.gitAuthorAliases ?? []) }
@@ -91,9 +116,7 @@ package struct EfficiencyReader: Sendable {
                     row.ci = CIHistory(remote: remote, service: entry.keychainService)
                     dirty = true
                 }
-                let rule = config.projects.first { $0.id == entry.projectID }
-                let unassigned = WorkProject(name, rules: config.projects)
-                let project = rule?.name ?? (unassigned.displayName.isEmpty ? name : unassigned.displayName)
+                let project = checkout.group ?? WorkProject(checkout.root.lastPathComponent, rules: config.projects).displayName
                 sources.append(Source(id: entry.id, name: name, project: project, row: row, dirty: dirty))
             } catch is CancellationError { throw CancellationError() }
             catch { result.warnings.append("\(name) · " + error.localizedDescription) }

@@ -103,6 +103,10 @@ package struct WorkProject: Sendable {
 }
 
 extension WorkProject {
+    package static func repositoryRoot(common: URL) -> URL {
+        common.lastPathComponent == ".git" ? common.deletingLastPathComponent() : common
+    }
+
     // Only a check-in consults Git. Queries operate on the recorded names alone.
     package struct Checkout: Sendable {
         let project: String?
@@ -149,13 +153,13 @@ extension WorkProject {
                     git = URL(fileURLWithPath: path, isDirectory: true, relativeTo: folder).standardizedFileURL
                     if let common = read(git.appending(path: "commondir")) {
                         let commonURL = URL(fileURLWithPath: common, isDirectory: true, relativeTo: git).standardizedFileURL
-                        root = commonURL.lastPathComponent == ".git" ? commonURL.deletingLastPathComponent() : commonURL
+                        root = WorkProject.repositoryRoot(common: commonURL)
                     }
                 }
                 let head = read(git.appending(path: "HEAD")) ?? ""
                 let prefix = "ref: refs/heads/"
                 let branch = head.hasPrefix(prefix) ? String(head.dropFirst(prefix.count)) : ""
-                return (folder.lastPathComponent, root.lastPathComponent, branch)
+                return (folder.lastPathComponent, root.resolvingSymlinksInPath().lastPathComponent, branch)
             }
             return nil
         }

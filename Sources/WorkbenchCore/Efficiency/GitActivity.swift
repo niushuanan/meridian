@@ -63,7 +63,7 @@ struct GitActivity {
         }
         let refs = common.appending(path: "refs")
         if let paths = FileManager.default.enumerator(atPath: refs.path) {
-            let names = paths.compactMap { $0 as? String }.sorted()
+            let names = paths.compactMap { $0 as? String }.filter { $0 != "stash" }.sorted()
             files.append(contentsOf: names.map { refs.appending(path: $0) })
         }
         return files.map(FileStamp.init)
@@ -88,7 +88,7 @@ struct GitActivity {
         for merge in [false, true] {
             var buffer = Data(), row = [String](), positions = [Int: Int]()
             // Filter early in Git, then match the complete name or address below.
-            let args = ["-C", location, "log", "--all", merge ? "--merges" : "--no-merges",
+            let args = ["-C", location, "log", "--exclude=refs/stash", "--all", merge ? "--merges" : "--no-merges",
                         "--no-show-signature", "--no-notes", "-z", "--format=%aI%x00%at%x00%an%x00%ae%x00%s",
                         "--fixed-strings", "--regexp-ignore-case"] + authors.map { "--author=" + $0 }
             let status = try git.stream(args) { chunk in

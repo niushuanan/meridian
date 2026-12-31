@@ -3,7 +3,7 @@ import Foundation
 @testable import WorkbenchCore
 
 extension Core {
-    func testGitActivity() throws {
+    func testGitActivity() async throws {
         let root = Self.scratch.appending(path: "efficiency-project")
         defer { try? FileManager.default.removeItem(at: root) }
         let repo = root.appending(path: "studio")
@@ -24,6 +24,9 @@ extension Core {
         _ = try EfficiencyProcess("git", profile: root, seconds: 8)
             .output(["-C", linked.path, "commit", "--allow-empty", "-m", "fix: 修正日期", "--date=2026-08-10T23:30:00-07:00"])
         try git("merge", "--no-ff", "copy", "-m", "集成")
+        try Data("draft".utf8).write(to: repo.appending(path: "draft"))
+        try git("add", "draft")
+        try git("stash", "push", "-m", "未提交的草稿")
         let link = root.appending(path: "shortcut")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: linked)
         let entry = WorkspaceEntry(id: "one", path: repo.path)
@@ -57,6 +60,35 @@ extension Core {
         _ = try checkout.output(["-C", linked.path, "commit", "--allow-empty", "-m", "test: 独立检出"])
         equal(try loaded.scan(source, aliases: []), true)
         equal(loaded.days.map(\.count).reduce(0, +), 5)
-        print("PASS Efficiency Git · authors, branches, linked checkout, merges, ref changes and private cache")
+        try await checkWorktreeProject(root: root, main: entry, linked: linked, shortcut: link)
+        print("PASS Efficiency Git · authors, branches, stashes, worktree attribution, merges, ref changes and private cache")
+    }
+
+    private func checkWorktreeProject(root: URL, main: WorkspaceEntry, linked: URL, shortcut: URL) async throws {
+        let reader = EfficiencyReader(profile: root, root: root)
+        var config = WorkbenchConfig()
+        let copy = WorkspaceEntry(id: "copy", path: linked.path, name: "工作副本")
+        config.workspaces = [copy]
+        let snapshot = try await reader.refresh(config)
+        let now = Date()
+        var update = WorkUpdate(currentDirectory: linked)
+        update.client = .codex
+        update.title = "调整主导航"
+        let first = try update.event(after: [], at: now.addingTimeInterval(-300), checkout: update.checkout(using: config))
+        update.state = .done
+        let done = try update.event(after: [first], at: now)
+        let ledger = EfficiencyLedger(now: now, config: config, tasks: [WorkItem([first, done])!], book: nil)
+        let report = EfficiencyReport(snapshot: snapshot, ledger: ledger, rules: [], days: nil, project: first.project)
+        equal(first.project, "studio")
+        equal(report.commits, 4)
+        equal(report.projects.first?.average, 300)
+        let alias = WorkspaceEntry(id: "alias", path: shortcut.path, projectID: "app")
+        config.projects = [.init(id: "app", name: "应用组")]
+        for entries in [[main, copy, alias], [alias, copy, main]] {
+            config.workspaces = entries
+            let result = try await reader.refresh(config)
+            equal(result.repositories.map(\.project), ["应用组"])
+            equal(result.repositories.first?.days.map(\.count).reduce(0, +), 5)
+        }
     }
 }
