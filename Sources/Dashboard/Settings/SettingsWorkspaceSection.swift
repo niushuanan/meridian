@@ -15,6 +15,16 @@ struct SettingsWorkspaceSection: View {
             VStack(alignment: .leading, spacing: 16) {
                 SettingsPresetCard(config: config)
                 projects.padding(16).surfaceCard(radius: 12)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Git 作者别名").ui(15, .semibold)
+                    Text("统计时会读取仓库和全局 Git 身份。可补充本人用过的邮箱或用户名。")
+                        .ui(12, .regular, Theme.control).fixedSize(horizontal: false, vertical: true)
+                    SettingField(title: "多个别名用逗号分隔", value: config.value.gitAuthorAliases?.joined(separator: "，") ?? "") { text in
+                        let values = text.split { ",，".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty }
+                        config.save { $0.gitAuthorAliases = values.isEmpty ? nil : values }
+                    }.controlID("efficiency-aliases")
+                }.padding(16).surfaceCard(radius: 12)
             }.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
                 folders.padding(16).surfaceCard(radius: 12)
@@ -55,7 +65,13 @@ struct SettingsWorkspaceSection: View {
                 Text(name).ui(13, .medium).lineLimit(1).layoutPriority(1)
                 Text((item.path as NSString).abbreviatingWithTildeInPath).ui(12, .regular, Theme.control)
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).help(item.path)
-                if let project { Text(project.name).ui(12, .medium, Theme.ink2).lineLimit(1).frame(maxWidth: 74) }
+                if !open, item.enabled, item.trackEfficiency, model.efficiency.statuses[item.id]?.ready == true {
+                    Label("CI 已连", systemImage: "checkmark").ui(11, .medium, Theme.done)
+                        .fixedSize().padding(.horizontal, 5).frame(height: 20).insetWell(radius: 5)
+                        .controlID("ci-ready-\(item.id)")
+                } else if !open, let project {
+                    Text(project.name).ui(12, .medium, Theme.ink2).lineLimit(1).frame(maxWidth: 74)
+                }
                 ToggleSwitch(title: "", value: Binding(get: { item.enabled }, set: { enabled in
                     editing = nil
                     update(item.id) { $0.enabled = enabled }
@@ -65,24 +81,7 @@ struct SettingsWorkspaceSection: View {
                     .controlID("workspace-edit-\(item.id)")
             }
             if open {
-                SettingField(title: "工作区名称", value: item.name) { text in
-                    update(item.id) { $0.name = text }
-                }.controlID("workspace-name-\(item.id)")
-                SettingField(title: "工作区路径", value: item.path) { path in
-                    update(item.id) { $0.path = path }
-                }
-                HStack {
-                    if !config.value.projects.isEmpty {
-                        SelectMenu(value: item.projectID, options: [SelectOption("", "不归并项目")] +
-                                   config.value.projects.map { SelectOption($0.id, $0.name) }) { id in
-                            update(item.id) { $0.projectID = id }
-                        }.controlID("workspace-project-\(item.id)")
-                    }
-                    Spacer()
-                    ActionButton("", icon: "trash") {
-                        config.save { draft in draft.workspaces.removeAll { $0.id == item.id } }
-                    }.help("移除工作区").accessibilityLabel("移除工作区").controlID("workspace-delete-\(item.id)")
-                }
+                WorkspaceEditor(model: model, item: item) { change in update(item.id, change) }
             }
         }
     }
