@@ -45,12 +45,17 @@ extension InterfaceChecks {
                                           .init(.codex, path: notes.appending(path: "Closed").path, enabled: false)])
         let scoped = AgentIdleFeed(scope: scope, config: Scenes.legacyConfig, profile: sample.profile)
         for (feed, client) in [(local, WorkClient.antigravity), (scoped, .codex)] {
-            let documents = await feed.load([])
+            let target = RouterCandidate(client: client, folderPath: notes.path, projectId: "notes")
+            let documents = await feed.load([
+                RouterCandidate(client: client, folderPath: sample.folder.appending(path: "Notes").path),
+                RouterCandidate(client: client == .codex ? .antigravity : .codex, folderPath: notes.path),
+                target
+            ])
             try checkPairs(documents)
             let text = documents.map(\.prompt).joined()
             try require(documents.allSatisfy {
-                $0.client == client && $0.folder == "Notes" && $0.destination == "新对话" && $0.target == nil
-            }, "文档待机路由没有遵循目录的客户端范围")
+                $0.client == client && $0.folder == "Notes" && $0.destination == "新对话" && $0.target == target
+            }, "文档卡未绑定正确客户端和完整目录的新对话")
             try require(documents.count == 3 && text.contains("登录验收清单") && text.contains("部署流程") &&
                         text.contains("订单管理") && !text.contains("正文") && !text.contains("Private"),
                         "待机口述越过目录、凭据或链接边界，或遗漏可见文档")
@@ -62,9 +67,8 @@ extension InterfaceChecks {
         defer { try? FileManager.default.removeItem(at: sample.profile) }
         try sample.prepare()
         try await checkIdleDocuments(sample)
-        try sample.database(".codex/state_5.sqlite", """
-            UPDATE threads SET title='修复扫码重连后丢失的订单 ~/Private/orders、/Volumes/Disk/private.txt，保留草稿 password=fixture-only' WHERE id='\(sample.codex)';
-            """)
+        let longTitle = "修复扫码重连后订单丢失并保留原来的筛选条件"
+        try sample.database(".codex/state_5.sqlite", "UPDATE threads SET title='\(longTitle)' WHERE id='\(sample.codex)'")
         var config = Scenes.legacyConfig
         config.monitor = MonitorConfig()
         config.workspaces = [.init(id: "orders", path: sample.folder.path, agentAliases: ["codex": ""])]
@@ -75,9 +79,19 @@ extension InterfaceChecks {
         let items = await source.load(snapshot.candidates)
         try checkPairs(items)
         guard let first = items.first, let target = first.target else { throw Problem("缺少本地对话") }
-        let visible = first.folder + first.destination + first.prompt
         try require(target.conversationId == sample.codex && first.client == .codex && first.folder == sample.folder.lastPathComponent &&
-                    first.destination.contains("修复扫码重连") && first.prompt.contains("保留草稿") &&
+                    target.lastUserQuestion == longTitle && first.destination == String(longTitle.prefix(14)) &&
+                    !first.prompt.hasPrefix(first.destination), "长标题截断后，口述仍在复读同一条会话标题")
+        guard let fresh = snapshot.candidates.first(where: { $0.isNew && $0.client == .codex && $0.folderPath == sample.folder.path })
+        else { throw Problem("缺少同目录的新对话候选") }
+        try require(items.count > 1 && items.dropFirst().allSatisfy { $0.target == fresh } &&
+                    snapshot.fallback(for: "").first == target, "有历史会话时补入的新对话卡未绑定真实候选")
+        let sensitive = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "private",
+                                       lastUserQuestion: "检查 ~/Private/orders、/Volumes/Disk/private.txt，保留草稿 password=fixture-only",
+                                       topic: "修复扫码重连 ~/Private/orders")
+        guard let safe = source.conversations([sensitive]).first else { throw Problem("缺少脱敏后的会话") }
+        let visible = safe.folder + safe.destination + safe.prompt
+        try require(safe.destination.contains("修复扫码重连") && safe.prompt.contains("保留草稿") &&
                     !visible.contains("Private") && !visible.contains("Volumes") && !visible.contains("private.txt") &&
                     visible.contains("〔已隐藏〕") && !visible.contains("fixture-only"), "本地会话来源或脱敏错误")
         let short = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "other",
@@ -89,17 +103,18 @@ extension InterfaceChecks {
         try require(followUp.count == 1 && followUp.first?.target == short && followUp.first?.destination == short.title,
                     "短句回退、同目录分端启用或去重错误")
         let question = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "question",
-                                       lastUserQuestion: "保留筛选条件", title: "订单列表回退后丢失筛选条件", topic: short.title)
-        let repeated = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "summary",
-                                       lastUserQuestion: "核对订单 password=first", title: "检查重新登录后的订单列表",
+                                       lastUserQuestion: "筛选条件别丢", title: "订单列表回退后丢失筛选条件", topic: "筛选")
+        var repeated = RouterCandidate(client: .codex, folderPath: sample.folder.path, conversationId: "summary",
+                                       lastUserQuestion: "核对订单 password=first", title: "原订单问题",
                                        topic: "核对订单 password=second")
+        repeated.summary = ConversationSummary(originAnchor: "检查订单", milestones: [],
+                                               currentFocus: "检查重新登录后的订单列表", keywords: [])
         let pairs = source.conversations([question, repeated])
         try checkPairs(pairs)
         try require(pairs.first { $0.target == question }?.prompt == question.lastUserQuestion &&
                     pairs.first { $0.target == repeated }?.prompt == repeated.summaryText &&
                     pairs.first { $0.target == repeated }?.destination == "核对订单 〔已隐藏〕",
                     "没有优先使用六字问题，或脱敏后复读标题时没有改用摘要")
-        try sample.database(".codex/state_5.sqlite", "UPDATE threads SET title='扫码重连后恢复订单' WHERE id='\(sample.codex)'")
         let model = Workspace(profile: sample.profile, root: store.root, actions: Scenes.inertConversations)
         model.navigate(.agent)
         let controller = DashboardWindow(model, size: DashboardWindow.compact)
@@ -119,6 +134,18 @@ extension InterfaceChecks {
                     "点击路由后外框移位、目标未锁定或口述混入了草稿")
         try Capture.save(root, work, "agent-idle-pinned-compact")
         agent.reset()
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            try await waitForControl(window, "agent-idle-new", timeout: .seconds(5))
+            try await Capture.click(window, "agent-idle-new")
+            await agent.locating?.value
+            try require(agent.target == fresh && agent.pinned && agent.prompt.isEmpty && !agent.canSend &&
+                        agent.candidates.contains(target), "点选新对话时误选了同目录的旧会话")
+            guard let editor = agent.editor else { throw Problem("新对话没有打开编辑器") }
+            editor.insertText("继续", replacementRange: editor.selectedRange())
+            try require(agent.target == fresh && agent.prompt == "继续" && agent.canSend && agent.shipment == nil,
+                        "输入短句后偏离了选中的新对话")
+            agent.reset()
+        }
         agent.snapshot = Task { ContextSnapshot(candidates: [short, target], profile: sample.profile) }
         agent.manual(preferred: target)
         agent.edited("改")
@@ -138,7 +165,7 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try sample.database(".codex/state_5.sqlite", "UPDATE threads SET archived=1 WHERE id='\(sample.codex)'")
         model.navigate(.agent)
-        try await waitForControl(window, "agent-idle-card") { Capture.frame(window, "agent-idle-conversation") == nil }
+        try await waitForControl(window, "agent-idle-new")
         model.navigate(.token)
         try await Capture.settle(window)
         try sample.database(".codex/state_5.sqlite", "UPDATE threads SET archived=0 WHERE id='\(sample.codex)'")
@@ -173,6 +200,6 @@ extension InterfaceChecks {
         try require(agent.target?.conversationId == "other" && agent.canSend && agent.prompt == "继续处理这份草稿",
                     "明确改选后没有恢复发送或草稿丢失")
         try Capture.save(root, work, "agent-idle-selected-compact")
-        print("PASS Idle capsules · distinct route and prompt, safe workspace, redaction, refresh, pinned target and reselection")
+        print("PASS Idle capsules · long titles, redaction, document routes, new vs existing conversations, refresh and reselection")
     }
 }

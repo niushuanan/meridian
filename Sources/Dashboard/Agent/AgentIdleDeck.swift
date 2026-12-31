@@ -57,11 +57,19 @@ private struct IdleCarousel: View {
         let position = still ? 0 : index % items.count
         let card = hovered ?? items[position]
         let agent = state.routing.agents.identity(card.client)
-        Button { state.manual(preferred: card.target) } label: {
+        Button {
+            // A click can precede the first catalog read. Refresh verifies the requested folder before enabling Send.
+            var target = card.target
+            if target == nil, state.profile != nil {
+                target = RouterCandidate(client: card.client, folderPath: card.folderPath)
+            }
+            state.manual(preferred: target)
+        } label: {
             VStack(spacing: AgentCapsules.pageSpacing) {
                 RouteBar(hovered: hovered != nil) {
                     slide(card.prompt) {
                         RouteLabel(agent: agent, folder: card.folder, destination: card.destination)
+                            .frame(height: AgentCapsules.pageRouteHeight)
                     }
                     Image(systemName: "chevron.down").ui(10, .semibold, HudPalette.muted).frame(width: 12)
                 }
@@ -81,7 +89,7 @@ private struct IdleCarousel: View {
         .buttonStyle(.plain).focusEffectDisabled()
         .accessibilityLabel("\(agent.name) / \(card.folder) / \(card.destination)，\(card.prompt)")
         .scrollTargetFrame("agent-idle-item-\(position)")
-        .scrollTargetFrame(card.target == nil ? "" : "agent-idle-conversation")
+        .scrollTargetFrame(card.target.map { $0.isNew ? "agent-idle-new" : "agent-idle-conversation" } ?? "")
         .controlID("agent-idle-card")
         .onHover { [held = $hovered, card] inside in
             // The background read may finish while the user is deciding whether to click.

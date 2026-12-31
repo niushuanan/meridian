@@ -5,7 +5,8 @@ import WorkbenchCore
 struct AgentIdleFeed: Sendable {
     struct Card: Sendable {
         let client: WorkClient
-        let folder: String
+        let folderPath: String
+        var folder: String { Evidence.redact((folderPath as NSString).lastPathComponent) }
         let destination: String
         let prompt: String
         var target: RouterCandidate?
@@ -60,19 +61,25 @@ struct AgentIdleFeed: Sendable {
         Self.prompts.enumerated().map { index, pair in
             let root = roots.isEmpty ? (path: "Meridian", clients: clients) : roots[index % roots.count]
             let client = root.clients[index % root.clients.count]
-            return Card(client: client, folder: Evidence.redact((root.path as NSString).lastPathComponent),
+            return Card(client: client, folderPath: root.path,
                         destination: "新对话 · " + pair.0, prompt: pair.1)
         }
     }
 
     func load(_ candidates: [RouterCandidate]) async -> [Card] {
         var cards = conversations(candidates)
+        if cards.count >= 2 { return cards }
         if cards.isEmpty, let profile, let root = roots.randomElement(), !Task.isCancelled {
             cards = documents(root.path, client: root.clients[0], profile: profile)
         }
         if cards.count < 2 {
             let first = cards.first?.prompt
             cards += fallback.filter { $0.prompt != first }
+        }
+        let newTargets = candidates.filter(\.isNew)
+        for index in cards.indices where cards[index].target == nil {
+            let card = cards[index]
+            cards[index].target = newTargets.first { $0.client == card.client && $0.folderPath == card.folderPath }
         }
         return cards
     }
@@ -86,13 +93,16 @@ struct AgentIdleFeed: Sendable {
                 guard !cards.contains(where: { $0.target == row }) else { continue }
                 let topic = Self.clean(row.destination)
                 let destination = topic.isEmpty ? "继续当前对话" : topic
-                let prompt = [row.lastUserQuestion, row.summaryText].lazy.map(Self.clean).first {
-                    $0.count >= 6 && $0 != destination
+                let title = Self.clean(row.title)
+                let summary = Self.clean(row.summaryText)
+                let shortened = row.topic.isEmpty && summary != destination && summary.hasPrefix(destination)
+                let prompt = [Self.clean(row.lastUserQuestion), summary].first {
+                    $0.count >= 6 && $0 != title && $0 != destination && !(shortened && $0.hasPrefix(destination))
                 } ?? Self.followUps.first { line in
                     line != destination && !cards.contains { $0.prompt == line }
                 }
                 guard let prompt, !cards.contains(where: { $0.prompt == prompt }) else { continue }
-                cards.append(Card(client: row.client, folder: Evidence.redact(row.folderName),
+                cards.append(Card(client: row.client, folderPath: row.folderPath,
                                   destination: destination, prompt: prompt, target: row))
                 if cards.count == 8 { return cards }
             }
@@ -109,7 +119,6 @@ struct AgentIdleFeed: Sendable {
 
     private func documents(_ path: String, client: WorkClient, profile: URL) -> [Card] {
         let entries = WorkspaceProbe.topLevel(path, in: scope, workspaces: workspaces, profile: profile)
-        let folder = Evidence.redact((path as NSString).lastPathComponent)
         var cards = [Card]()
         for entry in entries {
             let title = Self.clean(entry.title)
@@ -117,7 +126,7 @@ struct AgentIdleFeed: Sendable {
             let text = entry.directory ? "看看 \(title) 里最近改了什么，哪些地方需要再测一遍？"
                                        : "帮我梳理《\(title)》里的需求，列出还需要确认的地方。"
             if !cards.contains(where: { $0.prompt == text }) {
-                cards.append(Card(client: client, folder: folder, destination: "新对话", prompt: text))
+                cards.append(Card(client: client, folderPath: path, destination: "新对话", prompt: text))
             }
             if cards.count == 8 { break }
         }
