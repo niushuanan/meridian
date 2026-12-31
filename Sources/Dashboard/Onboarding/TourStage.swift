@@ -42,9 +42,9 @@ struct TourStage: View {
 private extension TourTarget {
     var title: String {
         switch self {
-        case .agent: "智能路由 · 意图直达最强 AI"
-        case .token: "全栈算力遥测 · 掌控 AI 杠杆回报"
-        case .board: "主动巡检与自愈 · 隐患止于上线前"
+        case .agent: "智能路由 · 意图直达"
+        case .token: "全栈算力遥测 · 掌控 AI 算力账本"
+        case .board: "主动巡检 · 捕获异常，拍板即派修"
         case .pipeline: "多 AI 异步交付 · 产能与质量"
         case .settings: "可编程工程底座 · 编排你的 AI 研发军团"
         }
@@ -53,13 +53,13 @@ private extension TourTarget {
     var detail: String {
         switch self {
         case .agent:
-            "告别在终端和对话窗口间反复切换。说出或输入意图，Meridian 自动解析上下文，\n智能分配任务并路由给最合适的 AI 接手——把精力留给架构与思考。"
+            "自动解析上下文、智能分配任务并路由给最合适的 Harness 与对话窗口，\n把精力留给架构与思考。"
         case .token:
-            "跨 Codex、Antigravity、Claude Code 聚合 Token 消耗、缓存复用率与趋势预测，\n量化多 AI 军团的算力投入与工程产出比。"
+            "跨 Codex、Antigravity、Claude Code 聚合 Token 消耗、缓存节省与今日预测，\n看清多 AI 军团的真实算力投入与成本分布。"
         case .board:
-            "自动捕获各环境的高危异常与性能瓶颈，生成带证据与根因的每日简报。\n你只需审阅风险并拍板，修复任务直接智能路由给 AI 闭环。"
+            "自动扫描各环境的高危异常与性能瓶颈，生成带证据与根因的每日简报。\n你只需审阅风险并拍板，修复任务直接智能路由给 AI 处理。"
         case .pipeline:
-            "智能分配任务到开发、独立复审与实测各环节，多个 AI 并发推进、交叉把关，\n让代码质量大幅跃升。执行全部托管，只在关键节点由你做最终判断与决策。"
+            "智能分配任务到开发、独立复审与实测各环节，多个 AI 并发推进、交叉把关，\n让代码质量大幅跃升。你无需盯过程，只在关键节点做最终判断与决策。"
         case .settings:
             "自由组合底层引擎、协作 Agent 与交付流水线，定制高并发工程工作流。\n复制一段提示词，让 AI 自己完成整套配置。"
         }
