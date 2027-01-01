@@ -4,15 +4,16 @@ import Foundation
 package enum SpeechGuard {
     private static let literal = [
         #"```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)"#,
+        #""(?:\\.|[^"\\\n])*"|(?<![a-zA-Z])'(?:\\.|[^'\\\n])*'|“[^”\n]*”|‘[^’\n]*’"#,
         #"(?:https?://|[\w.+-]+@)[^\s，。！？、]+"#,
-        #"(?:~|\.{1,2}|[\w.-]+)?(?:[/\\][\w.@%+~-]+)+(?<!\.)"#,
+        #"(?:~|\.{1,2}|[\w.-]+)?(?:[/\\](?:[\w.@%+~-]|\\ )+)+(?<!\.)"#,
         #"[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)+"#,
         #"(?<![a-zA-Z0-9_-])--?[a-zA-Z][a-zA-Z0-9_-]*(?:=[^\s，。！？、,]+)?"#
     ].joined(separator: "|")
     private static let protected = try! NSRegularExpression(pattern: [
         literal,
         #"禁止|严禁|不要|不能|不得|不许|不准|不再|没有|别|勿|不|没|无|莫"#,
-        #"(?i)(?<![a-z])(?:[a-z]+n['’]t|cannot|no|not|never|none|nothing|without|uh-uh)(?![a-z])"#,
+        #"(?i)(?<![a-z])(?:[a-z]+n['’]t|cannot|no|not|never|none|nothing|nobody|neither|nor|without|uh-uh)(?![a-z])"#,
         #"[+-]?\d+(?:[.,:]\d+)*%?"#
     ].joined(separator: "|"))
 
@@ -38,10 +39,11 @@ package enum SpeechGuard {
     private static func replace(in text: String, terms: [String]) -> String {
         // Chinese can sit directly next to Latin names. Don't match inside an identifier, path or flag.
         let edge = #"[a-z0-9_@/\\-]"#
-        let filler = #"(?<![\p{L}\p{N}_@/\\.-])(?:uh+|uhm|um+(?:-um+)*|hmm+|嗯+|呃+)(?![\p{L}\p{N}_@/\\.-]|\s*[=(])[，,、]?[ \t]*"#
+        let filler = #"(?<![\p{L}\p{N}_@/\\.(\[{=:$-])(?:uh+|uhm|um+(?:-um+)*|hmm+|嗯+|呃+)(?![\p{L}\p{N}_@/\\.-]|\s*[:=(\[\]})+*/;])[，,、]?[ \t]*"#
         var spelling = [String: String]()
         for term in terms {
-            let key = term.lowercased().filter { !$0.isWhitespace }
+            guard term.first != "-", term.first != "_" else { continue }
+            let key = term.lowercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "_" }
             guard key.count > 1, spelling[key] == nil, key.allSatisfy({ $0.isLetter || $0.isNumber }) else { continue }
             spelling[key] = term
         }

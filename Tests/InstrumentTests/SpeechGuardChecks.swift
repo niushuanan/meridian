@@ -6,6 +6,7 @@ extension Core {
     @MainActor func testSpeechGuard(_ router: QuickRouter, _ root: URL, _ clip: VoiceAudio) async throws {
         let scope = RouterScope(folders: [
             .init(.codex, path: "/StockScanner", alias: "小庄"),
+            .init(.codex, path: "/inventory-app"),
             .init(.codex, path: "/HiddenProject", enabled: false)
         ])
         let vocabulary = RouterVocabulary(profile: root.appending(path: "vocabulary-profile"))
@@ -16,12 +17,17 @@ extension Core {
         equal(clean("um, 给code x查 quickrouterSDK 和 hiddenproject"), "给Codex查 quickrouterSDK 和 hiddenproject")
         equal(clean("uh, `um` hmm.ai src/hmm x-uh uh-uh --um let um = 2"),
               "`um` hmm.ai src/hmm x-uh uh-uh --um let um = 2")
+        equal(clean("给inventory app改样式，保留 inventory_app 和 /tmp/inventory"), "给inventory-app改样式，保留 inventory_app 和 /tmp/inventory")
+        let literals = #"print("um", 'uh', um) 和 let um: String，路径 "/tmp/my files/um""#
+        equal(clean("uh, " + literals), literals)
+        equal(SpeechGuard.preserves(#"打开 "/tmp/my files/scan""#, #"打开 "/tmp/my""#), false)
+        equal(SpeechGuard.preserves(#"打开 /tmp/my\ files"#, "打开 /tmp/my"), false)
         let source = "不要 push，别删 ./Sources/Foo.swift 第 12 行，先用 --dry-run -p 88"
         for token in ["不要", "别", "./Sources/Foo.swift", "12", "--dry-run", "-p", "88"] {
             let unsafe = source.replacingOccurrences(of: token, with: "")
             equal(SpeechGuard.clean(source, snapshot: snapshot, polished: unsafe), source)
         }
-        for word in ["禁止", "勿", "don't", "don’t", "not", "never", "NO", "can't"] {
+        for word in ["禁止", "勿", "don't", "don’t", "not", "never", "NO", "can't", "nobody", "neither", "nor"] {
             equal(SpeechGuard.preserves(word + " push", "push"), false)
         }
         equal(SpeechGuard.preserves("不要发，不要删", "不要发，删"), false)
