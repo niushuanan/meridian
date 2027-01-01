@@ -80,7 +80,7 @@ package struct ContextProbe: Sendable {
     }
 
     func scope() throws -> RouterScope {
-        if let stored = try RouterScope.read(profile) { return stored }
+        if let stored = try RouterScope.read(profile) { return try stored.bound(to: profile) }
         return try RouterCatalog.discover(self).scope
     }
 
@@ -220,7 +220,7 @@ private extension ContextProbe {
                         let roots = try? JSONSerialization.jsonObject(with: Data(row.text(2).utf8)) as? [String]
                         var path = Self.path(roots?.first ?? "")
                         if path.isEmpty { path = project?.path ?? "" }
-                        guard !path.isEmpty, scope?.allows(client, path) != false else { return }
+                        guard !path.isEmpty, scope?.allows(client, path, conversation: id) != false else { return }
                         seen[id] = true
                         let title = ContextTranscript.title(row.text(3))
                         let question = request.catalogOnly ? title : transcript.antigravity(id).first?["text"] ?? title
@@ -278,7 +278,7 @@ private extension ContextProbe {
                     """, binding: request.keyword ?? request.id) { row in
                     let id = row.text(0), path = Self.path(row.text(2)), file = row.text(4)
                     guard !id.isEmpty, !path.isEmpty, result.count < request.limit,
-                          scope?.allows(client, path) != false else { return }
+                          scope?.allows(client, path, conversation: id) != false else { return }
                     let project = projects.first { $0.path == path }
                     let title = ContextTranscript.title(row.text(3))
                     let label = title.isEmpty ? ContextTranscript.title(row.text(5)) : title

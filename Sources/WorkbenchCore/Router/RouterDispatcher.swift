@@ -46,7 +46,9 @@ package struct RouterDispatcher: Sendable {
         let agent = (config?.agents ?? WorkClient.builtins).first { $0.client == target.client }
         let usesBridge = agent?.usesDesktopBridge == true
         if let pending, !pending.canCheck { throw pending }
-        if pending == nil, let scope = try RouterScope.read(profile), !scope.allows(target.client, target.folderPath) {
+        if pending == nil, let scope = try RouterScope.read(profile),
+           try !scope.bound(to: profile).allows(target.client, target.folderPath,
+                                                conversation: target.conversationId, task: target.meridianTaskId) {
             throw Problem("该项目已移出路由范围，请重新选择对话。")
         }
         let delivery: Delivery

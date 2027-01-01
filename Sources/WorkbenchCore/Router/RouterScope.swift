@@ -21,6 +21,8 @@ package struct RouterScope: Codable, Equatable, Sendable {
 
     package static var clients: [WorkClient] { WorkbenchConfig.current.routeAgents.map(\.client) }
     package var folders: [Folder]
+    var bindings = [WorkspaceBinding]()
+    private enum CodingKeys: String, CodingKey { case folders }
 
     package init(folders: [Folder] = []) { self.folders = folders }
 
@@ -30,8 +32,11 @@ package struct RouterScope: Codable, Equatable, Sendable {
         return paths.count
     }
 
-    package func allows(_ client: WorkClient, _ path: String) -> Bool {
-        folders.contains { $0.client == client && $0.path == path && $0.enabled }
+    package func allows(_ client: WorkClient, _ path: String, conversation: String = "", task: String = "") -> Bool {
+        if folders.contains(where: { $0.client == client && $0.path == path && $0.enabled }) { return true }
+        return bindings.contains {
+            $0.client == client && $0.path == path && $0.session == conversation && (task.isEmpty || task == $0.task)
+        }
     }
 
     func alias(_ row: RouterCandidate) -> String {
@@ -146,14 +151,18 @@ struct RouterCatalog: Sendable {
     static func discover(_ source: ContextProbe) throws -> (scope: RouterScope, rows: [ContextProbe.Hit]) {
         let all = source.agents.flatMap { source.rows($0.client, .index) }
         let saved = try RouterScope.read(source.profile)
-        return (RouterScope.discover(all.map(\.candidate), profile: source.profile, saved: saved), all)
+        let base = RouterScope.discover(all.map(\.candidate), profile: source.profile, saved: saved)
+        return (try base.bound(to: source.profile), all)
     }
 
     init(profile: URL) throws {
         let source = ContextProbe(profile: profile)
         let discovery = try Self.discover(source)
         scope = discovery.scope
-        hits = source.labeled(discovery.rows.filter { discovery.scope.allows($0.candidate.client, $0.candidate.folderPath) })
+        hits = source.labeled(discovery.rows.filter {
+            let row = $0.candidate
+            return discovery.scope.allows(row.client, row.folderPath, conversation: row.conversationId)
+        })
     }
 
     func contains(_ source: WorkSource) -> Bool {
