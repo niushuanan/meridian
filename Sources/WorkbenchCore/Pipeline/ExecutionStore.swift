@@ -42,7 +42,7 @@ extension FactoryLedger {
         );
         CREATE TABLE handoff_watermarks(
           task_id TEXT NOT NULL, client TEXT NOT NULL, session_id TEXT NOT NULL,
-          last_seq INTEGER NOT NULL, cursors_json TEXT NOT NULL, delivery_status TEXT NOT NULL,
+          last_seq INTEGER NOT NULL, pending_seq INTEGER, cursors_json TEXT NOT NULL, delivery_status TEXT NOT NULL,
           PRIMARY KEY(task_id,client,session_id)
         );
         """
