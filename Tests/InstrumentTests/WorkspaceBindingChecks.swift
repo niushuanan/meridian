@@ -36,6 +36,14 @@ extension Core {
         equal(scope.allows(.codex, tree.path, conversation: "another"), false)
         equal(scope.allows(.antigravity, tree.path, conversation: sample.codex), false)
         equal(try RouterScope.read(profile)?.folders.map(\.path), [repo.path])
+        try ConfigStore(profile: profile).update { $0.monitor.dispatchAgentID = "codex" }
+        let routing = BoardRouting(profile: profile)
+        let target = BoardRoutePlan(workspace: tree.path, conversationID: sample.codex, collab: .init(rawValue: ""))
+        let candidate = RouterCandidate(client: .codex, folderPath: tree.path, conversationId: sample.codex)
+        let brief = ConversationSummary(originAnchor: "订单", milestones: [], currentFocus: "复核", keywords: [])
+        try RouterMap(profile: profile).save(.init(candidate, alias: "", summary: brief, cursor: .init()), replacing: nil)
+        equal(try routing.options().first { $0.plan.conversationID == sample.codex }?.summary, brief.headline)
+        equal(routing.resolve(target, defaultWorkspace: "").plan.conversationID, sample.codex)
         let snapshot = await ContextSnapshot.capture(profile: profile)
         equal(snapshot.candidates.first { $0.conversationId == sample.codex }?.meridianTaskId, task)
         equal(snapshot.candidates.contains { $0.conversationId == "another" }, false)
@@ -49,6 +57,7 @@ extension Core {
             preconditionFailure("遗漏了未提交的修改")
         } catch let error as Problem { equal(error.localizedDescription.contains("未提交"), true) }
         try await ledger.finish(task)
+        equal(routing.resolve(target, defaultWorkspace: "").error != nil, true)
         equal(try probe.scope().allows(.codex, tree.path, conversation: sample.codex), false)
         print("PASS Workspace binding · exact live conversation, private sibling, dirty review shares originals, closing revokes access")
     }

@@ -66,6 +66,12 @@ package struct CollaborationRunner: Sendable {
             guard current.status == .running, try db.result(parent.id) == nil,
                   CollaborationPolicy.available(in: db.config, profile: profile).contains(where: { $0.client == client })
             else { throw Problem("本轮已经结束，或接收方不可用。") }
+            if path != current.workspace {
+                let history = try db.history(for: current.taskID)
+                guard history.last?.state != .done, history.contains(where: { $0.workspace == path }) else {
+                    throw Problem("这个工作区还没有绑定到本任务。")
+                }
+            }
             let child = Execution(taskID: current.taskID, parentID: current.id, client: client, workspace: path,
                                   completionWake: wait ? .settledOnly : .always, privilegeCap: access, requestKey: key)
             try db.insert(child)
