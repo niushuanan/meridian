@@ -38,8 +38,7 @@ extension AgentState {
     }
 
     func captureWindow(_ target: WindowTarget?, onPage: Bool,
-                       image: @escaping @Sendable (WindowTarget) async throws -> Data = SnapShotCapture.image,
-                       accessibility: @escaping @Sendable (WindowTarget) async -> WindowContext? = WindowAccessibility.read) {
+                       image: @escaping @Sendable (WindowTarget) async throws -> Data = SnapShotCapture.image) {
         guard !locked, !fading, windowCapture == nil, let store else { return }
         routing.close()
         let present = !onPage && !floating
@@ -47,7 +46,7 @@ extension AgentState {
         if stage == .idle { manual(focus: false) }
         if present { showHud() }
         guard let target else {
-            issue = "找不到可截取的窗口，请选中目标窗口后按 ⌥⌘S。"
+            issue = "找不到可截取的窗口，请选中目标窗口后按 \(recorder.captureBinding.label)。"
             return
         }
         issue = ""
@@ -55,20 +54,13 @@ extension AgentState {
             do {
                 let data = try await image(target)
                 try Task.checkCancellation()
-                async let context = accessibility(target)
-                var file = try await Task.detached(priority: .userInitiated) {
+                let file = try await Task.detached(priority: .userInitiated) {
                     try store.save(data, name: "窗口截图.png")
                 }.value
                 guard !Task.isCancelled else { return }
-                file.window = WindowContext()
                 attachments.append(file)
                 windowCapture = nil
                 if stage == .composing { pose = .catchDrop }
-                // Sending is available as soon as the image is ready. Late text belongs only to this image.
-                if let details = await context, !locked,
-                   let index = attachments.firstIndex(where: { $0.id == file.id }) {
-                    attachments[index].window = details
-                }
             } catch {
                 guard !Task.isCancelled else { return }
                 windowCapture = nil
