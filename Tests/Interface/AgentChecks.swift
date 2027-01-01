@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 @testable import Dashboard
 @testable import Instrument
 @testable import WorkbenchCore
@@ -174,6 +175,24 @@ extension InterfaceChecks {
         print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
     }
 
+    private func checkCaptureConsent(_ state: AgentState, _ target: WindowTarget, _ png: Data) async throws {
+        let reads = Mutex(0)
+        let read: @Sendable (WindowTarget) async -> WindowContext? = { _ in
+            reads.withLock { $0 += 1 }
+            return nil
+        }
+        state.stage = .composing
+        state.captureWindow(target, onPage: true, image: { _ in throw Problem("截屏被拒绝") }, accessibility: read)
+        await state.windowCapture?.value
+        try require(state.issue == "截屏被拒绝" && reads.withLock { $0 } == 0, "拒绝截屏后仍读取了窗口文字")
+        state.captureWindow(target, onPage: true, image: { _ in png }, accessibility: read)
+        let cancelled = state.windowCapture
+        state.reset()
+        await cancelled?.value
+        try require(cancelled != nil && reads.withLock { $0 } == 0 && state.attachments.isEmpty,
+                    "取消截图后仍读取了窗口文字或附上了图片")
+    }
+
     private func testAgentDelivery(_ work: URL) async throws {
         let profile = work.appending(path: UUID().uuidString)
         var config = Scenes.legacyConfig
@@ -201,19 +220,29 @@ extension InterfaceChecks {
         guard let root = window.contentView?.superview else { throw Problem("缺少派发验收窗口") }
         try await Capture.settle(window)
         paste.setData(try Capture.raster(root).representation(using: .png, properties: [:]), forType: .png)
+        guard let png = paste.data(forType: .png) else { throw Problem("缺少隔离窗口样本") }
+        let target = WindowTarget(id: 73, pid: 72, bounds: CGRect(x: 0, y: 0, width: 960, height: 640))
+        try await checkCaptureConsent(state, target, png)
         state.stage = .listening
         state.held = true
         try require(state.attach(paste), "录音中粘贴截图失败")
         await state.importing?.value
         try require(state.stage == .listening && state.held && state.attachments.count == 1 && !state.canSend,
                     "粘贴图片中断了录音或提前启用了发送")
-        guard let png = paste.data(forType: .png) else { throw Problem("缺少隔离窗口样本") }
-        let target = WindowTarget(id: 73, pid: 72, bounds: CGRect(x: 0, y: 0, width: 960, height: 640))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
         state.captureWindow(target, onPage: true, image: { _ in png }, accessibility: { _ in
-            WindowContext([.init(role: "AXButton", text: "示例按钮", depth: 1)])
+            for await _ in gate {}
+            return WindowContext([.init(role: "AXButton", text: "示例按钮", depth: 1)])
         })
         try require(state.savingFiles, "截图还没保存就允许发送")
-        await state.windowCapture?.value
+        let capture = state.windowCapture
+        try await waitForControl(window, "agent-voice-capture") { !state.savingFiles }
+        try require(state.attachments.count == 2 && state.attachments.last?.window == WindowContext(),
+                    "窗口文字尚未返回时图片应已可用")
+        release.finish()
+        await capture?.value
+        print("PASS Snap-Shot privacy · denied and cancelled captures skip AX, PNG ready before AX")
         try require(state.stage == .listening && state.held && state.attachments.count == 2 &&
                     state.attachments.last?.window?.elements.first?.text == "示例按钮" &&
                     state.shipment == nil && state.prompt.isEmpty, "窗口上下文脱离了当前草稿或提前发送")

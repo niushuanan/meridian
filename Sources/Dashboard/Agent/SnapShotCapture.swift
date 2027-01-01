@@ -52,10 +52,10 @@ extension AgentState {
         }
         issue = ""
         windowCapture = Task {
-            async let context = accessibility(target)
             do {
                 let data = try await image(target)
                 try Task.checkCancellation()
+                async let context = accessibility(target)
                 var file = try await Task.detached(priority: .userInitiated) {
                     try store.save(data, name: "窗口截图.png")
                 }.value
