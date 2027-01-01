@@ -104,7 +104,8 @@ extension AgentState {
             } ?? ""
             guard !Task.isCancelled else { return }
             if result.isEmpty && !needsText {
-                result = await offline(audio, snapshot.contextualStrings)
+                let local = await offline(audio, snapshot.contextualStrings)
+                result = SpeechGuard.clean(local, snapshot: snapshot)
                 guard !Task.isCancelled else { return }
             }
             if result.isEmpty {

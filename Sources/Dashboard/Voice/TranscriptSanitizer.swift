@@ -1,4 +1,5 @@
 import Foundation
+import WorkbenchCore
 
 enum TranscriptSanitizer {
     static func clean(_ source: String) -> String {
@@ -21,7 +22,7 @@ enum TranscriptSanitizer {
         if phrase.isEmpty || ["啊", "嗯", "呃", "感谢观看", "谢谢观看", "字幕由Amaraorg社区提供"].contains(phrase) {
             return ""
         }
-        return output
+        return SpeechGuard.preserves(source, output) ? output : source
     }
 
     private static func isCJK(_ character: Character) -> Bool {

@@ -56,6 +56,7 @@ extension Core {
         let invalid = await router.route("invalid", snapshot: snapshot)
         equal(invalid.candidates, snapshot.fallback(for: "invalid"))
         try await testPresets(root, router, snapshot, clip)
+        try await testSpeechGuard(router, root, clip)
         let short = QuickRouter(bridge: bridge, timeout: .milliseconds(120))
         let delayed = await short.route("timeout", snapshot: snapshot)
         equal(delayed.candidates, snapshot.fallback(for: "timeout"))
