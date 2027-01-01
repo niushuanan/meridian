@@ -5,6 +5,7 @@ import Instrument
 actor CodexSession {
     typealias Listener = HarnessBridge.Listener
     enum Steering: String { case applied, queueAfterActive = "queue_after_active" }
+    struct Direction: Codable { let text: String; let images: [String] }
 
     final class Turn {
         let key = UUID()
@@ -58,18 +59,19 @@ actor CodexSession {
         return key
     }
 
-    private func input(_ id: String, _ text: String, message: String) -> [String: Any] {
-        ["threadId": id, "clientUserMessageId": message, "input": [["type": "text", "text": text]]]
+    private func input(_ id: String, _ text: String, message: String, images: [String]) -> [String: Any] {
+        let parts = [["type": "text", "text": text]] + images.map { ["type": "localImage", "path": $0] }
+        return ["threadId": id, "clientUserMessageId": message, "input": parts]
     }
 
     @discardableResult
-    func prompt(_ id: String, _ text: String, message: String = UUID().uuidString) async throws -> String {
+    func prompt(_ id: String, _ text: String, message: String = UUID().uuidString, images: [String] = []) async throws -> String {
         guard threads[id] != nil else { throw Problem("请先打开 Codex 会话。") }
         guard pendingRootTurns[id] == nil else { throw Problem("当前轮次还在执行，请追加指令。") }
         let turn = Turn()
         pendingRootTurns[id] = turn
         let key = turn.key
-        var params = input(id, text, message: message)
+        var params = input(id, text, message: message, images: images)
         params["effort"] = provider.effort
         return try await withTaskCancellationHandler {
             do {
@@ -102,9 +104,9 @@ actor CodexSession {
     }
 
     @discardableResult
-    func steer(_ id: String, _ text: String, message: String = UUID().uuidString) async throws -> Steering {
+    func steer(_ id: String, _ text: String, message: String = UUID().uuidString, images: [String] = []) async throws -> Steering {
         if let turn = pendingRootTurns[id], !turn.id.isEmpty, !turn.cancelled {
-            var params = input(id, text, message: message)
+            var params = input(id, text, message: message, images: images)
             params["expectedTurnId"] = turn.id
             do {
                 _ = try await rpc("turn/steer", params)
@@ -114,7 +116,7 @@ actor CodexSession {
             }
         }
         while let turn = pendingRootTurns[id] { await withCheckedContinuation { turn.followers.append($0) } }
-        try await prompt(id, text, message: message)
+        try await prompt(id, text, message: message, images: images)
         return .queueAfterActive
     }
 

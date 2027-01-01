@@ -120,7 +120,14 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "同端接力" in text:
+            if "等待引导" in text:
+                log("steer-"+text.splitlines()[0]+" "+sid)
+                answer(turn=dict(id=turn))
+            elif "补充晚到" in text:
+                assert p["clientUserMessageId"]==message and p["input"]==extra
+                submit(summary="晚到消息已处理")
+                finish("下一轮补充")
+            elif "同端接力" in text:
                 (root/"writer").touch()
                 holds_lock=True
                 log("first "+sid)
@@ -159,6 +166,20 @@ extension Core {
                     assert "修订" in text
                     submit(summary="复审通过")
                     finish("通过")
+        elif method == "turn/steer":
+            assert p["threadId"]==sid and p["expectedTurnId"]==turn
+            extra=p["input"]
+            message=p["clientUserMessageId"]
+            assert extra[1]["type"]=="localImage" and extra[1]["path"].endswith("proof.png")
+            assert pathlib.Path(extra[1]["path"]).read_bytes()==bytes([1])
+            if "晚到" in extra[0]["text"]:
+                send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
+                send(id=i,error=dict(code=-32600,message="no active turn"))
+            else:
+                assert extra[0]["text"]=="补充当轮"
+                submit(summary="当轮消息已处理")
+                answer(turnId=turn)
+                send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
         elif method == "turn/interrupt":
             log("stopped")
             send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="interrupted")))

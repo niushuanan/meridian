@@ -48,6 +48,35 @@ extension Core {
         equal(records.count, 2)
         equal(records[0].hasPrefix("session/new "), true)
 
+        try RouterScope(folders: [.init(.codex, path: profile.path)]).save(profile: profile)
+        let dispatcher = RouterDispatcher(profile: profile, root: ledger.directory.deletingLastPathComponent())
+        let preview = RouterAttachment(url: profile.appending(path: "proof.png"), name: "proof.png", mimeType: "image/png", bytes: 1)
+        try Data([1]).write(to: preview.url)
+        for (key, label) in [("now", "当轮"), ("late", "晚到")] {
+            let task = try launch(key, step: Self.collab.steps[1], brief: "等待引导" + label)
+            let host = CollaborationHost(runner, cli: cli)
+            let processing = Task { try await host.run(scope: task.scope) }
+            let deadline = ContinuousClock.now + .seconds(4)
+            while try !String(contentsOf: logs, encoding: .utf8).contains("steer-等待引导" + label) && .now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let latest = try ledger.history(for: key).last!
+            let target = RouterCandidate(client: .codex, folderPath: profile.path,
+                                         conversationId: latest.source.conversation, meridianTaskId: key)
+            let receipt = try await dispatcher.send(target, prompt: "补充" + label, attachments: [preview], title: "", mode: "execute")
+            equal(receipt.queued, true)
+            equal(receipt.mode, "collaboration")
+            try await processing.value
+            equal(try ledger.history(for: key).last?.note, label + "消息已处理")
+            equal(try ledger.inspect { db in
+                try db.rows("SELECT receipt FROM dispatches WHERE execution_id=? AND operation='steer' AND state='confirmed'",
+                            [latest.executionID!]) { $0.text(0) }
+            }, [key == "now" ? "applied" : "queue_after_active"])
+            let next = HandoffDelivery(ledger: ledger, profile: profile, task: key, target: .init(.antigravity, "other"))
+            equal(try next.prepare(for: .antigravity).text.contains("补充" + label), true)
+        }
+        print("PASS Managed steer · router targets the live writer, same message and image on fallback, next provider sees the instruction")
+
         let root = try launch("stop", step: Self.collab.steps[1], brief: "等待中断")
         let host = CollaborationHost(runner, cli: cli)
         let running = Task { try await host.run(scope: root.scope) }

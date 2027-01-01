@@ -55,6 +55,11 @@ package struct RouterDispatcher: Sendable {
         if pending != nil {
             delivery = try await desktop(target, text, attachments, subject, pending)
         } else if let agent, agent.enabled, agent.canDispatch {
+            if agent.adapter == .codex, mode == "execute",
+               let receipt = try steerManaged(target, text, attachments) {
+                feedback?.record(profile: profile, target: target, prompt: core)
+                return receipt
+            }
             if usesBridge {
                 delivery = try await desktop(target, text, attachments, subject, nil)
             } else {
@@ -119,13 +124,44 @@ package struct RouterDispatcher: Sendable {
                         method: "cli")
     }
 
-    private func codex(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
-                       _ mode: String, preset: RouterPreset?) throws -> Delivery {
+    // Only the live writer can steer a managed thread. A desktop thread keeps the original relay and receipt.
+    private func steerManaged(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment]) throws -> DispatchReceipt? {
+        let task = target.meridianTaskId
+        guard !target.isNew, !task.isEmpty else { return nil }
+        let ledger = FactoryLedger(root: root)
+        guard let run = try ledger.inspect({ db in
+            try db.executions("""
+                task_id=? AND client=? AND session_id=? AND workspace_path=? AND origin='app_owned' AND status='running'
+                """, [task, target.client.rawValue, target.conversationId, target.folderPath]).first
+        }) ?? nil else { return nil }
+        let input = codexInput(text, attachments)
+        let bytes = try JSONEncoder().encode(input)
+        try ledger.orchestrate { db in
+            guard let owner = try db.rows("""
+                SELECT owner FROM dispatches WHERE execution_id=? AND state='claimed'
+                  AND operation IN ('start','correction','wake','continuation') LIMIT 1
+                """, [run.id], { pid_t($0.number(0)) }).first, kill(owner, 0) == 0 else {
+                throw Problem("当前轮次已结束或断开，请刷新会话再追加。")
+            }
+            try DispatchOutbox.enqueue(db, run, .steer, key: UUID().uuidString, payload: String(decoding: bytes, as: UTF8.self))
+            try db.record(run.update("追加指令已排队。"))
+        }
+        return DispatchReceipt(client: target.client, folderName: target.folderName, conversationID: target.conversationId,
+                               projectID: target.projectId, mode: "collaboration", taskID: task, queued: true)
+    }
+
+    private func codexInput(_ text: String, _ attachments: [RouterAttachment]) -> CodexSession.Direction {
         let files = attachments.filter { !$0.isImage }.map { $0.url.path }
         let message = files.isEmpty ? text : text + "\n\n附带本地文件\n" + files.joined(separator: "\n")
+        return .init(text: message, images: attachments.filter(\.isImage).map { $0.url.path })
+    }
+
+    private func codex(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
+                       _ mode: String, preset: RouterPreset?) throws -> Delivery {
+        let input = codexInput(text, attachments)
         let fields: [String: Any] = ["action": target.isNew ? "new" : "steer", "project": target.folderPath,
-                                     "thread": target.conversationId, "mode": mode, "message": message]
-        let relay = CodexRelay(fields, images: attachments.filter(\.isImage).map { $0.url.path }, preset: preset)
+                                     "thread": target.conversationId, "mode": mode, "message": input.text]
+        let relay = CodexRelay(fields, images: input.images, preset: preset)
         let row = try relay.deliver(profile: profile)
         let delivered = row.text("delivered")
         let method = row.text("via").isEmpty ? row.text("method") : row.text("via")

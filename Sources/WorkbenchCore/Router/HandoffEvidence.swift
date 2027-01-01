@@ -32,16 +32,22 @@ extension HandoffDelivery {
     func activity(after cursor: inout Int64) throws -> [HandoffContext.Item] {
         let records = try ledger.inspect { db in
             try db.rows("""
-                SELECT d.rowid,e.client,e.session_id,d.receipt FROM dispatches d JOIN executions e ON d.execution_id=e.id
+                SELECT d.rowid,e.client,e.session_id,d.receipt,
+                       CASE WHEN d.operation='steer' THEN json_extract(d.payload,'$.text') END
+                FROM dispatches d JOIN executions e ON d.execution_id=e.id
                 WHERE e.task_id=? AND d.rowid>? AND e.step_id!='' AND d.state='confirmed'
-                  AND d.operation IN ('start','wake','correction','continuation') AND d.receipt!=''
+                  AND d.operation IN ('start','wake','correction','continuation','steer') AND d.receipt!=''
                 ORDER BY d.rowid
-                """, [task, String(cursor)]) { ($0.number(0), $0.text(1), $0.text(2), $0.text(3)) }
+                """, [task, String(cursor)]) { ($0.number(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4)) }
         } ?? []
         var values = [HandoffContext.Item]()
-        for (seq, client, session, bytes) in records {
+        for (seq, client, session, bytes, instruction) in records {
             cursor = seq
             if client == target.client.rawValue && session == target.conversation { continue }
+            if !instruction.isEmpty {
+                values.append(.init("u\(seq)", .human, Evidence.redact(instruction)))
+                continue
+            }
             guard let item = try? JSONDecoder().decode(HandoffEvidence.self, from: Data(bytes.utf8)) else { continue }
             if !item.tool.isEmpty { values.append(.init("t\(seq)", .tool, item.tool)) }
             if !item.files.isEmpty { values.append(.init("f\(seq)", .fileChange, item.files)) }

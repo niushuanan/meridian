@@ -32,13 +32,6 @@ enum ManagedSession: Sendable {
         }
     }
 
-    func steer(_ id: String, _ text: String, message: String) async throws {
-        switch self {
-        case .codex(let client): try await client.steer(id, text, message: message)
-        case .acp(let driver): try await driver.steer(id, text)
-        }
-    }
-
     func interrupt(_ id: String) async throws {
         switch self {
         case .codex(let client): try await client.interrupt(id)
