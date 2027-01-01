@@ -82,17 +82,6 @@ import Instrument
                 }
                 try runner.ledger.orchestrate { try DispatchOutbox.finish($0, job) }
                 if job.operation != .approval { try runner.stop(root, error: CancellationError()) }
-            case .steer:
-                guard case .codex(let client) = sessions[run.id] else { throw Problem("原 Codex 会话已断开，请核对进度。") }
-                let input = try JSONDecoder().decode(CodexSession.Direction.self, from: Data(job.payload.utf8))
-                sent = true
-                let route = try await client.steer(run.sessionID, input.text, message: job.id, images: input.images) { [runner] in
-                    try runner.beginFollowUp(job)
-                }
-                try runner.ledger.orchestrate { db in
-                    try DispatchOutbox.finish(db, job, receipt: route.rawValue)
-                    try db.record(run.update(route == .applied ? "Codex 已收到追加指令。" : "Codex 已在下一轮处理追加指令。"))
-                }
             default:
                 try await turn(job, run: run) { sent = true }
             }
@@ -146,6 +135,20 @@ import Instrument
             run.sessionID = try await session.open(run, receive: listener)
         }
         run = try runner.bind(run.id, session: run.sessionID)
+        // A verified retry can be the first job in a replacement worker.
+        if job.operation == .steer {
+            guard case .codex(let client) = session else { throw Problem("此会话不支持追加指令。") }
+            let input = try JSONDecoder().decode(CodexSession.Direction.self, from: Data(job.payload.utf8))
+            sending()
+            let route = try await client.steer(run.sessionID, input.text, message: job.id, images: input.images) { [runner] in
+                try runner.beginFollowUp(job)
+            }
+            try runner.ledger.orchestrate { db in
+                try DispatchOutbox.finish(db, job, receipt: route.rawValue)
+                try db.record(run.update(route == .applied ? "Codex 已收到追加指令。" : "Codex 已在下一轮处理追加指令。"))
+            }
+            return
+        }
         var handoff: HandoffDelivery?
         var text = job.payload
         if job.operation == .start, !run.stepID.isEmpty,

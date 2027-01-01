@@ -129,6 +129,21 @@ extension Core {
         equal(try runner.execution(owner.id).sessionID, current.sessionID)
         print("PASS Managed wait · no task hint, plan refused, deferred instruction on original writer, no desktop delivery")
 
+        let retry = try launch("extra", step: Self.collab.steps[1], brief: "核实追加")
+        let opening = try runner.outbox.claim(.turns, taskID: retry.taskID)!
+        let writer = try runner.bind(opening.executionID, session: "original-writer")
+        try ledger.orchestrate { db in
+            try db.submit(.init(verdict: .pass, summary: "追加前的结果"), for: writer)
+            try DispatchOutbox.enqueue(db, writer, .steer, key: "extra", payload: #"{"text":"补发验收要求","images":[]}"#)
+        }
+        let lost = try runner.outbox.claim(.turns, taskID: retry.taskID)!
+        try runner.turnEnded(opening)
+        try runner.unconfirmed(retry, reason: "追加后连接断开")
+        try runner.outbox.reconcile(lost, delivered: false, evidence: "原会话查无此消息")
+        try await CollaborationHost(runner, cli: cli).run(scope: retry.scope)
+        equal(try ledger.history(for: retry.taskID).last?.note, "按补发指令验收")
+        print("PASS Restored steering · verified missing follow-up resumes its writer before advancing")
+
         let root = try launch("stop", step: Self.collab.steps[1], brief: "等待中断")
         let host = CollaborationHost(runner, cli: cli)
         let running = Task { try await host.run(scope: root.scope) }

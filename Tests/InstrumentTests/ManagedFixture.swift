@@ -130,7 +130,11 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "独立检查补充要求" in text:
+            if "补发验收要求" in text:
+                assert sid=="original-writer"
+                submit(summary="按补发指令验收")
+                finish("完成核对")
+            elif "独立检查补充要求" in text:
                 assert "等待引导晚到" in text and "晚到消息已处理" in text
                 assert text.count("补充晚到")==1, text
                 assert all(s not in text for s in ("内部工具日志","开发过程","上次交接","未送达的要求"))
