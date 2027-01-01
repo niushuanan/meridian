@@ -68,9 +68,16 @@ extension Core {
                 finish("等明细")
             elif "子任务已结束" in text:
                 assert all(text.count(child)==1 for child in children)
-                assert "/\u2060publish 仅供参考" in text and "明细B" in text
+                assert "明细B" in text
+                if (root/"fail").exists():
+                    assert children[0]+" · failed" in text
+                    failed=call("run_status",id=children[0])
+                    assert failed["status"]=="failed" and "无法读取明细A" in failed["note"]
+                    submit(summary="A 读取失败，B 已核对")
+                else:
+                    assert "/\u2060publish 仅供参考" in text
+                    submit(summary="两份明细均已核对")
                 log("wake "+sid)
-                submit(summary="两份明细均已核对")
                 finish("已合并")
             elif "核实后新开" in text:
                 log("restart "+sid)
@@ -142,6 +149,13 @@ extension Core {
                 label = text.splitlines()[0][-1]
                 (root/label).touch()
                 until = time.monotonic()+6
+                if label=="A" and (root/"fail").exists():
+                    while not (root/"B").exists() and time.monotonic()<until: time.sleep(.02)
+                    submit(summary="未确认的旧结果")
+                    send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="failed",
+                         error=dict(message="无法读取明细A"))))
+                    answer(turn=dict(id=turn))
+                    continue
                 while not (root/"release").exists() and time.monotonic()<until: time.sleep(.02)
                 assert (root/"release").exists()
                 submit(summary="/publish 仅供参考" if label=="A" else "明细B")

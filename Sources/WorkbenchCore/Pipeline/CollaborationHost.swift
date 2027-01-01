@@ -69,13 +69,7 @@ import Instrument
             switch job.operation {
             case .advance:
                 try runner.advance(job)
-                if try !runner.execution(run.id).status.active, let session = sessions.removeValue(forKey: run.id) {
-                    evidence[run.id] = nil
-                    // The writer owns the thread until process exit. Only its successor needs to wait.
-                    releasing[run.sessionKey] = pending[job.id]
-                    await session.shutdown()
-                    releasing[run.sessionKey] = nil
-                }
+                if try !runner.execution(run.id).status.active { await release(run, after: job) }
             case .interrupt, .stop, .approval:
                 guard let session = sessions[run.id] else { throw Problem("原执行进程已断开，请先核对会话。") }
                 sent = true
@@ -102,15 +96,29 @@ import Instrument
             }
         } catch {
             if failure != nil || (stopping && job.operation.lane == .turns) { return }
-            failure = error
             do {
-                if sent && !(error is CancellationError) {
+                if let failed = error as? CodexSession.TurnFailure,
+                   let child = try runner.failDelegate(job, cause: failed.message) {
+                    await release(child, after: job)
+                    return
+                }
+                failure = error
+                if sent && !(error is CancellationError || error is CodexSession.TurnFailure) {
                     try runner.unconfirmed(root, reason: error.localizedDescription)
                 } else {
                     try runner.stop(root, error: error, job: job)
                 }
             } catch { failure = error }
         }
+    }
+
+    private func release(_ run: Execution, after job: Job) async {
+        guard let session = sessions.removeValue(forKey: run.id) else { return }
+        evidence[run.id] = nil
+        // The writer owns the thread until process exit. Only its successor needs to wait.
+        releasing[run.sessionKey] = pending[job.id]
+        await session.shutdown()
+        releasing[run.sessionKey] = nil
     }
 
     private func turn(_ job: Job, run: Execution, sending: () -> Void) async throws {

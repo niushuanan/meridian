@@ -49,6 +49,22 @@ extension CollaborationRunner {
         }
     }
 
+    func failDelegate(_ job: DispatchOutbox.Job, cause: String) throws -> Execution? {
+        try ledger.orchestrate { db in
+            let run = try db.execution(job.executionID)
+            guard run.stepID.isEmpty, !run.parentID.isEmpty else { return nil }
+            try DispatchOutbox.finish(db, job, .failed, receipt: cause)
+            try db.transition(run, to: .failed)
+            try db.execute("DELETE FROM execution_results WHERE execution_id=?", [run.id])
+            try db.execute("UPDATE dispatches SET state='failed' WHERE execution_id=? AND state='pending'", [run.id])
+            var update = run.update(cause)
+            update.outcome = .done
+            try db.record(update)
+            try ResultDelivery.wake(db, parent: db.execution(run.parentID))
+            return run
+        }
+    }
+
     func unconfirmed(_ root: Execution, reason: String) throws {
         try ledger.orchestrate { db in
             try db.execute("""

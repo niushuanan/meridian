@@ -68,6 +68,28 @@ extension Core {
                 [$0.number(0), $0.number(1)]
             }.first
         } ?? nil, [1, 2])
+        for name in ["A", "B", "release"] { try FileManager.default.removeItem(at: root.appending(path: name)) }
+        try Data().write(to: root.appending(path: "fail"))
+        input.id = "mixed"
+        let mixed = try runner.launch(input, loop: single, brief: "并行核算", key: "mixed", access: .confirm)
+        let second = Task { try await CollaborationHost(runner, cli: cli).run(scope: mixed.scope) }
+        let until = ContinuousClock.now + .seconds(5)
+        while try !runner.ledger.history(for: "mixed").contains(where: { $0.note.contains("无法读取明细A") }) && .now < until {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let children = try runner.ledger.inspect { try $0.executions("task_id='mixed' AND client='codex'", []) }!
+        try Data().write(to: root.appending(path: "release"))
+        try await second.value
+        equal(children.map(\.status), [.failed, .running])
+        equal(try runner.execution(children[1].id).status, .completed)
+        equal(try runner.ledger.history(for: "mixed").last?.note, "A 读取失败，B 已核对")
+        equal(try runner.ledger.inspect { db in
+            try db.rows("""
+                SELECT operation,state FROM dispatches d JOIN executions e ON d.execution_id=e.id
+                WHERE e.task_id='mixed' AND (operation='wake' OR state!='confirmed') ORDER BY d.rowid
+                """) { $0.text(0) + "-" + $0.text(1) }
+        }, ["start-failed", "wake-confirmed"])
+        print("PASS Explicit failure · failed delegate reports to parent, live sibling finishes, one wake, no uncertain jobs")
         print("PASS Parallel host · two simultaneous Codex processes, one quoted wake for both results")
         print("PASS Collaboration host · ACP → synchronous Codex child → correction → independent review → same-session revision → clean review, repeated approval IDs")
     }

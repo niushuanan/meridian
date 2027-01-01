@@ -2,6 +2,11 @@ import Foundation
 import Instrument
 
 extension CodexSession {
+    struct TurnFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
     func event(_ frame: [String: Any]) async throws {
         let method = frame.text("method")
         let params = frame["params"] as? [String: Any] ?? [:]
@@ -52,9 +57,11 @@ extension CodexSession {
                 finish(id, turn, with: .failure(CancellationError()))
             } else if info?.text("status") == "completed" {
                 finish(id, turn, with: .success(turn.text))
+            } else if info?.text("status") == "failed" {
+                let message = (info?["error"] as? [String: Any])?.text("message") ?? ""
+                finish(id, turn, with: .failure(TurnFailure(message: message.isEmpty ? "Codex 本轮失败。" : Evidence.redact(message))))
             } else {
-                let message = (info?["error"] as? [String: Any])?.text("message") ?? "Codex 本轮未完成。"
-                finish(id, turn, with: .failure(Problem(Evidence.redact(message))))
+                finish(id, turn, with: .failure(Problem("Codex 未确认本轮状态。")))
             }
         default: break
         }
