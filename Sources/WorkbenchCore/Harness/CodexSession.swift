@@ -12,9 +12,11 @@ actor CodexSession {
         var id = ""
         var text = ""
         var messageID = ""
+        var tools = [String: [String: Any]]()
         var cancelled = false
         var interruptSent = false
-        var approvals = [String: (id: Any, permissions: [String: Any]?)]()
+        let approvals: TurnApprovals
+        init(_ message: String) { approvals = TurnApprovals(message) }
         var result: Result<String, Error>?
         var reply: CheckedContinuation<String, Error>?
         var followers = [CheckedContinuation<Void, Never>]()
@@ -68,7 +70,7 @@ actor CodexSession {
     func prompt(_ id: String, _ text: String, message: String = UUID().uuidString, images: [String] = []) async throws -> String {
         guard threads[id] != nil else { throw Problem("请先打开 Codex 会话。") }
         guard pendingRootTurns[id] == nil else { throw Problem("当前轮次还在执行，请追加指令。") }
-        let turn = Turn()
+        let turn = Turn(message)
         pendingRootTurns[id] = turn
         let key = turn.key
         var params = input(id, text, message: message, images: images)

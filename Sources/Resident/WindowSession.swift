@@ -62,6 +62,7 @@ import Instrument
     private var quick: WindowSession?
     private var pendingOpen: Message?
     private var nextQuick: Message?
+    private var approvalObserver: NSObjectProtocol?
     var arguments = [String]()
     var receive: (Message) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
@@ -70,6 +71,13 @@ import Instrument
     var canRefreshSummary: Bool { quick == nil }
     var closing: Bool { live?.closing == true || live?.running == false }
     var pid: pid_t? { live?.pid }
+
+    func watchApprovals() {
+        approvalObserver = FactoryLedger(root: LedgerPulse.root).observe(FactoryLedger.approvalRequested) { [weak self] in
+            guard let self, !running || closing else { return }
+            open(Message(.open, .pipeline, id: "approval"))
+        }
+    }
 
     func open(_ message: Message) {
         if let live {
@@ -121,6 +129,7 @@ import Instrument
     }
 
     func close() {
+        if let approvalObserver { DistributedNotificationCenter.default().removeObserver(approvalObserver) }
         pendingOpen = nil
         nextQuick = nil
         live?.send(Message(.close))
@@ -129,7 +138,10 @@ import Instrument
 
 extension ResidentApp {
     func configureLink() {
-        if link.arguments.isEmpty { hotkey.start(link) }
+        if link.arguments.isEmpty {
+            hotkey.start(link)
+            link.watchApprovals()
+        }
         link.receive = { [weak self] message in
             guard let self else { return }
             switch message.action {

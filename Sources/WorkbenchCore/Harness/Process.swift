@@ -20,11 +20,13 @@ struct HarnessInstallation: Sendable {
     let cli: URL
     let workspace: URL
     let scope: String?
+    let execution: String
 
-    init(_ profile: URL, cli: URL? = nil, workspace: URL? = nil, scope: String? = nil) {
+    init(_ profile: URL, cli: URL? = nil, workspace: URL? = nil, scope: String? = nil, execution: String = UUID().uuidString) {
         self.profile = profile
         self.workspace = workspace ?? profile.appending(path: "Library/Application Support/BigBrother/Agent", directoryHint: .isDirectory)
         self.scope = scope
+        self.execution = execution
         let dir = Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent()
         let sibling = dir.appending(path: "meridian")
         self.cli = cli ?? (sibling.exists ? sibling : profile.appending(path: ".local/bin/meridian")).resolvingSymlinksInPath()

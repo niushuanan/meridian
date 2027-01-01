@@ -224,6 +224,9 @@ extension InterfaceChecks {
         }
         try require(command.approvals.first?.copyText == "first", "No permission before cancellation")
         command.escape()
+        try require(!command.visible && command.busy && !command.approvals.isEmpty, "收起命令栏丢失审批")
+        command.open()
+        command.resetAnswer()
         command.query = "same question"
         command.ask(page: .agent, task: "")
         while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
@@ -247,9 +250,9 @@ extension InterfaceChecks {
         while command.approvals.isEmpty && command.busy && ContinuousClock.now < until {
             try await Task.sleep(for: .milliseconds(10))
         }
-        guard command.canSteer, let call = command.approvals.first else { throw Problem("未收到追问测试的授权请求") }
+        guard command.canSteer, let ticket = model.approvals.items.last else { throw Problem("未收到追问测试的授权请求") }
         command.query = "打开内存"
-        command.approve(.once, call: call)
+        model.approvals.decide(ticket.id, .once)
         while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
         try require(!command.busy && command.recommendation == "work:previous" && command.query == "打开内存" &&
                     model.choices.map(\.action) == [.ask], "回答刚结束时回车仍会执行旧推荐")

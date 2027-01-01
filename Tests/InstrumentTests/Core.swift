@@ -18,6 +18,7 @@ import Foundation
                     scratch.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                     "Run the isolated suite with zsh Tests/run.zsh")
         let suite = Self()
+        if CommandLine.arguments.contains("--phone") { return try await suite.testRemoteApprovals() }
         if CommandLine.arguments.contains("--audit-ingestion") { return try await suite.auditIngestion() }
         if CommandLine.arguments.contains("--audit-writes") { return try suite.measureWrites() }
         if CommandLine.arguments.contains("--relay") { return try await suite.testRelaySwitch() }
@@ -48,6 +49,7 @@ import Foundation
         try await suite.testCollaboration()
         try await suite.testCollaborationMCP()
         try await suite.testCollaborationHost()
+        try await suite.testApprovals()
         try await suite.testBoardCollaboration()
         try await suite.testCollaborationRecovery()
         try await suite.testAccounts()

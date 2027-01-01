@@ -5,7 +5,8 @@ import WorkbenchCore
 import MenuPanel
 
 @Observable @MainActor final class CommandState {
-    let client: HarnessBridge?
+    let center: ApprovalCenter
+    var client: HarnessBridge? { center.client }
     private(set) var provider: RuntimeProvider?
     var providerName: String { provider?.name ?? "AI 引擎" }
     private var previewIssue: String { "当前预览无法连接 \(providerName)。" }
@@ -17,7 +18,7 @@ import MenuPanel
     var visible = false
     var query = "" {
         didSet {
-            if oldValue != query && !canSteer {
+            if oldValue != query && !busy {
                 if !hasFollowUp || trimmedQuery.isEmpty { resetAnswer() }
                 index = 0
             }
@@ -33,17 +34,18 @@ import MenuPanel
     var answer: String?
     var recommendation = ""
     var steps = [HarnessCall]()
-    var approvals = [HarnessCall]()
+    var approvals: [HarnessCall] {
+        center.items.filter { $0.local && $0.status.active }.map(\.call)
+    }
     var issue = ""
     private var sessionID: String?
     private var answering: String?
     var canSteer: Bool {
         busy && answering != nil && provider?.isAntigravityACP == true
     }
-    @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var opening: Task<HarnessSession, Error>?
 
-    init(profile: URL?) { client = profile.map { HarnessBridge(home: $0) } }
+    init(center: ApprovalCenter) { self.center = center }
 
     private func install(_ session: HarnessSession) {
         sessionID = session.id
@@ -80,7 +82,7 @@ import MenuPanel
     }
 
     func open() {
-        query = ""
+        if !busy && answer == nil && issue.isEmpty { query = "" }
         index = 0
         visible = true
     }
@@ -97,7 +99,7 @@ import MenuPanel
             provider = next
             access = next?.driver == .acp ? .confirm : .verify
         }
-        guard visible, client != nil, next != nil, opening == nil else { return }
+        guard visible, !busy, client != nil, next != nil, opening == nil else { return }
         Task {
             do { _ = try await connection() }
             catch { if provider == next && visible && !busy { issue = error.localizedDescription } }
@@ -120,7 +122,7 @@ import MenuPanel
     }
 
     func resetAnswer() {
-        request?.cancel()
+        center.cancelCommand()
         answering = nil
         hasFollowUp = false
         busy = false
@@ -128,7 +130,6 @@ import MenuPanel
         answer = nil
         recommendation = ""
         steps = []
-        approvals = []
         issue = ""
     }
 
@@ -149,6 +150,7 @@ import MenuPanel
     }
 
     func escape() {
+        if !approvals.isEmpty { close(); return }
         if busy { resetAnswer(); query = ""; return }
         if query.isEmpty && !busy && answer == nil && issue.isEmpty { close(); return }
         if query.isEmpty { resetAnswer() } else { query = "" }
@@ -156,21 +158,11 @@ import MenuPanel
 
     func close() {
         visible = false
-        resetAnswer()
+        if !busy { resetAnswer() }
     }
 
     func move(_ delta: Int, count: Int) {
         if count > 0 { index = (index + delta + count) % count }
-    }
-
-    func approve(_ decision: Approval, call: HarnessCall) {
-        guard let sessionID = answering, approvals.contains(call), let client else { return }
-        if decision == .copy {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(call.copyText, forType: .string)
-        }
-        approvals.removeAll { $0.id == call.id }
-        Task { await client.answer(sessionID, call: call.id, decision) }
     }
 
     func ask(page: Page, task: String) {
@@ -188,9 +180,7 @@ import MenuPanel
         除非用户明确要求执行，建议操作只列出来。不要复述隐私信息或内部 ID。
         用户问题：\(Evidence.redact(question))
         """
-        // Escape cancels asynchronously. Finish the old turn before reusing its session and event listener.
-        request = Task { [previous = request] in
-            await previous?.value
+        center.runCommand { [self] in
             defer {
                 if !Task.isCancelled {
                     if canSteer {
@@ -198,10 +188,8 @@ import MenuPanel
                         if !hasFollowUp { query = question }
                     }
                     answering = nil
-                    request = nil
                     busy = false
                     thinking = false
-                    approvals = []
                     index = 0
                 }
             }
@@ -211,7 +199,7 @@ import MenuPanel
                 try Task.checkCancellation()
                 answering = session.id
                 if canSteer { query = "" }
-                try await client.prompt(session.id, prompt, access: access) { [weak self] event in
+                try await center.prompt(session.id, prompt, source: providerName, access: access) { [weak self] event in
                     guard let self, self.answering == session.id else { return }
                     self.receive(event)
                 }
@@ -230,7 +218,7 @@ import MenuPanel
         switch event {
         case .thought: thinking = true
         case .configuration(let session): install(session)
-        case .permission(let call): approvals.append(call)
+        case .permission, .receipt: break // Consumed by ApprovalCenter.
         case .text(let chunk):
             thinking = false
             var text = (answer ?? "") + chunk

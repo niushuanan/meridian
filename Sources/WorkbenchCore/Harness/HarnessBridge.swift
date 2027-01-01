@@ -161,8 +161,11 @@ package actor HarnessBridge {
         try await driver.steer(entry.remoteID, text)
     }
 
-    package func answer(_ id: String, call key: String, _ decision: Approval) async {
-        if let entry = sessions[id] { await entry.driver?.answer(entry.remoteID, call: key, decision) }
+    package func answer(_ id: String, _ request: ApprovalRequest, _ decision: Approval) async throws {
+        guard let entry = sessions[id], entry.remoteID == request.session, let driver = entry.driver else {
+            throw ApprovalRequest.expired
+        }
+        try await driver.answer(request, decision)
     }
 
     package func cancel(_ id: String) async {

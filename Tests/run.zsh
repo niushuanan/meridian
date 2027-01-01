@@ -252,6 +252,9 @@ if (( headerTest || ( ! fast && ( focused || ${@[(I)--brand-proof]} ) ) )); then
         "${suiteFlags[@]}" -- "${uiObjects[@]}" -- Tests/Fixtures/*.swift Tests/Interface/*.swift
 fi
 source Tests/Isolation.zsh
+# Only the two phone fixtures may connect to their own IPv4 loopback port.
+phonePort=$((42000 + RANDOM % 5000))
+phoneSandbox="$fixtures"$'\n'"(allow network-outbound (remote ip \"localhost:$phonePort\"))"
 # Only the explicit live audit may read the loopback DSH status.
 benchmark=("$fixtures" "$bin/MeridianInterface" --benchmark)
 core="$profile"
@@ -260,6 +263,7 @@ if (( ${@[(I)--ledger]} )); then
     core+=$'\n(allow network-outbound (remote ip "localhost:3080"))'
 fi
 if (( headerTest )); then
+    MERIDIAN_TEST_PORT="$phonePort" $sandbox "$phoneSandbox" "$bin/MeridianInterface" --capture-qa --phone
     $sandbox "$fixtures" "$bin/MeridianInterface" --capture-qa --chrome
     print "PASS Chrome · 2× PNG · $work"
 elif (( ${@[(I)--benchmark]} )); then
@@ -278,6 +282,7 @@ elif (( ${@[(I)--brand-proof]} )); then
     mv "$work/brands.png" "$project/.build/brands.png"
 fi
 if (( focused || ${@[(I)--brand-proof]} )); then exit 0; fi
+MERIDIAN_TEST_PORT="$phonePort" MERIDIAN_TEST_BINARY="$testCLI" $sandbox "$phoneSandbox" "$bin/MeridianChecks" --phone
 if (( fast )); then
     MERIDIAN_TEST_BINARY="$testCLI" $sandbox "$fixtures" "$bin/MeridianChecks"
     print 'PASS Fast · source checks, Swift targets, core tests and isolated CLI'

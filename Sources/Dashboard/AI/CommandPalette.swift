@@ -18,6 +18,18 @@ struct CommandPalette: View {
             VStack(spacing: 0) {
                 input
                 if state.busy || state.answer != nil || !state.issue.isEmpty { answer }
+                let approvals = model.approvals.items
+                if !approvals.isEmpty {
+                    ScrollViewReader { reader in
+                        ScrollView {
+                            ApprovalList(center: model.approvals, entries: approvals, palette: true).padding(12)
+                        }.onChange(of: approvals.count, initial: true) {
+                            if approvals.first?.status.active == false, let first = approvals.first(where: { $0.status.active }) {
+                                reader.scrollTo(first.id, anchor: .top)
+                            }
+                        }
+                    }.frame(maxHeight: 224).fixedSize(horizontal: false, vertical: true).ruled()
+                }
                 if !state.busy && !model.choices.isEmpty { rows }
                 footer
             }
@@ -67,7 +79,6 @@ struct CommandPalette: View {
                 }
             }
             if !state.steps.isEmpty { checks }
-            if let call = state.approvals.first, let client = state.client { permission(call, in: client.workspace) }
             if let text = state.answer, !text.isEmpty {
                 ScrollView {
                     Text(verbatim: text).ui(13.5).lineSpacing(4).textSelection(.enabled)
@@ -100,24 +111,6 @@ struct CommandPalette: View {
                 }
             }
         }.scrollBounceBehavior(.basedOnSize)
-    }
-
-    private func permission(_ call: HarnessCall, in workspace: URL) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("等待确认 · " + call.title).ui(12.5, .semibold, Theme.waiting)
-            ScrollView {
-                Text(verbatim: call.approvalText(in: workspace)).ui(12.5).lineSpacing(3).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            }.frame(maxHeight: 88).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                ActionButton("允许一次", kind: .primary) { state.approve(.once, call: call) }
-                ActionButton("本会话放行", kind: .outline) { state.approve(.session, call: call) }
-                    .help("本次会话内再次使用「\(call.title)」时不再询问")
-                ActionButton("仅复制文案") { state.approve(.copy, call: call) }
-                ActionButton("拒绝") { state.approve(.reject, call: call) }.controlID("command-deny")
-            }
-        }
-        .padding(10).insetWell(radius: 7, color: Theme.waiting.opacity(0.06))
     }
 
     private var rows: some View {

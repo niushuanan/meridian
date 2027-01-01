@@ -33,11 +33,12 @@ extension Core {
         let approval = try runner.launch(input, loop: single, brief: "测试审批", key: "control", access: .confirm)
         var requests = [String]()
         let controlled = CollaborationHost(runner, cli: cli) { id, event in
-            guard case .permission(let call) = event else { return }
-            requests.append(call.id)
+            guard case .permission(let ticket) = event else { return }
+            precondition(ticket.execution == id)
+            requests.append(ticket.call.id)
             do {
-                try runner.answer(id, call: call.id, allow: true)
-                try runner.answer(id, call: call.id, allow: true)
+                try runner.ledger.answer(ticket, allow: true)
+                try runner.ledger.answer(ticket, allow: false)
             }
             catch { preconditionFailure(error.localizedDescription) }
         }

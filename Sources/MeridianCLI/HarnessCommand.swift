@@ -49,10 +49,12 @@ extension Meridian {
                 if tool.finished {
                     trace.append(["name": tool.name, "status": tool.status])
                 }
-            case .permission(let call):
+            case .permission(let request):
+                let call = request.call
                 var approval = Approval.reject
                 if terminal && !json {
-                    let question = "\n\(call.title)\n\(call.approvalText(in: bridge.workspace))\n[y] 允许一次  [s] 会话放行此工具  [c] 仅复制  [回车] 拒绝  "
+                    let detail = ApprovalText(call.approvalText(in: bridge.workspace), multiline: true)
+                    let question = "\n\(call.title)\n\(detail.full)\n[y] 允许一次  [s] 会话放行此工具  [c] 仅复制  [回车] 拒绝  "
                     FileHandle.standardError.write(Data(question.utf8))
                     switch readLine()?.lowercased() {
                     case "y": approval = .once
@@ -65,7 +67,7 @@ extension Meridian {
                     }
                 } else { trace.append(["name": call.name, "status": "approval_required"]) }
                 let choice = approval
-                Task { await bridge.answer(id, call: call.id, choice) }
+                Task { try await bridge.answer(id, request, choice) }
             default: break
             }
         }

@@ -36,6 +36,7 @@ extension CollaborationRunner {
             guard try db.liveHost(root.id) == nil else { throw Problem("该协作流程正在执行。") }
             guard try db.rows("SELECT state FROM events WHERE task=? ORDER BY seq DESC LIMIT 1",
                               [root.taskID], { $0.text(0) }).first != "done" else { throw Problem("这项任务已经收工。") }
+            try db.expireApprovals(root.id)
             try db.execute("UPDATE executions SET host_pid=? WHERE id=?", [String(getpid()), root.id])
             try db.queueDetachedRuns(root.id)
             return root
@@ -50,25 +51,11 @@ extension CollaborationRunner {
         }
     }
 
-    struct Answer: Codable { let call: String; let allow: Bool }
-
-    func answer(_ id: String, call: String, allow: Bool) throws {
-        let bytes = try JSONEncoder().encode(Answer(call: call, allow: allow))
-        try ledger.orchestrate { db in
-            // A provider can reuse a tool ID on the next turn. Retries only belong to this prompt.
-            guard let turn = try db.rows("""
-                SELECT id FROM dispatches WHERE execution_id=? AND lane='turns' AND state='claimed'
-                  AND operation!='advance' ORDER BY rowid LIMIT 1
-                """, [id], { $0.text(0) }).first else { throw Problem("审批所在的轮次已经结束。") }
-            try DispatchOutbox.enqueue(db, db.execution(id), .approval, key: turn + ":" + call,
-                                       payload: String(decoding: bytes, as: UTF8.self))
-        }
-    }
-
     func failDelegate(_ job: DispatchOutbox.Job, cause: String) throws -> Execution? {
         try ledger.orchestrate { db in
             let run = try db.execution(job.executionID)
             guard run.stepID.isEmpty, !run.parentID.isEmpty else { return nil }
+            try db.expireApprovals(run.id, recursive: false)
             try DispatchOutbox.finish(db, job, .failed, receipt: cause)
             try db.transition(run, to: .failed)
             try db.execute("DELETE FROM execution_results WHERE execution_id=?", [run.id])
@@ -83,6 +70,7 @@ extension CollaborationRunner {
 
     func unconfirmed(_ root: Execution, reason: String) throws {
         try ledger.orchestrate { db in
+            try db.expireApprovals(root.id)
             try db.execute("""
                 UPDATE dispatches SET state=CASE WHEN operation='advance' THEN 'pending' ELSE 'uncertain' END,owner=NULL
                 WHERE execution_id IN (\(FactoryConnection.tree)) AND state='claimed' AND owner=?
@@ -102,9 +90,10 @@ extension CollaborationRunner {
     func stop(_ root: Execution, error: Error, job: DispatchOutbox.Job? = nil) throws {
         try ledger.orchestrate { db in
             guard try db.execution(root.id).status.active else { return }
+            try db.expireApprovals(root.id)
             let cancelled = error is CancellationError
             let cause = cancelled ? "已停止本次协作。" : Evidence.redact(error.localizedDescription)
-            if let job {
+            if let job, job.operation != .approval {
                 try DispatchOutbox.finish(db, job, .failed, receipt: cause)
             }
             let state: Execution.Status = cancelled ? .cancelled : .failed

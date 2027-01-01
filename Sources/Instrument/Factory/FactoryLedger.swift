@@ -2,6 +2,7 @@ import Foundation
 
 package struct FactoryLedger: Sendable {
     package static let changed = Notification.Name("app.bigbrother.mac.factory.changed")
+    package static let approvalRequested = Notification.Name("app.bigbrother.mac.factory.approvalRequested")
     package static let skillsChanged = Notification.Name("app.bigbrother.mac.skills.changed")
     package let directory: URL
     package var file: URL { directory.appending(path: "events.sqlite") }

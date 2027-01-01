@@ -108,6 +108,26 @@ enum AgentFixture {
             if text.endswith("start steer"):
                 chunk(sid, "started ")
                 continue
+            if text.endswith("工具已取消"):
+                challenge(sid, "run_command", dict(CommandLine="echo stopped"))
+                for status in ("in_progress","cancelled"):
+                    update(sid, "tool_call_update", toolCallId="op-"+sid, status=status)
+                chunk(sid, "已取消工具")
+                continue
+            if text in ("暂缓回执", "回执前失败"): sessions[sid]["grant"] = text
+            if text.endswith("连续审批"):
+                for slot,cmd in enumerate(["git push origin feat/t3-approval\u200b-"+"remote/"*12+"preview --force-with-lease --delete",
+                                           "bun run test --suite core"]):
+                    op = sid+"-"+str(slot)
+                    tool = dict(toolCallId=op, name="run_command", rawInput=dict(Cwd="/Projects/Meridian", CommandLine=cmd))
+                    emit(id="batch-"+op,method="session/request_permission",params=dict(sessionId=sid,toolCall=tool,
+                         options=[dict(optionId="no",kind="reject_once"),dict(optionId="yes",kind="allow_once")]))
+                sessions[sid]["left"] = 2
+                continue
+            if text.endswith("投递失败"):
+                sessions[sid]["exit"] = True
+                challenge(sid, "run_command", dict(CommandLine="echo unavailable"))
+                continue
             if role == "command" and text.endswith("recommend a task"):
                 sessions[sid]["recommended"] = True
                 chunk(sid, "查看上次任务。[[work:previous]]")
@@ -218,7 +238,30 @@ enum AgentFixture {
             assert payload[4:8] == b"ftyp"
             challenge(sid,"write_file",dict(TargetFile="test"))
         elif method is None:
+            if str(i).startswith("batch-"):
+                _,sid,slot = i.split("-")
+                allowed=req["result"]["outcome"]["optionId"]=="yes"
+                if not os.path.exists("continue"):
+                    import time
+                    until=time.monotonic()+35
+                    while not os.path.exists("continue") and time.monotonic()<until: time.sleep(.02)
+                update(sid,"tool_call_update",toolCallId=sid+"-"+slot,status="completed" if allowed else "failed")
+                sessions[sid]["left"] -= 1
+                if not sessions[sid]["left"]:
+                    chunk(sid, "已处理两项权限请求。")
+                    answer(prompts.pop(sid),stopReason="end_turn")
+                continue
             sid = i[4:]
+            if sessions[sid].get("exit"): sys.exit(1)
+            grant = sessions[sid].pop("grant", None)
+            if grant:
+                assert req["result"]["outcome"]["optionId"] == "yes-"+sid
+                if grant == "暂缓回执":
+                    chunk(sid, "等待确认")
+                else:
+                    update(sid, "tool_call_update", toolCallId="op-"+sid, status="failed")
+                    answer(prompts.pop(sid), stopReason="end_turn")
+                continue
             if sid == stopped:
                 assert req["result"]["outcome"] == {"outcome":"selected","optionId":"no-"+sid}
                 if sessions[sid].get("denied"):

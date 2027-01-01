@@ -55,9 +55,12 @@ actor ACPDriver {
     func cancel(_ id: String, cause: Error = CancellationError()) {
         guard let turn = turns[id], !turn.cancelled else { return }
         turn.cancellation = cause
-        for permission in turn.approvals.values { reply(permission, allow: false) }
-        turn.approvals.removeAll()
-        do { try child?.send(["method": "session/cancel", "params": ["sessionId": id]]) }
+        do {
+            for entry in turn.approvals.waiting where entry.decision == nil {
+                try reply(entry.id, options: entry.options, allow: false)
+            }
+            try child?.send(["method": "session/cancel", "params": ["sessionId": id]])
+        }
         catch { disconnect(error); return }
         // Until the prompt replies, later chunks and permission requests still belong to this turn.
         turn.cancelDeadline = Task {
@@ -82,7 +85,8 @@ actor ACPDriver {
     }
 
     @discardableResult package func prompt(_ id: String, _ text: String, access: AgentAccess = .confirm, audio: VoiceAudio? = nil,
-                                          timeout: Duration? = nil, receive: @escaping Listener = { _ in }) async throws -> String {
+                                          timeout: Duration? = nil, message: String = UUID().uuidString,
+                                          receive: @escaping Listener = { _ in }) async throws -> String {
         try Task.checkCancellation()
         if let previous = turns[id], previous.cancelled {
             await withCheckedContinuation { previous.followers.append($0) }
@@ -92,7 +96,7 @@ actor ACPDriver {
         guard turns[id] == nil else { throw Problem("此会话正在执行任务。") }
         let sessionAccess = policies[id]?.access
         if sessionAccess == .confirm { policies[id]?.access = access }
-        let turn = HarnessTurn(receive: receive)
+        let turn = HarnessTurn(message: message, receive: receive)
         turns[id] = turn
         defer {
             turn.cancelDeadline?.cancel()
@@ -122,6 +126,7 @@ actor ACPDriver {
         let reason = try response.get()
         if reason == "cancelled" { throw CancellationError() }
         guard reason == "end_turn" else { throw Problem("\(provider.name) 提前停止，已保留本轮内容。") }
+        await confirm(id, turn)
         // A rejected permission can end the turn with no assistant message.
         if sessionAccess == .confirm && turn.text.isEmpty && !turn.declined.isEmpty {
             turn.text = turn.declined
@@ -134,45 +139,69 @@ actor ACPDriver {
         guard let params = row["params"] as? [String: Any] else { return }
         let id = params.text("sessionId")
         if row.text("method") == "session/request_permission", let request = row["id"] {
-            let permission = HarnessPermission(id: request, options: params["options"] as? [[String: Any]] ?? [])
-            guard let turn = turns[id], !turn.cancelled, let policy = policies[id],
-                  let tool = params["toolCall"] as? [String: Any],
-                  let call = HarnessCall.parse(tool) ?? turn.calls[tool.text("toolCallId")] else {
-                reply(permission, allow: false)
-                return
-            }
-            turn.calls[call.id] = call
-            turn.approvals[call.id] = permission
-            switch policy.decide(call) {
-            case .ask: await turn.receive(.permission(call))
-            case .allow:
-                if policy.access == .routerOnly { turn.checking = true }
-                answer(id, call: call.id, .once)
-            case .reject: answer(id, call: call.id, .reject)
-            }
+            let options = params["options"] as? [[String: Any]] ?? []
+            do {
+                guard let child, let turn = turns[id], !turn.cancelled, let policy = policies[id],
+                      let tool = params["toolCall"] as? [String: Any],
+                      let call = HarnessCall.parse(tool) ?? turn.calls[tool.text("toolCallId")] else {
+                    try reply(request, options: options, allow: false)
+                    return
+                }
+                turn.calls[call.id] = call
+                switch policy.decide(call) {
+                case .ask:
+                    let ticket = turn.approvals.add(call, session: id, wire: request, process: child, install: installation, fields: params)
+                    await turn.receive(.permission(ticket))
+                case .allow:
+                    if policy.access == .routerOnly { turn.checking = true }
+                    try reply(request, options: options, allow: true)
+                case .reject:
+                    turn.declined = "已拒绝这次操作。"
+                    try reply(request, options: options, allow: false)
+                }
+            } catch { disconnect(error) }
         } else if row.text("method") == "session/update", let update = params["update"] as? [String: Any] {
             if update.text("sessionUpdate") == "config_option_update", sessions[id] != nil,
                let options = update["configOptions"] as? [[String: Any]] {
                 let session = updateOptions(id, options)
                 if let turn = turns[id], !turn.cancelled { await turn.receive(.configuration(session)) }
             } else if let turn = turns[id], !turn.cancelled, let event = turn.event(update) {
-                if case .tool(let call) = event, let policy = policies[id],
-                   policy.access == .routerOnly, policy.decide(call) == .allow { turn.checking = true }
+                if case .tool(let call) = event {
+                    if let policy = policies[id], policy.access == .routerOnly, policy.decide(call) == .allow { turn.checking = true }
+                    if call.finished || update.text("status") == "in_progress" {
+                        await confirm(id, turn, call: call)
+                    }
+                }
                 await turn.receive(event)
             }
         }
     }
 
-    func answer(_ id: String, call key: String, _ decision: Approval) {
-        guard let turn = turns[id], let request = turn.approvals.removeValue(forKey: key) else { return }
-        if decision == .session, let call = turn.calls[key] { policies[id]?.grants.append(call.name) }
-        if decision == .reject { turn.declined = "已拒绝这次操作。" }
-        if decision == .copy { turn.declined = "已复制内容，未执行这次操作。" }
-        reply(request, allow: decision == .session || decision == .once)
+    private func confirm(_ id: String, _ turn: HarnessTurn, call: HarnessCall? = nil) async {
+        let events = turn.approvals.receipts(item: call?.id, terminal: call?.finished ?? true) { name in
+            if call?.finished != true || call?.status == "completed" { policies[id]?.grants.append(name) }
+        }
+        for event in events { await turn.receive(event) }
     }
 
-    private func reply(_ permission: HarnessPermission, allow: Bool) {
-        do { try child?.send(permission.response(allow: allow)) }
-        catch { disconnect(error) }
+    func answer(_ request: ApprovalRequest, _ decision: Approval) throws {
+        let id = request.session
+        guard let turn = turns[id], !turn.cancelled, sessions[id] != nil else { throw ApprovalRequest.expired }
+        try turn.approvals.send(request, decision, to: child) { entry in
+            do { try reply(entry.id, options: entry.options, allow: decision == .session || decision == .once) }
+            catch let error as Problem { throw error }
+            catch { disconnect(error); throw error }
+        }
+        if decision == .reject { turn.declined = "已拒绝这次操作。" }
+        if decision == .copy { turn.declined = "已复制内容，未执行这次操作。" }
+    }
+
+    private func reply(_ id: Any, options: [[String: Any]], allow: Bool) throws {
+        guard let child else { throw ApprovalRequest.expired }
+        let kind = allow ? "allow_once" : "reject_once"
+        let option = options.first { $0.text("kind") == kind }?.text("optionId") ?? ""
+        let outcome = option.isEmpty ? ["outcome": "cancelled"] : ["outcome": "selected", "optionId": option]
+        try child.send(["id": id, "result": ["outcome": outcome]])
+        if allow && option.isEmpty { throw Problem("此工具不支持单次授权，已取消。") }
     }
 }

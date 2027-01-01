@@ -10,15 +10,18 @@ extension Core {
         let install = HarnessInstallation(root, workspace: root, scope: "isolated-run")
         let client = CodexSession(install, command: executable.path, effort: "high")
         var configuration = "", chunks = [String](), events = [HarnessCall](), thoughts = [String]()
+        var expired: ApprovalRequest?, receipts = [String: Bool]()
         let id = try await client.open(access: .confirm) { event in
             switch event {
             case .configuration(let value): configuration = value.effort
             case .text(let value): chunks.append(value)
             case .thought(let value): thoughts.append(value)
             case .tool(let value): events.append(value)
-            case .permission(let call):
-                events.append(call)
-                Task { try await client.answer("one", call.id, allow: true) }
+            case .permission(let request):
+                if request.call.id == "withdrawn" { expired = request; return }
+                events.append(request.call)
+                Task { try await client.answer(request, allow: true) }
+            case .receipt(let id, let delivered): receipts[id] = delivered
             }
         }
         equal(configuration, "high")
@@ -29,6 +32,15 @@ extension Core {
         equal(events.first?.id, "permit-1")
         equal(events.first?.arguments.text("CommandLine"), "echo 1")
         equal(events.last?.output, "1")
+        let held = Task { try await client.prompt(id, "withdraw") }
+        try await waitForApproval { chunks.last == "工具已结束" }
+        guard let expired, receipts[expired.id] == false else { throw Problem("Codex 工具已结束，审批仍未失效") }
+        do {
+            try await client.answer(expired, allow: true)
+            throw Problem("允许了已结束的 Codex 工具")
+        } catch let error as Problem { equal(error.localizedDescription, ApprovalRequest.expired.localizedDescription) }
+        try await client.interrupt(id)
+        do { _ = try await held.value; throw Problem("中断没有生效") } catch is CancellationError {}
         equal(try await client.open(resuming: "two", access: .verify), "two")
         do {
             _ = try await client.open(resuming: "occupied", access: .verify)
@@ -108,6 +120,9 @@ extension Core {
             if text == "noise":
                 for n in range(101): print("stray",flush=True)
                 continue
+            if text == "approval":
+                emit(id="stale",method="item/commandExecution/requestApproval",
+                     params=dict(threadId="one",turnId="1",itemId="cmd",command="old"))
             notice("turn/started", turn=dict(id=turn))
             if text == "early":
                 notice("item/reasoning/summaryTextDelta", delta="准备")
@@ -117,6 +132,11 @@ extension Core {
             elif text == "approval":
                 emit(id="permit",method="item/commandExecution/requestApproval",
                      params=dict(threadId="one",turnId=turn,itemId="cmd",approvalId="permit-1",command="echo 1"))
+            elif text == "withdraw":
+                emit(id="old",method="item/commandExecution/requestApproval",
+                     params=dict(threadId="one",turnId=turn,itemId="withdrawn",command="echo stopped"))
+                notice("item/completed", turnId=turn, item=dict(type="commandExecution",id="withdrawn",status="failed"))
+                delta("工具已结束")
             elif text == "补充":
                 assert p["clientUserMessageId"] == "late"
                 delta("重新排队")
@@ -124,6 +144,8 @@ extension Core {
             else:
                 delta(text)
             respond(turn=dict(id=turn))
+        elif i == "stale":
+            assert frame["error"]["code"] == -32601
         elif i == "permit":
             assert frame["result"]["decision"] == "accept"
             notice("item/completed", item=dict(type="commandExecution",id="cmd",command="echo 1",aggregatedOutput="1"))

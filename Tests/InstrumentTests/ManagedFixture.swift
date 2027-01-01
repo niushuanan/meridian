@@ -116,7 +116,7 @@ extension Core {
             approving=True
             finish("完成")
         elif method in ("thread/start", "thread/resume"):
-            assert p["sandbox"]=="read-only"
+            assert p["sandbox"]==("workspace-write" if p["approvalPolicy"]=="on-request" else "read-only")
             if method == "thread/resume":
                 if (root/"writer").exists():
                     send(id=i,error=dict(code=-32600,message="thread already has an active writer"))
@@ -130,7 +130,13 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "补发验收要求" in text:
+            if "权限回传" in text:
+                send(method="item/started",params=dict(threadId=sid,turnId=turn,
+                     item=dict(type="commandExecution",id="op",command="echo codex",cwd=str(root))))
+                send(id=72,method="item/commandExecution/requestApproval",
+                     params=dict(threadId=sid,turnId=turn,itemId="op"))
+                answer(turn=dict(id=turn))
+            elif "补发验收要求" in text:
                 assert sid=="original-writer"
                 submit(summary="按补发指令验收")
                 finish("完成核对")
@@ -209,6 +215,11 @@ extension Core {
                     assert "修订" in text
                     submit(summary="复审通过")
                     finish("通过")
+        elif i == 72 and not method:
+            assert frame["result"]["decision"]=="decline"
+            send(method="serverRequest/resolved",params=dict(threadId=sid,turnId=turn,requestId=72))
+            submit(summary="已停止写入")
+            send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
         elif method == "turn/steer":
             assert p["threadId"]==sid and p["expectedTurnId"]==turn
             extra=p["input"]

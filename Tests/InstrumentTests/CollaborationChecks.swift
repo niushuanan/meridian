@@ -97,7 +97,7 @@ extension Core {
         equal(history.last?.ask.contains("1 次返工上限"), true)
         equal(history.filter(\.rework).count, 2)
         equal(try runner.outbox.claim(.turns, taskID: task)?.id, nil)
-        _ = try start("tree")
+        _ = try runner.acquire(start("tree").scope)
         let job = try runner.outbox.claim(.turns, taskID: "tree")!
         let owner = try runner.bind(job.executionID, session: "owner")
         try await testReturnTree(runner, owner: owner, job: job)
@@ -150,14 +150,29 @@ extension Core {
         let sub = try delegate("nested", from: running)
         let nested = try take()
         _ = try runner.bind(sub.id, session: "nested")
-        let branch = try delegate("independent", from: owner)
+        let branch = try runner.delegate(from: owner, to: .codex, instruction: "检查门店", key: "independent", access: .confirm)
         let branchJob = try take()
         let middle = try runner.bind(branch.id, session: "intermediate")
-        let leaf = try delegate("leaf", from: middle)
+        let leaf = try runner.delegate(from: middle, to: .codex, instruction: "核对明细", key: "leaf", access: .confirm)
         let leafJob = try take()
-        _ = try runner.bind(leaf.id, session: "last")
+        let last = try runner.bind(leaf.id, session: "last")
+        func request(_ run: Execution, _ job: DispatchOutbox.Job) throws -> ApprovalRequest {
+            let request = ApprovalRequest(id: UUID().uuidString, execution: run.id, session: run.sessionID,
+                                          turn: job.id, wire: "n1", host: getpid(), process: getpid(), call: .init("op", "run_command"))
+            try ledger.publish(request)
+            return request
+        }
+        let parentRequest = try request(middle, branchJob)
+        let childRequest = try request(last, leafJob)
         _ = try runner.failDelegate(branchJob, cause: "中间执行失败")
         equal(try runner.execution(leaf.id).status, .running)
+        equal(try runner.outbox.job(parentRequest.id)?.state, .failed)
+        try require(try ledger.approvals([]).map(\.id) == [childRequest.id], "中间委派失败时误清理了下级审批")
+        try ledger.answer(childRequest, allow: true)
+        let reply = try runner.outbox.claim(.control, taskID: owner.taskID)!
+        equal(try ledger.claimedApproval(reply).0, childRequest)
+        try ledger.acknowledge(reply.id, execution: leaf.id, delivered: true)
+        equal(try runner.outbox.job(childRequest.id)?.state, .confirmed)
         try runner.turnEnded(job)
         try runner.advance(take())
         try runner.turnEnded(first)

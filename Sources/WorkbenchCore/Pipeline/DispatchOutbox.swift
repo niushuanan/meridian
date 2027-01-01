@@ -17,7 +17,7 @@ struct DispatchOutbox: Sendable {
         // advance only commits the next local step. Every provider write needs a receipt.
         var replaySafe: Bool { self == .advance }
     }
-    enum State: String { case pending, claimed, confirmed, uncertain, failed }
+    enum State: String { case awaiting, pending, claimed, confirmed, uncertain, failed }
     struct Job: Sendable {
         let id, executionID: String
         let operation: Operation
@@ -62,6 +62,7 @@ struct DispatchOutbox: Sendable {
                 AND NOT EXISTS (
                   SELECT 1 FROM dispatches older JOIN executions peer ON peer.id=older.execution_id
                   WHERE older.rowid<d.rowid AND older.lane=d.lane AND older.state IN ('pending','claimed','uncertain')
+                    AND NOT (older.operation='approval' AND older.state='claimed')
                     AND (peer.id=e.id OR (e.session_id!='' AND peer.client=e.client AND peer.session_id=e.session_id))
                     AND NOT (d.operation='wake' AND older.execution_id=e.id AND older.operation='steer' AND older.state='pending')
                     AND NOT (d.operation='steer' AND e.status='running' AND older.execution_id=e.id
@@ -103,7 +104,7 @@ struct DispatchOutbox: Sendable {
     static func interrupted(_ db: FactoryConnection, rootID: String) throws -> Job? {
         try jobs(db, """
             e.id IN (\(FactoryConnection.tree)) AND d.state IN ('uncertain','claimed')
-            AND d.operation!='advance' ORDER BY d.rowid LIMIT 1
+            AND d.operation NOT IN ('advance','approval') ORDER BY d.rowid LIMIT 1
             """, [rootID]).first
     }
 
@@ -112,6 +113,7 @@ struct DispatchOutbox: Sendable {
         try ledger.orchestrate { db in
             let scope = "e.task_id=? AND (?='' OR e.id IN (\(FactoryConnection.tree)))"
             let keys = [taskID, rootID, rootID]
+            if !rootID.isEmpty, try db.liveHost(rootID) == nil { try db.expireApprovals(rootID) }
             let owners = try db.rows("""
                 SELECT DISTINCT d.owner FROM dispatches d JOIN executions e ON e.id=d.execution_id
                 WHERE \(scope) AND d.state='claimed'
