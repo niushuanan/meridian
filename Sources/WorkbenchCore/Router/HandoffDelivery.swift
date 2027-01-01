@@ -12,6 +12,7 @@ struct HandoffDelivery: Sendable {
         var errorDescription: String? { "上次交接没有回执，请新开会话接收，避免重复注入。" }
     }
     private struct Progress: Codable {
+        var turn: Int64 = 0
         var transcripts = [String: SummaryCursor]()
         var omitted = [String: String]()
     }
@@ -51,7 +52,9 @@ struct HandoffDelivery: Sendable {
             if source.client == target.client && source.conversation == target.conversation { continue }
             if event.id > mark.sequence {
                 let id = "e\(event.id)"
-                items.append(.init(id, event.ask.isEmpty ? .activity : .comment, Evidence.redact(event.headline)))
+                let kind: HandoffContext.Kind = !event.ask.isEmpty || event.outcome == .rejected ? .comment :
+                    event.executionID != nil && event.outcome == .active ? .automated : .activity
+                items.append(.init(id, kind, Evidence.redact(event.headline)))
                 if !event.deliverable.isEmpty {
                     items.append(.init(id + "d", .assistant, Evidence.redact(event.deliverable)))
                 }
@@ -76,6 +79,7 @@ struct HandoffDelivery: Sendable {
             } while cursor.pending
             mark.progress.transcripts[key] = cursor
         }
+        items += try activity(after: &mark.progress.turn)
         let context = HandoffContext(items, for: adapter, tokens: tokens)
         if !items.isEmpty { mark.progress.omitted = context.omitted }
         let payload = String(decoding: try JSONEncoder().encode(mark.progress), as: UTF8.self)

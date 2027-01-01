@@ -53,16 +53,19 @@ struct DispatchOutbox: Sendable {
     }
 
     // The two lanes never wait on each other. Only claiming runs under the writer lock.
-    func claim(_ lane: Lane, taskID: String) throws -> Job? {
+    func claim(_ lane: Lane, taskID: String, rootID: String = "") throws -> Job? {
         try ledger.orchestrate { db in
             guard let job = try Self.jobs(db, """
                 d.lane=? AND d.state='pending' AND e.task_id=? AND e.origin='app_owned'
+                AND (?='' OR e.id IN (\(FactoryConnection.tree)))
                 AND NOT EXISTS (
                   SELECT 1 FROM dispatches older JOIN executions peer ON peer.id=older.execution_id
                   WHERE older.rowid<d.rowid AND older.lane=d.lane AND older.state IN ('pending','claimed','uncertain')
                     AND (peer.id=e.id OR (e.session_id!='' AND peer.client=e.client AND peer.session_id=e.session_id))
+                    AND NOT (d.operation='steer' AND e.status='running' AND older.execution_id=e.id
+                      AND older.state='claimed' AND older.operation IN ('start','correction','wake','continuation'))
                 ) ORDER BY d.rowid LIMIT 1
-                """, [lane.rawValue, taskID]).first else { return nil }
+                """, [lane.rawValue, taskID, rootID, rootID]).first else { return nil }
             try db.execute("UPDATE dispatches SET state='claimed',owner=?,updated_at=unixepoch() WHERE id=?",
                            [String(getpid()), job.id])
             return Job(id: job.id, executionID: job.executionID, operation: job.operation, payload: job.payload, state: .claimed)
@@ -95,7 +98,7 @@ struct DispatchOutbox: Sendable {
     }
 
     // Recover only dead writers. Losing an RPC reply does not prove the turn was never started.
-    func recover(taskID: String) throws -> [Job] {
+    func recover(taskID: String, rootID: String = "") throws -> [Job] {
         try ledger.orchestrate { db in
             let owners = try db.rows("""
                 SELECT DISTINCT d.owner FROM dispatches d JOIN executions e ON e.id=d.execution_id
@@ -107,7 +110,9 @@ struct DispatchOutbox: Sendable {
                                    [job.operation.replaySafe ? "pending" : "uncertain", job.id])
                 }
             }
-            return try Self.jobs(db, "e.task_id=? AND d.state='uncertain' ORDER BY d.rowid", [taskID])
+            return try Self.jobs(db, """
+                e.task_id=? AND d.state='uncertain' AND (?='' OR e.id IN (\(FactoryConnection.tree))) ORDER BY d.rowid
+                """, [taskID, rootID, rootID])
         }
     }
 

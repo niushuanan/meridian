@@ -25,7 +25,7 @@ extension FactoryLedger {
           completion_delivery TEXT NOT NULL, privilege_cap TEXT NOT NULL,
           created_at REAL NOT NULL, updated_at REAL NOT NULL,
           step_id TEXT NOT NULL, request_key TEXT NOT NULL, loop_json TEXT, cohort_id TEXT,
-          scope TEXT UNIQUE, UNIQUE(task_id,parent_execution_id,request_key)
+          host_pid INTEGER, scope TEXT UNIQUE, UNIQUE(task_id,parent_execution_id,request_key)
         );
         CREATE UNIQUE INDEX root_request ON executions(task_id,request_key) WHERE parent_execution_id IS NULL;
         CREATE INDEX children ON executions(parent_execution_id);
@@ -79,6 +79,13 @@ struct Execution: Sendable {
 }
 
 extension FactoryConnection {
+    static let tree = """
+        WITH RECURSIVE branch(id) AS (
+          SELECT id FROM executions WHERE id=?
+          UNION ALL SELECT e.id FROM executions e JOIN branch b ON e.parent_execution_id=b.id
+        ) SELECT id FROM branch
+        """
+
     var hasExecutions: Bool {
         get throws { try !rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='executions'") { $0.number(0) }.isEmpty }
     }

@@ -1,0 +1,117 @@
+import Foundation
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension Core {
+    func managedFixture(_ root: URL) throws -> CollaborationRunner {
+        for name in ["agy", "codex"] { _ = try Self.fixtureProgram(name, Self.managedProgram, at: root) }
+        return try setupRunner(root)
+    }
+
+    private static let managedProgram = #"""
+    #!/usr/bin/python3 -B
+    import os, sys, json, subprocess, uuid, pathlib
+    root = pathlib.Path(__file__).parents[2]
+    acp = sys.argv[1] == "acp"
+    assert acp or sys.argv[1:] == ["app-server"]
+    def log(text):
+        with (root/"events").open("a") as f: print(text, file=f)
+    def send(**msg):
+        print(json.dumps(msg), flush=True)
+    def answer(**fields):
+        send(id=i,result=fields)
+    def call(name, **args):
+        env = server["env"]
+        if acp: env = {field["name"]:field["value"] for field in env}
+        assert env["MERIDIAN_CONTEXT"] == "collaboration"
+        env = dict(env, MERIDIAN_TEST_HOME=str(root), HOME=str(root), TMPDIR=str(root)+"/", PATH="/usr/bin:/bin")
+        data = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"meridian_"+name,"arguments":args}})+"\n"
+        reply = subprocess.run([server["command"],*server["args"]],env=env,input=data,text=True,
+                               capture_output=True,timeout=10,check=True).stdout
+        assert len(reply.encode()) < 8000
+        result = json.loads(reply)["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+    def submit(verdict="pass", **args):
+        reply = call("submit_result",verdict=verdict,deliverables=["清单"],**args)
+        assert reply["accepted"]
+    def finish(text):
+        if acp:
+            send(method="session/update",params=dict(sessionId=sid,update=dict(sessionUpdate="agent_message_chunk",
+                 content=dict(type="text",text=text))))
+            answer(stopReason="end_turn")
+        else:
+            send(method="item/agentMessage/delta",params=dict(threadId=sid,turnId=turn,delta=text))
+            send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
+            answer(turn=dict(id=turn))
+
+    for row in sys.stdin:
+        frame=json.loads(row)
+        method,p,i=frame.get("method"),frame.get("params",{}),frame.get("id")
+        if method == "initialize":
+            if acp: answer(protocolVersion=1)
+            else: answer(userAgent="isolated")
+        elif method in ["session/new","session/resume"]:
+            sid=p.get("sessionId",str(uuid.uuid4()))
+            server=p["mcpServers"][0]
+            log(method+" "+sid)
+            answer(sessionId=sid,configOptions=[dict(id="mode",currentValue="default")])
+        elif method == "session/close":
+            answer()
+        elif method == "session/prompt":
+            text = p["prompt"][0]["text"]
+            if "不要重做" in text:
+                log("correct "+sid)
+                submit(summary="初次成果")
+                finish("已补交")
+            elif "复核金额" in text:
+                assert "/\u2060review" in text and "核对附件" in text
+                assert "初次成果" not in text
+                log("redo "+sid)
+                submit(summary="修订")
+                finish("已修订")
+            elif "测试审批" in text:
+                command=dict(toolCallId="ask",name="run_command",rawInput=dict(CommandLine="echo 1"))
+                prompt=i
+                send(id="approval",method="session/request_permission",params=dict(sessionId=sid,toolCall=command,
+                    options=[dict(kind="allow_once",optionId="yes"),dict(kind="reject_once",optionId="no")]))
+            else:
+                assert "调整订单" in text and "核对订单" not in text
+                log("make "+sid)
+                result=call("delegate",key="order",agentId="codex",instruction="校对总计",mode="wait",timeoutMs=6000)
+                assert result["result"]["summary"]=="合计正确",result
+                finish("未提交")
+        elif i == "approval":
+            assert frame["result"]["outcome"]["optionId"]=="yes"
+            log("approved")
+            i=prompt
+            submit(summary="完成审批")
+            finish("完成")
+        elif method == "thread/start":
+            assert p["sandbox"]=="read-only"
+            sid=str(uuid.uuid4())
+            server=p["config"]["mcp_servers.meridian"]
+            answer(thread=dict(id=sid))
+        elif method == "turn/start":
+            turn=str(uuid.uuid4())
+            send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
+            text=p["input"][0]["text"]
+            if "校对总计" in text:
+                assert "调整订单" not in text and "原始需求" not in text
+                log("child "+sid)
+                submit(summary="合计正确")
+                finish("只读检查结束")
+            else:
+                assert "核对订单" in text and "上次交接" not in text
+                log("review "+sid)
+                if "初次成果" in text:
+                    send(method="item/completed",params=dict(threadId=sid,turnId=turn,item=dict(
+                         type="commandExecution",id="log",command="ls",aggregatedOutput="核对附件")))
+                    submit("reject",summary="金额有误",rejectionReason="/review 复核金额")
+                    finish("退回")
+                else:
+                    assert "修订" in text
+                    submit(summary="复审通过")
+                    finish("通过")
+    """#
+}

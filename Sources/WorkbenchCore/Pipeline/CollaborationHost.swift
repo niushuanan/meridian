@@ -1,0 +1,151 @@
+import Foundation
+import Instrument
+
+// One short-lived worker per workflow. Awaiting the model suspends only that execution.
+@MainActor final class CollaborationHost {
+    typealias Job = DispatchOutbox.Job
+    typealias Listener = @MainActor @Sendable (String, ProviderEvent) -> Void
+    let runner: CollaborationRunner
+    let cli: URL
+    let receive: Listener?
+    private var sessions = [String: ManagedSession]()
+    private var pending = [String: Task<Void, Never>]()
+    private var failure: Error?
+    private var evidence = [String: HandoffEvidence]()
+
+    init(_ runner: CollaborationRunner, cli: URL, receive: Listener? = nil) {
+        self.runner = runner
+        self.cli = cli
+        self.receive = receive
+    }
+
+    func run(scope: String) async throws {
+        let root = try runner.acquire(scope)
+        do {
+            guard try runner.outbox.recover(taskID: root.taskID, rootID: root.id).isEmpty else {
+                throw Problem("上次派发没有回执，请核对接收端的实际进度。")
+            }
+            try await pump(root)
+        } catch {
+            failure = error
+            do { try runner.stop(root, error: error) } catch { failure = error }
+        }
+        for job in pending.values { job.cancel() }
+        for session in sessions.values { await session.shutdown() }
+        for job in pending.values { await job.value }
+        sessions.removeAll()
+        if let failure { throw failure }
+    }
+
+    private func pump(_ root: Execution) async throws {
+        var stamp: FileStamp?
+        repeat {
+            try Task.checkCancellation()
+            if let failure { throw failure }
+            let current = FileStamp(runner.ledger.file)
+            if current != stamp || pending.isEmpty {
+                stamp = current
+                guard try runner.execution(root.id).status.active else { return }
+                if try runner.ledger.latest(for: [root.taskID]).first?.state == .done { throw CancellationError() }
+                for lane in [DispatchOutbox.Lane.control, .turns] {
+                    while let job = try runner.outbox.claim(lane, taskID: root.taskID, rootID: root.id) {
+                        pending[job.id] = Task { await perform(job, root: root) }
+                    }
+                }
+                if pending.isEmpty { throw Problem("协作没有可继续的步骤，请核对接收端状态。") }
+            }
+            try await Task.sleep(for: .milliseconds(75))
+        } while true
+    }
+
+    private func perform(_ job: Job, root: Execution) async {
+        defer { pending[job.id] = nil }
+        var sent = false
+        do {
+            let run = try runner.execution(job.executionID)
+            switch job.operation {
+            case .advance:
+                try runner.advance(job)
+                if try !runner.execution(run.id).status.active {
+                    await sessions.removeValue(forKey: run.id)?.shutdown()
+                    evidence[run.id] = nil
+                }
+            case .interrupt, .stop, .approval:
+                guard let session = sessions[run.id] else { throw Problem("原执行进程已断开，请先核对会话。") }
+                sent = true
+                if job.operation == .approval {
+                    let answer = try JSONDecoder().decode(CollaborationRunner.Answer.self, from: Data(job.payload.utf8))
+                    try await session.answer(run.sessionID, call: answer.call, allow: answer.allow)
+                } else {
+                    try await session.interrupt(run.sessionID)
+                }
+                try runner.ledger.orchestrate { try DispatchOutbox.finish($0, job) }
+                if job.operation == .stop { try runner.stop(root, error: CancellationError()) }
+            case .steer where sessions[run.id] != nil:
+                sent = true
+                try await sessions[run.id]?.steer(run.sessionID, job.payload, message: job.id)
+                try runner.ledger.orchestrate { try DispatchOutbox.finish($0, job) }
+            default:
+                try await turn(job, run: run) { sent = true }
+            }
+        } catch {
+            if failure != nil { return }
+            failure = error
+            do { try runner.stop(root, error: error, job: job, uncertain: sent && !(error is CancellationError)) }
+            catch { failure = error }
+        }
+    }
+
+    private func turn(_ job: Job, run: Execution, sending: () -> Void) async throws {
+        let config = try ConfigStore(profile: runner.profile).load()
+        guard let agent = config.agent(run.client.rawValue), let runtime = CollaborationPolicy.runtime(agent, in: config)
+        else { throw Problem("找不到已启用的协作执行器。") }
+        var run = run
+        let listener: HarnessBridge.Listener = { [weak self, id = run.id, access = run.privilegeCap] event in
+            self?.observe(event, id: id, access: access)
+        }
+        let session: ManagedSession
+        if let current = sessions[run.id] { session = current }
+        else {
+            let workspace = URL(fileURLWithPath: run.workspace, isDirectory: true)
+            guard workspace.exists else { throw Problem("工作区已移动，请重新选择。") }
+            let install = HarnessInstallation(runner.profile, cli: cli, workspace: workspace, scope: run.scope)
+            session = ManagedSession(runtime, install: install)
+            sessions[run.id] = session
+            if !run.sessionID.isEmpty, try runner.handoff(run).needsNewSession { run.sessionID = "" }
+            run.sessionID = try await session.open(run, receive: listener)
+        }
+        run = try runner.bind(run.id, session: run.sessionID)
+        var handoff: HandoffDelivery?
+        var text = job.payload
+        if job.operation == .start, !run.stepID.isEmpty,
+           try runner.ledger.inspect({ db in
+               try db.plan(run.parentID)?.loop.steps.first { $0.id == run.stepID }?.freshSession
+           }) == false {
+            let delivery = runner.handoff(run)
+            let history = try delivery.prepare(for: agent.adapter)
+            if !history.text.isEmpty { text = history.text + "\n\n" + text }
+            handoff = delivery
+        }
+        evidence[run.id] = HandoffEvidence()
+        sending()
+        let reply = try await session.prompt(run, text, message: job.id, receive: listener)
+        let receipt = try evidence[run.id]?.receipt(reply) ?? ""
+        try runner.turnEnded(job, handoff: handoff, receipt: receipt)
+    }
+
+    private func observe(_ event: ProviderEvent, id: String, access: AgentAccess) {
+        receive?(id, event)
+        do {
+            switch event {
+            case .tool(let call):
+                if call.name == "collabAgentToolCall" { try runner.project(call, parent: runner.execution(id)) }
+                else if call.finished { evidence[id]?.include(call) }
+            case .permission(let call) where receive == nil && access == .confirm:
+                // A headless worker cannot grant a human approval.
+                try runner.answer(id, call: call.id, allow: false)
+            default: break
+            }
+        } catch { failure = error }
+    }
+}
