@@ -61,26 +61,27 @@ package struct WakeKey: Sendable, Equatable {
     }
 }
 
-// Only the bound key is tracked. A second key or mouse button invalidates the whole press.
+// A click disarms a pending press. Once recording, the mouse is available for attachments.
 package struct WakeGesture {
+    package typealias Activity = (keys: UInt32, clicks: UInt32)
     package var binding: WakeKey
     package private(set) var pressed = false
     package private(set) var holding = false
     package private(set) var syncedAt: UInt64 = 0
     private var waitingForRelease = false
-    private var activity: UInt32 = 0
+    private var activity: Activity = (0, 0)
     package init(_ binding: WakeKey) { self.binding = binding }
 
-    package mutating func synchronize(at timestamp: UInt64, flags: CGEventFlags, activity: UInt32) -> Message.Action? {
+    package mutating func synchronize(at timestamp: UInt64, flags: CGEventFlags, activity: Activity) -> Message.Action? {
         syncedAt = timestamp
         self.activity = activity
         waitingForRelease = !flags.intersection(WakeKey.mask).isEmpty
         return interrupt()
     }
 
-    package mutating func poll(flags: CGEventFlags, activity: UInt32) -> Message.Action? {
+    package mutating func poll(flags: CGEventFlags, activity: Activity) -> Message.Action? {
         guard binding.isModifier else { return nil }
-        let changed = self.activity != activity
+        let changed = self.activity.keys != activity.keys || (!holding && self.activity.clicks != activity.clicks)
         self.activity = activity
         let modifiers = flags.intersection(WakeKey.mask)
         if modifiers.isEmpty {

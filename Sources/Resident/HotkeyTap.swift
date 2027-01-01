@@ -13,7 +13,12 @@ import Instrument
     private var retryAt = ContinuousClock.now
 
     private var physical: CGEventFlags { CGEventSource.flagsState(.combinedSessionState) }
-    private var activity: UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
+    private var activity: WakeGesture.Activity {
+        func count(_ type: CGEventType) -> UInt32 {
+            CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
+        }
+        return (count(.keyDown), count(.leftMouseDown) &+ count(.rightMouseDown) &+ count(.otherMouseDown))
+    }
 
     func start(_ link: WindowLink) {
         self.link = link
@@ -138,7 +143,10 @@ import Instrument
                     self?.link?.open(Message(.voicePrepare))
                     try await Task.sleep(until: deadline, tolerance: .milliseconds(4))
                 } catch { return }
-                if let signal = self?.gesture.hold() { self?.link?.open(Message(signal)) }
+                guard let self, gesture.pressed else { return }
+                // Include clicks since the last 20 ms sample before starting a hold.
+                if port == nil { tick() }
+                if let signal = gesture.hold() { link?.open(Message(signal)) }
             }
         } else {
             link?.open(Message(action))
