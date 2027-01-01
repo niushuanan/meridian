@@ -157,6 +157,7 @@ install -m 644 Packaging/Skills/AGENTS_SNIPPET.md "$resources/Skills/"
 install -m 644 Packaging/App.plist "$app/Contents/Info.plist"
 install -m 644 Packaging/LobeHub-LICENSE.txt "$app/Contents/Resources/LobeHub-LICENSE.txt"
 install -m 644 Packaging/Bloub-LICENSE.txt "$resources/Bloub-LICENSE.txt"
+install -m 644 Packaging/T3Code-LICENSE.txt "$resources/T3Code-LICENSE.txt"
 install -m 644 Packaging/Yetone-LICENSE.txt "$resources/Yetone-LICENSE.txt"
 plutil -lint "$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Info.plist")" == "Meridian" ]]

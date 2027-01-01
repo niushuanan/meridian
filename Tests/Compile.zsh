@@ -26,7 +26,7 @@ meridian_module_cache() {
     else
         root="$PWD"
     fi
-    cache="$root/.build/module-cache"
+    cache="${MERIDIAN_MODULE_CACHE:-$root/.build/module-cache}"
     mkdir -p "$cache"
     print -r -- "$cache"
 }
