@@ -21,7 +21,11 @@ package struct CodexRelay {
         return verb + " " + target + (mode == "execute" ? " · 允许执行" : " · 仅规划") + "\n" + message
     }
 
-    package func deliver(profile: URL, desktop: (any CodexDesktopBridge)? = nil) throws -> [String: Any] {
+    package func deliver(profile: URL) throws -> [String: Any] {
+        try deliver(profile: profile, desktop: nil)
+    }
+
+    func deliver(profile: URL, desktop: (any CodexDesktopBridge)?) throws -> [String: Any] {
         guard !message.isEmpty, let controlMode = ControlMode(rawValue: mode) else {
             throw Problem("请确认投递内容和执行模式。")
         }

@@ -1,19 +1,19 @@
 import Foundation
 import Instrument
 
-package struct CodexState: Sendable {
-    package static let replyStart = "<send_user_message_question_reply>"
-    package static let replyEnd = "</send_user_message_question_reply>"
-    package let profile: URL
-    package var codexHome: URL { profile.appending(path: ".codex") }
-    package var stateDB: URL { codexHome.appending(path: "state_5.sqlite") }
-    package var queueDB: URL { codexHome.appending(path: "queue_1.sqlite") }
+struct CodexState: Sendable {
+    static let replyStart = "<send_user_message_question_reply>"
+    static let replyEnd = "</send_user_message_question_reply>"
+    let profile: URL
+    var codexHome: URL { profile.appending(path: ".codex") }
+    var stateDB: URL { codexHome.appending(path: "state_5.sqlite") }
+    var queueDB: URL { codexHome.appending(path: "queue_1.sqlite") }
 
-    package init(profile: URL) { self.profile = profile }
+    init(profile: URL) { self.profile = profile }
 
-    package func binary() -> URL? { ConfigDetect(profile: profile).executable("codex") }
+    func binary() -> URL? { ConfigDetect(profile: profile).executable("codex") }
 
-    package func listThreads(project: String = "", limit: Int = 20) throws -> [CodexThreadMeta] {
+    func listThreads(project: String = "", limit: Int = 20) throws -> [CodexThreadMeta] {
         guard stateDB.exists else { return [] }
         return try Database.readSQLite(.file(stateDB)) { db in
             let q = threadSelect(db)
@@ -35,7 +35,7 @@ package struct CodexState: Sendable {
         }
     }
 
-    package func resolveThread(_ query: String) throws -> CodexThreadMeta {
+    func resolveThread(_ query: String) throws -> CodexThreadMeta {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = CodexLink(trimmed)?.id ?? trimmed
         guard !target.isEmpty else { throw Problem("请指定 Codex 会话 ID。") }
@@ -84,13 +84,13 @@ package struct CodexState: Sendable {
         )
     }
 
-    package func cleanTitle(_ name: String, _ title: String) -> String {
+    func cleanTitle(_ name: String, _ title: String) -> String {
         let raw = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? title : name
         let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(collapsed.prefix(120))
     }
 
-    package func queuedItems(thread id: String) -> [CodexQueuedRow] {
+    func queuedItems(thread id: String) -> [CodexQueuedRow] {
         guard !id.isEmpty, queueDB.exists else { return [] }
         return (try? Database.readSQLite(.file(queueDB)) { db in
             var list = [CodexQueuedRow]()
@@ -117,7 +117,7 @@ package struct CodexState: Sendable {
         }) ?? []
     }
 
-    package func matchSnippet(for text: String) -> String {
+    func matchSnippet(for text: String) -> String {
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return String(trimmed.prefix(36)) }
@@ -125,7 +125,7 @@ package struct CodexState: Sendable {
         return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(36))
     }
 
-    package func findQueued(_ items: [CodexQueuedRow], matching text: String, exact: Bool = false) -> CodexQueuedRow? {
+    func findQueued(_ items: [CodexQueuedRow], matching text: String, exact: Bool = false) -> CodexQueuedRow? {
         guard !items.isEmpty, !text.isEmpty else { return nil }
         if exact { return items.reversed().first { $0.text == text } }
         let snippet = matchSnippet(for: text)
@@ -141,11 +141,11 @@ package struct CodexState: Sendable {
         return nil
     }
 
-    package func normalizeCompact(_ text: String) -> String {
+    func normalizeCompact(_ text: String) -> String {
         String(text.split(whereSeparator: \.isWhitespace).joined().prefix(36))
     }
 
-    package func logURL(for path: String) -> URL? {
+    func logURL(for path: String) -> URL? {
         guard !path.isEmpty else { return nil }
         let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let base = codexHome.resolvingSymlinksInPath().path + "/"
@@ -153,14 +153,14 @@ package struct CodexState: Sendable {
         return file
     }
 
-    package func fileSize(_ path: String) -> UInt64 {
+    func fileSize(_ path: String) -> UInt64 {
         guard let url = logURL(for: path),
               let attr = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attr[.size] as? NSNumber else { return 0 }
         return size.uint64Value
     }
 
-    package func tailContains(path: String, afterByte offset: UInt64, snippet: String) -> Bool {
+    func tailContains(path: String, afterByte offset: UInt64, snippet: String) -> Bool {
         guard !snippet.isEmpty, let url = logURL(for: path),
               let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
@@ -173,7 +173,7 @@ package struct CodexState: Sendable {
         return chunk.contains(escaped)
     }
 
-    package func waitTail(path: String, afterByte offset: UInt64, snippet: String, seconds: Double) -> Bool {
+    func waitTail(path: String, afterByte offset: UInt64, snippet: String, seconds: Double) -> Bool {
         guard !snippet.isEmpty else { return false }
         let deadline = Date().addingTimeInterval(max(0, seconds))
         while true {
@@ -183,7 +183,7 @@ package struct CodexState: Sendable {
         }
     }
 
-    package func liveState(for path: String) -> (status: String, turnID: String, questions: [CodexPendingQuestion]) {
+    func liveState(for path: String) -> (status: String, turnID: String, questions: [CodexPendingQuestion]) {
         guard let url = logURL(for: path) else { return ("idle", "", []) }
         var status = "idle", turnID = ""
         var questions = [CodexPendingQuestion](), answered = [String]()
@@ -225,7 +225,7 @@ package struct CodexState: Sendable {
         return (status, turnID, open)
     }
 
-    package func formatQuestionReply(_ pairs: [(question: CodexPendingQuestion, answer: String)]) -> String {
+    func formatQuestionReply(_ pairs: [(question: CodexPendingQuestion, answer: String)]) -> String {
         let rows: [[String: String]] = pairs.map {
             ["questionItemId": $0.question.itemID, "question": $0.question.title, "answer": $0.answer]
         }

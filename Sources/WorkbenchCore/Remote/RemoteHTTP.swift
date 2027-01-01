@@ -8,12 +8,15 @@ import Instrument
     var resume: ((Bool) -> Void)?
     private var buffer = Data()
 
+    private var timeoutTask: DispatchWorkItem?
+
     init(_ connection: NWConnection, server: RemoteApprovalServer) {
         self.connection = connection
         connection.stateUpdateHandler = { [weak server, weak self] state in
             MainActor.assumeIsolated {
                 switch state {
                 case .failed, .cancelled:
+                    self?.timeoutTask?.cancel()
                     self?.connection.cancel()
                     server?.connections.removeAll { $0 === self }
                 default: break
@@ -22,19 +25,26 @@ import Instrument
         }
         connection.start(queue: .main)
         read(server)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 22) { [weak self] in
+        scheduleTimeout(seconds: 22)
+    }
+
+    func scheduleTimeout(seconds: Double) {
+        timeoutTask?.cancel()
+        let task = DispatchWorkItem { [weak self] in
             if let resume = self?.resume { resume(true) }
             else { self?.connection.cancel() }
         }
+        timeoutTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: task)
     }
 
     private func read(_ server: RemoteApprovalServer) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self, weak server] data, _, end, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak server] data, _, end, error in
             MainActor.assumeIsolated {
                 guard let self, let server else { return }
                 guard let data, error == nil, server.enabled else { self.connection.cancel(); return }
                 self.buffer += data
-                if self.buffer.count > 16384 { self.reply(413); return }
+                if self.buffer.count > 65536 { self.reply(413); return }
                 if !self.parse(server) {
                     if end { self.reply(400) } else { self.read(server) }
                 }
@@ -68,7 +78,12 @@ import Instrument
         catch { send(500, Data("{}".utf8)) }
     }
 
+    func sendJSON(_ code: Int, _ data: Data) {
+        send(code, data, html: false)
+    }
+
     private func send(_ code: Int, _ body: Data, html: Bool = false) {
+        timeoutTask?.cancel()
         resume = nil
         let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
         let head = "HTTP/1.1 \(code) \(code < 300 ? "OK" : "Error")\r\n" +

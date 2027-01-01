@@ -3,12 +3,14 @@ import Instrument
 
 // Unified built-in multi-agent client control facade (Codex, Antigravity, Claude Code, DSH, OpenCode, custom).
 package struct AgentControl: Sendable {
-    package let profile: URL
-    package let codex: CodexControl
-    package let antigravity: AntigravityControl
-    package let cli: CLIAgentControl
+    let profile: URL
+    let codex: CodexControl
+    let antigravity: AntigravityControl
+    let cli: CLIAgentControl
 
-    package init(profile: URL, codexDesktop: (any CodexDesktopBridge)? = nil) {
+    package init(profile: URL) { self.init(profile: profile, codexDesktop: nil) }
+
+    init(profile: URL, codexDesktop: (any CodexDesktopBridge)? = nil) {
         self.profile = profile
         self.codex = CodexControl(profile: profile, desktop: codexDesktop)
         self.antigravity = AntigravityControl(profile: profile)
@@ -113,7 +115,7 @@ package struct AgentControl: Sendable {
         return try codex.answer(req)
     }
 
-    package func resolveAgent(_ raw: String) throws -> AgentProfile {
+    func resolveAgent(_ raw: String) throws -> AgentProfile {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !key.isEmpty else { throw Problem("请通过 --client 指定目标 Agent（如 codex、antigravity、claude-code、dsh、opencode）。") }
         let normalized: String

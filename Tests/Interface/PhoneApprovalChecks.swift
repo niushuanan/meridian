@@ -19,6 +19,14 @@ extension InterfaceChecks {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
         let model = Workspace(profile: profile, root: profile, actions: Scenes.inertConversations)
         let server = model.phone, center = model.approvals
+        let mobileThread = UUID().uuidString.lowercased()
+        _ = try CodexControlFixture.installCodexCLI(in: profile, newThreadID: UUID().uuidString.lowercased())
+        let mobileLog = try CodexControlFixture.seedThread(
+            in: profile, id: mobileThread, cwd: profile.path, title: "手机端联调", running: true, asyncQuestion: "选择方案？"
+        )
+        let stubDesktop = StubCodexDesktop()
+        stubDesktop.onSteer = { _, _ in try? CodexControlFixture.appendUserMessage(to: mobileLog, text: "手机远程引导") }
+        server.codexDesktop = stubDesktop
         server.port = UInt16(ProcessInfo.processInfo.environment["MERIDIAN_TEST_PORT"]!)!
         model.config.save { $0 = Scenes.legacyConfig }
         for title in ["切换交付看板与任务详情", "优化应用广场卡片"] {
@@ -123,6 +131,16 @@ extension InterfaceChecks {
         try await run.value
         try require(center.items.map(\.status) == [.approved, .rejected], "手机裁决未回到同一中心")
         try await save("wave3-mobile-receipt")
+        // Verify upgraded mobile Agent Control tab works cleanly inside 390px viewport.
+        _ = try await page.evaluateJavaScript("document.querySelector('#t-ctrl').click()")
+        try await wait("document.body.innerText.includes('手机端联调') && document.body.innerText.includes('选择方案？')")
+        try await save("wave3-mobile-control")
+        _ = try await page.evaluateJavaScript("document.querySelector('.sitem').click()")
+        try await wait("!document.querySelector('#chat-view').hidden && document.querySelector('#b-steer').hidden===false")
+        _ = try await page.evaluateJavaScript("document.querySelector('#c-msg').value='手机远程引导';document.querySelector('#c-send').click()")
+        try await wait("document.querySelector('#c-out').innerText.includes('已直接引导')")
+        try require(stubDesktop.steerCalls == 1, "手机端发送引导未触发 Codex AX 引导")
+        try await save("wave3-mobile-chat")
         try await Capture.click(window, "phone-revoke-" + device.id)
         try await wait("document.body.innerText.includes('连接已撤销')")
         try await Capture.click(window, "phone-enable")

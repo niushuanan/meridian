@@ -54,7 +54,7 @@ private struct AttentionQueue: View {
                     FactoryHeading(title: "注意力队列 · AI 主动播报")
                     Spacer()
                     let pending = model.phone.devices.contains { !$0.allowed }
-                    ActionButton(pending ? "确认设备" : "手机审批", icon: "iphone",
+                    ActionButton(pending ? "确认设备" : "手机遥控", icon: "iphone",
                                  tint: model.phone.enabled ? Theme.merged : nil, height: 24) {
                         showPhone.toggle()
                     }.controlID("approval-phone")

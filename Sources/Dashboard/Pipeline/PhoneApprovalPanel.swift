@@ -7,7 +7,7 @@ struct PhoneApprovalPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ToggleSwitch(title: "允许手机审批", value: Binding(
+            ToggleSwitch(title: "允许手机遥控", value: Binding(
                 get: { server.enabled }, set: { $0 ? server.start() : server.stop() }
             )).controlID("phone-enable")
             if !server.issue.isEmpty { Text(server.issue).ui(12, .medium, Theme.control) }
@@ -15,7 +15,7 @@ struct PhoneApprovalPanel: View {
                 if !server.network.isEmpty {
                     Text(server.network).textSelection(.enabled).ui(12, .medium)
                 }
-                Text(verbatim: "请将 Tailscale Serve 指向 http://127.0.0.1:\(server.port)")
+                Text(verbatim: "终端执行：tailscale serve --bg http://127.0.0.1:\(server.port)")
                     .textSelection(.enabled).ui(12, .regular, Theme.control)
                 Hairline()
                 HStack {

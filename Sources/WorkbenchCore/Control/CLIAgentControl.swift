@@ -2,11 +2,11 @@ import Foundation
 import Instrument
 
 // Native CLI controller for Claude Code, DeepSeek Harness (DSH), OpenCode, and custom dispatchCommand agents.
-package struct CLIAgentControl: Sendable {
-    package let profile: URL
-    package init(profile: URL) { self.profile = profile }
+struct CLIAgentControl: Sendable {
+    let profile: URL
+    init(profile: URL) { self.profile = profile }
 
-    package func executable(for agent: AgentProfile) -> URL? {
+    func executable(for agent: AgentProfile) -> URL? {
         if let custom = agent.dispatchCommand.first { return ConfigDetect(profile: profile).executable(custom) }
         let name: String
         switch agent.adapter {
@@ -18,8 +18,8 @@ package struct CLIAgentControl: Sendable {
         return ConfigDetect(profile: profile).executable(name)
     }
 
-    package func dispatch(for agent: AgentProfile, req: ControlRequest, isNew: Bool) async throws -> sending [String: Any] {
-        let prompt = formatPrompt(req)
+    func dispatch(for agent: AgentProfile, req: ControlRequest, isNew: Bool) async throws -> sending [String: Any] {
+        let prompt = ControlUtil.formatPrompt(req.message, mode: req.mode, images: req.images)
         guard !prompt.isEmpty else { throw Problem("请提供要发送的消息内容。") }
         let cwd = req.workspace.isEmpty ? FileManager.default.currentDirectoryPath : ConfigDetect.expand(req.workspace, profile: profile)
         if !agent.dispatchCommand.isEmpty {
@@ -47,7 +47,7 @@ package struct CLIAgentControl: Sendable {
         if !req.model.isEmpty { args += ["--model", req.model] }
         if !req.effort.isEmpty { args += ["--effort", req.effort] }
         args.append(prompt)
-        let data = try exec(bin, args: args, stdin: nil, cwd: cwd, timeout: 180)
+        let data = try ControlUtil.runChecked(bin, args: args, cwd: cwd, timeout: 180)
         let row = lastJSONObject(in: data) ?? [:]
         let sid = [row.text("session_id"), row.text("sessionId"), req.session].first { !$0.isEmpty } ?? ""
         let reply = [row.text("result"), row.text("text"),
@@ -67,7 +67,7 @@ package struct CLIAgentControl: Sendable {
             args += ["--session-id", req.session]
         }
         args.append("-")
-        let data = try exec(bin, args: args, stdin: Data(prompt.utf8), cwd: cwd, timeout: 180)
+        let data = try ControlUtil.runChecked(bin, args: args, cwd: cwd, stdin: Data(prompt.utf8), timeout: 180)
         var sid = req.session, reply = ""
         for line in data.split(separator: 10) {
             guard let row = object(Data(line)) else { continue }
@@ -93,7 +93,7 @@ package struct CLIAgentControl: Sendable {
         }
         if !req.model.isEmpty { args += ["--model", req.model] }
         args.append(prompt)
-        let data = try exec(bin, args: args, stdin: nil, cwd: cwd, timeout: 180)
+        let data = try ControlUtil.runChecked(bin, args: args, cwd: cwd, timeout: 180)
         let row = lastJSONObject(in: data) ?? [:]
         let sid = [row.text("sessionID"), row.text("sessionId"), row.text("session_id"), req.session].first { !$0.isEmpty } ?? ""
         let reply = [row.text("text"), row.text("result"),
@@ -130,47 +130,5 @@ package struct CLIAgentControl: Sendable {
             if let row = object(Data(line)) { return row }
         }
         return nil
-    }
-
-    private func formatPrompt(_ req: ControlRequest) -> String {
-        let base = req.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !base.isEmpty else { return "" }
-        var out = req.mode == .plan ? "[仅规划模式 · 只读不修改代码]\n\n" + base : base
-        let missing = req.images.filter { !out.contains($0) }
-        if !missing.isEmpty { out += "\n\n附带图片：\n" + missing.map { "- \($0)" }.joined(separator: "\n") }
-        return out
-    }
-
-    func exec(_ bin: URL, args: [String], stdin: Data?, cwd: String, timeout: Double) throws -> Data {
-        let proc = Process(), out = Pipe(), err = Pipe()
-        proc.executableURL = bin
-        proc.arguments = args
-        if FileManager.default.fileExists(atPath: cwd) { proc.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
-        if let stdin {
-            let input = Pipe()
-            proc.standardInput = input
-            proc.standardOutput = out
-            proc.standardError = err
-            try proc.run()
-            let writer = input.fileHandleForWriting
-            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            try? writer.write(contentsOf: stdin)
-            try? writer.close()
-        } else {
-            proc.standardInput = FileHandle.nullDevice
-            proc.standardOutput = out
-            proc.standardError = err
-            try proc.run()
-        }
-        let killer = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        proc.waitUntilExit()
-        killer.cancel()
-        guard proc.terminationStatus == 0 else {
-            throw Problem(errText.isEmpty ? "命令退出码 \(proc.terminationStatus)" : Evidence.redact(String(errText.prefix(400))))
-        }
-        return data
     }
 }

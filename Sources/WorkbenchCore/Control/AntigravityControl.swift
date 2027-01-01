@@ -2,17 +2,17 @@ import Foundation
 import Instrument
 
 // Controls Antigravity Desktop (ConversationService / agentapi / DesktopBridge) with official `agy` CLI fallback.
-package struct AntigravityControl: Sendable {
-    package let profile: URL
-    package init(profile: URL) { self.profile = profile }
+struct AntigravityControl: Sendable {
+    let profile: URL
+    init(profile: URL) { self.profile = profile }
 
-    package func binary() -> URL? { ConfigDetect(profile: profile).executable("agy") }
+    func binary() -> URL? { ConfigDetect(profile: profile).executable("agy") }
 
     private var allowHostEnv: Bool {
         profile.resolvingSymlinksInPath() == home.resolvingSymlinksInPath()
     }
 
-    package func agentapiPath() -> URL? { agentapiSpec()?.url }
+    func agentapiPath() -> URL? { agentapiSpec()?.url }
 
     private func agentapiSpec() -> (url: URL, needsSubcommand: Bool)? {
         if allowHostEnv, let exe = ProcessInfo.processInfo.environment["ANTIGRAVITY_AGENTAPI_EXE"],
@@ -23,7 +23,7 @@ package struct AntigravityControl: Sendable {
         return FileManager.default.isExecutableFile(atPath: local.path) ? (local, false) : nil
     }
 
-    package var desktopAvailable: Bool {
+    var desktopAvailable: Bool {
         if allowHostEnv {
             let env = ProcessInfo.processInfo.environment
             if !(env["ANTIGRAVITY_LS_ADDRESS"] ?? "").isEmpty && !(env["ANTIGRAVITY_CSRF_TOKEN"] ?? "").isEmpty { return true }
@@ -32,7 +32,7 @@ package struct AntigravityControl: Sendable {
         return DesktopBridge(profile: profile).active
     }
 
-    package func sessions(project: String, limit: Int) -> [[String: Any]] {
+    func sessions(project: String, limit: Int) -> [[String: Any]] {
         let dbURL = profile.appending(path: ".gemini/antigravity/conversation_summaries.db")
         guard dbURL.exists else { return [] }
         let projects = loadProjects()
@@ -63,7 +63,7 @@ package struct AntigravityControl: Sendable {
         }) ?? []
     }
 
-    package func status(session: String) throws -> [String: Any] {
+    func status(session: String) throws -> [String: Any] {
         guard let link = AntigravityLink(session) else { throw Problem("请提供有效的 Antigravity 会话 ID。") }
         let transcript = ContextTranscript(profile: profile)
         let file = transcript.antigravityFile(link.id)
@@ -79,15 +79,15 @@ package struct AntigravityControl: Sendable {
         ]
     }
 
-    package func read(session: String, limit: Int, all: Bool) throws -> [String: Any] {
+    func read(session: String, limit: Int, all: Bool) throws -> [String: Any] {
         guard let link = AntigravityLink(session) else { throw Problem("请提供有效的 Antigravity 会话 ID。") }
         let transcript = ContextTranscript(profile: profile)
         let msgs = transcript.antigravity(link.id, lastN: all ? 200 : max(1, limit))
         return ["client": "antigravity", "session": link.id, "messages": msgs, "totalMessages": msgs.count]
     }
 
-    package func new(_ req: ControlRequest) async throws -> sending [String: Any] {
-        let prompt = formatPrompt(req)
+    func new(_ req: ControlRequest) async throws -> sending [String: Any] {
+        let prompt = ControlUtil.formatPrompt(req.message, mode: req.mode, images: req.images)
         guard !prompt.isEmpty else { throw Problem("请提供要发送的消息内容。") }
         let cwd = req.workspace.isEmpty ? FileManager.default.currentDirectoryPath : ConfigDetect.expand(req.workspace, profile: profile)
         let projectID = findProjectID(workspace: cwd)
@@ -109,7 +109,7 @@ package struct AntigravityControl: Sendable {
         if let spec = agentapiSpec() {
             var args = ["new-conversation", "--model=\(model)", "--title=\(title)", "--", prompt]
             if spec.needsSubcommand { args.insert("agentapi", at: 0) }
-            if let out = try? runProcess(spec.url, args: args, cwd: cwd, env: agentapiEnv(projectID: projectID), timeout: 15),
+            if let out = try? ControlUtil.runChecked(spec.url, args: args, cwd: cwd, env: agentapiEnv(projectID: projectID), timeout: 15),
                let row = object(out) {
                 let cid = extractConversationID(row)
                 if !cid.isEmpty {
@@ -138,9 +138,9 @@ package struct AntigravityControl: Sendable {
         return try await runAgyCLI(req, cwd: cwd, prompt: prompt, conversation: "")
     }
 
-    package func send(_ req: ControlRequest) async throws -> sending [String: Any] {
+    func send(_ req: ControlRequest) async throws -> sending [String: Any] {
         guard let link = AntigravityLink(req.session) else { throw Problem("请提供有效的 Antigravity 会话 ID。") }
-        let prompt = formatPrompt(req)
+        let prompt = ControlUtil.formatPrompt(req.message, mode: req.mode, images: req.images)
         guard !prompt.isEmpty else { throw Problem("请提供要发送的消息内容。") }
         let cwd = req.workspace.isEmpty ? FileManager.default.currentDirectoryPath : ConfigDetect.expand(req.workspace, profile: profile)
         let projectID = findProjectID(workspace: cwd)
@@ -151,7 +151,7 @@ package struct AntigravityControl: Sendable {
             if !req.model.isEmpty { args.append("--model=\(req.model)") }
             args += ["--", link.id, prompt]
             if spec.needsSubcommand { args.insert("agentapi", at: 0) }
-            if (try? runProcess(spec.url, args: args, cwd: cwd, env: agentapiEnv(projectID: projectID), timeout: 15)) != nil {
+            if (try? ControlUtil.runChecked(spec.url, args: args, cwd: cwd, env: agentapiEnv(projectID: projectID), timeout: 15)) != nil {
                 return [
                     "ok": true, "client": "antigravity", "session": link.id, "projectId": projectID,
                     "via": "antigravity_agentapi", "delivered": "started_immediately"
@@ -183,7 +183,7 @@ package struct AntigravityControl: Sendable {
         args += ["--mode", req.mode == .plan ? "plan" : "accept-edits"]
         if !req.model.isEmpty { args += ["--model", req.model] }
         args.append(prompt)
-        let data = try runProcess(bin, args: args, cwd: cwd, env: nil, timeout: 120)
+        let data = try ControlUtil.runChecked(bin, args: args, cwd: cwd, timeout: 120)
         let parsed = object(data) ?? [:]
         let cid = [parsed.text("conversation_id"), parsed.text("conversationId"), parsed.text("session_id"), conversation].first { !$0.isEmpty } ?? ""
         let text = [parsed.text("result"), parsed.text("response"), parsed.text("text"),
@@ -259,36 +259,5 @@ package struct AntigravityControl: Sendable {
         guard !raw.isEmpty else { return "" }
         if raw.hasPrefix("file://"), let u = URL(string: raw) { return u.path }
         return raw
-    }
-
-    private func formatPrompt(_ req: ControlRequest) -> String {
-        let base = req.message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !base.isEmpty else { return "" }
-        var out = req.mode == .plan ? "[仅规划模式 · 只读不修改代码]\n\n" + base : base
-        let missing = req.images.filter { !out.contains($0) }
-        if !missing.isEmpty { out += "\n\n附带图片：\n" + missing.map { "- \($0)" }.joined(separator: "\n") }
-        return out
-    }
-
-    private func runProcess(_ bin: URL, args: [String], cwd: String, env: [String: String]?, timeout: Double) throws -> Data {
-        let proc = Process(), out = Pipe(), err = Pipe()
-        proc.executableURL = bin
-        proc.arguments = args
-        if let env { proc.environment = env }
-        if FileManager.default.fileExists(atPath: cwd) { proc.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = out
-        proc.standardError = err
-        try proc.run()
-        let killer = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        proc.waitUntilExit()
-        killer.cancel()
-        guard proc.terminationStatus == 0 else {
-            throw Problem(errText.isEmpty ? "命令退出码 \(proc.terminationStatus)" : Evidence.redact(String(errText.prefix(400))))
-        }
-        return data
     }
 }

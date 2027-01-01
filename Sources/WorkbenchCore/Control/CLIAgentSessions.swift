@@ -3,7 +3,7 @@ import Instrument
 
 // Session discovery and transcript reading for Claude Code and DeepSeek Harness (DSH).
 extension CLIAgentControl {
-    package func sessions(for agent: AgentProfile, project: String, limit: Int) -> [[String: Any]] {
+    func sessions(for agent: AgentProfile, project: String, limit: Int) -> [[String: Any]] {
         switch agent.adapter {
         case .claudeCode: return claudeSessions(project: project, limit: limit)
         case .dsh: return dshSessions(project: project, limit: limit)
@@ -11,7 +11,7 @@ extension CLIAgentControl {
         }
     }
 
-    package func status(for agent: AgentProfile, session: String) throws -> [String: Any] {
+    func status(for agent: AgentProfile, session: String) throws -> [String: Any] {
         switch agent.adapter {
         case .claudeCode:
             let file = findClaudeFile(session: session)
@@ -26,7 +26,7 @@ extension CLIAgentControl {
         }
     }
 
-    package func read(for agent: AgentProfile, session: String, limit: Int, all: Bool) throws -> [String: Any] {
+    func read(for agent: AgentProfile, session: String, limit: Int, all: Bool) throws -> [String: Any] {
         switch agent.adapter {
         case .claudeCode:
             guard let file = findClaudeFile(session: session) else { throw Problem("未找到 Claude Code 会话：\(session)") }
@@ -154,7 +154,7 @@ extension CLIAgentControl {
         if plain.exists, let raw = try? Data(contentsOf: plain) {
             data = raw
         } else if compressed.exists, let zstd = ConfigDetect(profile: profile).executable("zstd"),
-                  let raw = try? exec(zstd, args: ["-dc", compressed.path], stdin: nil, cwd: dir.path, timeout: 10) {
+                  let raw = try? ControlUtil.runChecked(zstd, args: ["-dc", compressed.path], cwd: dir.path, timeout: 10) {
             data = raw
         } else {
             return []

@@ -4,23 +4,23 @@ import Foundation
 import Instrument
 
 // Native macOS Accessibility controller for running Codex Desktop threads (Steer & Question Card Row-3).
-package struct MacCodexDesktop: CodexDesktopBridge {
+struct MacCodexDesktop: CodexDesktopBridge {
     let profile: URL
-    package init(profile: URL) { self.profile = profile }
+    init(profile: URL) { self.profile = profile }
 
-    package var accessibilityTrusted: Bool { !isIsolatedProfile && AXIsProcessTrusted() }
+    var accessibilityTrusted: Bool { !isIsolatedProfile && AXIsProcessTrusted() }
 
     private var isIsolatedProfile: Bool {
         profile.resolvingSymlinksInPath() != home.resolvingSymlinksInPath()
             || ProcessInfo.processInfo.environment["MERIDIAN_DISABLE_AX"] == "1"
     }
 
-    package func ensureRunning(binary: URL, cwd: String) {
+    func ensureRunning(binary: URL, cwd: String) {
         if isIsolatedProfile || CodexAXTree.findRunningApp() != nil { return }
         if !cwd.isEmpty && FileManager.default.fileExists(atPath: cwd) {
-            _ = runSimple(binary.path, ["app", cwd])
+            _ = try? ControlUtil.run(binary, args: ["app", cwd], timeout: 10)
         } else {
-            _ = runSimple("/usr/bin/open", ["-a", "ChatGPT"])
+            _ = try? ControlUtil.run(URL(fileURLWithPath: "/usr/bin/open"), args: ["-a", "ChatGPT"], timeout: 10)
         }
         let deadline = Date().addingTimeInterval(6)
         while Date() < deadline {
@@ -30,10 +30,10 @@ package struct MacCodexDesktop: CodexDesktopBridge {
     }
 
     @discardableResult
-    package func openThread(_ id: String, focus: Bool) -> Bool {
+    func openThread(_ id: String, focus: Bool) -> Bool {
         if isIsolatedProfile { return false }
         let args = (focus ? [] : ["-g"]) + ["codex://threads/\(id)"]
-        guard runSimple("/usr/bin/open", args) == 0 else { return false }
+        guard (try? ControlUtil.run(URL(fileURLWithPath: "/usr/bin/open"), args: args, timeout: 10).status) == 0 else { return false }
         if focus {
             // Chromium 159 (Codex Aperitif) detaches AXWebArea while backgrounded; explicitly activate.
             activateCodex()
@@ -42,7 +42,7 @@ package struct MacCodexDesktop: CodexDesktopBridge {
         return true
     }
 
-    package func inspect(thread: String, expectedTitle: String, focus: Bool) -> CodexUIStatus {
+    func inspect(thread: String, expectedTitle: String, focus: Bool) -> CodexUIStatus {
         guard accessibilityTrusted else {
             return CodexUIStatus(available: false, accessibilityTrusted: false, appName: "", windowTitle: "",
                                  webTitle: "", followUpMode: "", queuedCount: 0, questionVisible: false, questionHasCustomInput: false)
@@ -63,7 +63,7 @@ package struct MacCodexDesktop: CodexDesktopBridge {
         }
     }
 
-    package func clickSteer(
+    func clickSteer(
         thread: String, expectedTitle: String, matchSnippet: String, exactIndex: Int?,
         beforeCount: Int?, steerAll: Bool, dedup: Bool, waitSeconds: Double, focus: Bool
     ) -> CodexAXOutcome {
@@ -134,7 +134,7 @@ package struct MacCodexDesktop: CodexDesktopBridge {
         }
     }
 
-    package func answerQuestionRow3(
+    func answerQuestionRow3(
         thread: String, expectedTitle: String, answers: [String], focus: Bool
     ) -> CodexAXOutcome {
         guard !answers.isEmpty else { return CodexAXOutcome(ok: false, code: "EMPTY_ANSWERS", error: "缺少自定义回复内容。") }
@@ -316,16 +316,5 @@ package struct MacCodexDesktop: CodexDesktopBridge {
         defer { flock(fd, LOCK_UN); close(fd) }
         _ = flock(fd, LOCK_EX)
         return body()
-    }
-
-    private func runSimple(_ path: String, _ args: [String]) -> Int32 {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: path)
-        proc.arguments = args
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        do { try proc.run(); proc.waitUntilExit(); return proc.terminationStatus }
-        catch { return -1 }
     }
 }
