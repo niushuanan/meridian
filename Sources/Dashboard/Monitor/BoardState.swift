@@ -227,11 +227,13 @@ import WorkbenchCore
         let selected = try requested.flatMap { try ledger.pin(id: $0)?.day } ?? day
         let pins = try ledger.canvasPins(since: week, day: selected)
         let ids = pins.map(\.linkedTaskID).filter { !$0.isEmpty }
-        return try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
-                                 latest: factory.latest(for: ids),
-                                 seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
-                                 configuredEnvironments: [], earliestDay: ledger.earliestDay(),
-                                 now: BoardClock.date(from: today) ?? Date())
+        var snapshot = try BoardSnapshot(pins: pins, runs: ledger.canvasRuns(since: week, day: selected),
+                                         latest: factory.latest(for: ids),
+                                         seenWelcomeDay: ledger.meta("welcomeSeenDay") ?? "",
+                                         configuredEnvironments: [], earliestDay: ledger.earliestDay(),
+                                         now: BoardClock.date(from: today) ?? Date())
+        try snapshot.loadRecovery(from: factory)
+        return snapshot
     }
 
     func showBrief() {

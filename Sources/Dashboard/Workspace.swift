@@ -187,6 +187,7 @@ import WorkbenchCore
             delivery.now = now
         }
         if page == .board {
+            if board.snapshot.workerExited { board.reload() }
             board.refreshSchedule(ifChanged: true)
             await board.checkPendingReceipts()
         }

@@ -35,7 +35,9 @@ struct BoardCardView: View {
             }
             .scrollBounceBehavior(.basedOnSize).scrollDisabled(!active)
             Hairline()
-            if entry.status == .unread {
+            if let recovery = entry.recovery {
+                recoveryBar(recovery).padding(.top, 14)
+            } else if entry.status == .unread {
                 BoardDispatchBar(state: state, pin: pin, active: active).padding(.vertical, 8)
                 BoardDecisionBar(state: state, pin: pin, active: active)
             } else {
@@ -47,6 +49,33 @@ struct BoardCardView: View {
         .disabled(!active)
         .controlID(active ? "board-card" : "board-side-" + entry.id)
         .animation(nil, value: active)
+    }
+
+    private func recoveryBar(_ item: BoardRecovery) -> some View {
+        let id = item.dispatchID
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(id.isEmpty ? "协作中断，可从原任务继续。" : "协作中断，请先核对 \(item.source.client.name) 是否收到\(item.action)。")
+                .ui(13, .medium, Theme.waiting).fixedSize(horizontal: false, vertical: true)
+            BoardWrap(spacing: 8) {
+                if id.isEmpty {
+                    ActionButton("继续协作", kind: .primary, tint: Theme.ink, height: 30) {
+                        state.resume(pin)
+                    }.controlID(active ? "board-resume" : "")
+                } else {
+                    ActionButton("查看原对话", height: 30) { state.workspace?.delivery.open(item.source) }
+                        .controlID(active ? "board-source" : "")
+                    ActionButton("已送达，继续", height: 30) {
+                        state.resume(pin, check: .init(id, delivered: true))
+                    }.controlID(active ? "board-delivered" : "")
+                    ActionButton("未送达，重发", height: 30) {
+                        state.resume(pin, check: .init(id, delivered: false))
+                    }.controlID(active ? "board-missing" : "")
+                }
+                ActionButton("交付流水线", height: 30) {
+                    state.workspace?.navigate(.pipeline, id: "work:" + pin.linkedTaskID)
+                }.controlID(active ? "board-flow-" + pin.id : "")
+            }.disabled(state.sending)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var heading: some View {
@@ -197,7 +226,10 @@ struct BoardDeliveryLinks: View {
                 Text(entry.deliveryLabel ?? entry.status.label).ui(12.5, .medium, BoardPalette.sage)
                     .frame(height: 30)
             }
-            if !pin.conversationID.isEmpty, let agent = workspace.board.receiver(pin.route) {
+            if entry.recovery != nil {
+                ActionButton("查看协作", height: 30) { workspace.board.openPin(entry.id) }
+                    .controlID(active ? "board-recovery-" + pin.id : "")
+            } else if !pin.conversationID.isEmpty, let agent = workspace.board.receiver(pin.route) {
                 let source = WorkSource(agent.client, pin.conversationID, title: pin.route.conversationTitle)
                 let title = agent.opens(source) ? "打开对话" : "复制会话 ID"
                 ActionButton(title, brand: agent.brand, height: 30) {
