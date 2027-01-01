@@ -27,6 +27,9 @@ struct AccountsView: View {
                         .padding(.leading, -7)
                         .help("通过官方 codex login 登录并保存至本地 0600 保管库")
                         .disabled(state.signingIn || state.working || state.prompting)
+                    if let probe = state.antigravity {
+                        AntigravityReadings(probe: probe)
+                    }
                     if !state.list.relays.isEmpty || state.list.activeRelayID != nil {
                         RelayAccounts(state: state, width: width)
                     }

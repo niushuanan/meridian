@@ -12,6 +12,7 @@ enum AccountIntent {
 
 @Observable @MainActor final class AccountState {
     let store: AccountStore?
+    let antigravity: AntigravityQuota?
     let coordinator: SwitchCoordinator?
     private let login: IsolatedLogin?
     private let reader: QuotaReader?
@@ -74,6 +75,7 @@ enum AccountIntent {
         self.now = now
         self.online = online
         self.store = store
+        antigravity = store.flatMap { AntigravityQuota(profile: $0.codexHome.deletingLastPathComponent()) }
         awaitingList = store != nil
         self.preferences = preferences
         self.coordinator = coordinator ?? store.map(SwitchCoordinator.init)

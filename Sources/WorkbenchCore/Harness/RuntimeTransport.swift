@@ -127,18 +127,27 @@ extension RuntimeProvider {
 }
 
 enum LocalCommand {
-    static func run(_ command: [String], input: Data, profile: URL, directory: URL) async throws -> Data {
+    static func run(_ command: [String], input: Data, profile: URL, directory: URL,
+                    environment: [String: String]? = nil, timeout: Duration? = nil) async throws -> Data {
         guard let name = command.first, let executable = ConfigDetect(profile: profile).executable(name)
         else { throw Problem("找不到已配置的命令，请检查可执行文件路径。") }
         let task = Process(), source = Pipe(), output = Pipe()
         task.executableURL = executable
         task.arguments = Array(command.dropFirst())
         task.currentDirectoryURL = directory
+        task.environment = environment
         task.standardInput = source
         task.standardOutput = output
         task.standardError = FileHandle.nullDevice
         try Task.checkCancellation()
         let status = try task.runTrackingExit()
+        let deadline = timeout.map { duration in
+            Task {
+                try await Task.sleep(for: duration)
+                if task.isRunning { task.terminate() }
+            }
+        }
+        defer { deadline?.cancel() }
         return try await withTaskCancellationHandler {
             let writer = source.fileHandleForWriting
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
