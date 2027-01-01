@@ -85,6 +85,7 @@ private struct SidebarItem: View {
         .controlID("page-\(page.rawValue)")
         .help(page == .agent ? "\(model.agentName) · 双击改名" : page.title)
         .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
+        .tourSpot("nav-" + page.configID)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover($hovered)
     }

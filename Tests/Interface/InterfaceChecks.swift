@@ -22,6 +22,10 @@ import SwiftUI
                 try require(work.lastPathComponent == "work" &&
                             work.deletingLastPathComponent().lastPathComponent.hasPrefix("meridian-checks."),
                             "Only run in the private test directory")
+                if CommandLine.arguments.contains("--onboarding") {
+                    try await OnboardingChecks.run(work)
+                    exit(0)
+                }
                 if CommandLine.arguments.contains("--chrome") {
                     try await testEfficiency(work)
                     try BrandChecks.run(proof: nil)

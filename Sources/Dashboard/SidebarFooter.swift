@@ -48,6 +48,7 @@ struct SidebarFooter: View {
             .contentShape(Rectangle())
         }
         .focusEffectDisabled().controlID("sidebar-settings")
+        .tourSpot("nav-settings")
         .accessibilityAddTraits(isSettingsSelected ? [.isSelected] : [])
         .onHover($settingsHovered)
     }

@@ -4,168 +4,119 @@ import AppKit
 @testable import WorkbenchCore
 
 extension OnboardingChecks {
-    static func checkPlayback(_ tour: TourState, _ window: NSWindow, _ work: URL,
-                              unchanged: () throws -> Void) async throws {
-        guard let demo = tour.showcase, let root = window.contentView?.superview else {
-            throw Problem("演示工作台未挂载")
-        }
-        demo.config.clipboard = .withUniqueName()
-        defer { demo.config.clipboard.releaseGlobally() }
-        try require(demo.sample && demo.config.store == nil && demo.commands.client == nil && demo.delivery.profile == nil &&
-                    demo.board.ledger == nil && demo.agent.dispatcher == nil && demo.agent.router == nil &&
-                    demo.agent.profile == nil, "演示连接了真实派发、账本或配置")
+    static func checkInteractiveFlow(model: Workspace, window: NSWindow, work: URL,
+                                     repo: URL, store: ConfigStore) async throws {
+        guard let root = window.contentView?.superview else { throw Problem("主窗未挂载") }
+        let tour = model.tour
 
         func frame(_ id: String) throws -> CGRect {
-            guard let rect = Capture.frame(window, id) else { throw Problem("演示中未显示 \(id)") }
+            guard let rect = Capture.frame(window, id) else { throw Problem("未显示 \(id)") }
             return rect
         }
         func click(_ id: String) async throws { try await Capture.click(window, id) }
-        func card(_ index: Int) throws -> CGRect {
-            let rect = try frame("tour-callout")
-            let area = root.bounds
-            try require(try frame("tour-shade") == area && rect.width == 560 && abs(area.midX - rect.midX) < 1 &&
-                        abs(area.maxY - rect.maxY - 24) < 1 && area.contains(rect), "遮罩或导览浮窗位置不对 \(rect)")
-            let page = "\(index + 1) / \(tour.stations.count)"
-            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-skip", "tour-next", page] {
-                try require(try rect.contains(frame(id)), "导览内容越界 \(id)")
-            }
-            let title = try frame("tour-title"), text = try frame("tour-body"), next = try frame("tour-next")
-            let counter = try frame(page)
-            try require(try title.height < 28 && title.maxX < counter.minX && title.maxY < text.minY &&
-                        text.height >= 32 && text.height < 50 &&
-                        text.maxY < next.minY && frame("tour-back").maxX < next.minX, "说明被截断或压住按钮 \(text)")
-            let target = tour.stations[index]
-            if target == .agent || target == .pipeline {
-                let mark = try frame(target == .agent ? "tour-mark-×10" : "tour-mark-×100")
-                try require(title.maxX < mark.minX && mark.maxX < counter.minX && abs(mark.midY - title.midY) < 1 &&
-                            mark.maxY < text.minY, "手绘字标与标题、页码或说明重叠 \(mark)")
-            }
-            for id in ["tour-step-0", "tour-pause", "tour-replay", "tour-cursor", "tour-proof", "tour-thumbnail"] {
-                try require(Capture.frame(window, id) == nil, "仍显示旧导览控件 \(id)")
-            }
-            return rect
+        func typeIn(_ id: String, _ text: String) async throws {
+            try await click(id)
+            guard let editor = window.firstResponder as? NSTextView else { throw Problem("未能聚焦输入框 \(id)") }
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            try await Capture.settle(window)
         }
-        func verify(_ index: Int, size: String) async throws {
-            let target = tour.stations[index]
-            try require(tour.phase == .spotlight(index) && tour.target == target && demo.page == target.page &&
-                        demo === tour.showcase, "手动切换与演示页面不一致 \(index)")
-            let dock = try card(index)
-            func exposed(_ id: String) throws {
-                let rect = try frame(id)
-                try require(root.bounds.contains(rect) && !dock.intersects(rect), "导览遮住或截断了 \(id) · \(rect) / \(dock)")
+        func verifyCard(_ index: Int, size: String) async throws {
+            let step = tour.stations[index]
+            try require(tour.phase == .spotlight(index) && tour.currentStep == step && model.page == step.page,
+                        "步骤与真实页面未同步 \(step.rawValue)")
+            let rect = try frame("tour-callout")
+            try require(root.bounds.contains(rect), "直填浮窗越界 \(step.rawValue)-\(size) · \(rect)")
+            let pageLabel = "\(index + 1) / \(tour.stations.count)"
+            for id in ["tour-title", "tour-body", "tour-close", "tour-back", "tour-next", pageLabel] {
+                try require(try rect.contains(frame(id)), "浮窗内控件越界 \(id) · \(step.rawValue)-\(size)")
             }
-            switch target {
-            case .agent:
-                let layout = try Capture.agentLayout(window, idle: true)
-                try exposed("agent-hero")
-                try exposed("agent-idle-card")
-                try require(layout.hero.maxX < layout.route.minX && !demo.agent.routing.presented &&
-                            Capture.frame(window, "agent-send") == nil, "导览未展示精灵和待机双胶囊")
-                try checkShade(root, dock: dock)
-                try await click("agent-hero")
-                try await click("agent-idle-route")
-                try await click("agent-idle-send")
-                try require(demo.agent.stage == .idle && demo.agent.capture == nil && demo.agent.shipment == nil,
-                            "点击穿透到了录音或派发入口")
-            case .token:
-                try require(demo.overviewTab == 0, "账本导览没有切回 Token 统计")
-                try checkLedger(demo.token)
-                try exposed("scrub-bars")
-                try await click("30 天")
-                try require(demo.token.range == 3 && !demo.token.filtersOpen, "点击切换了示范账本")
-            case .efficiency:
-                let report = demo.efficiency.report
-                try require(demo.overviewTab == 1 && !demo.efficiency.refreshing && report?.commits == 1486 &&
-                            report?.completed == 64 && report?.ci.firstPassed == 48 && report?.ci.firstCount == 57,
-                            "开发效能演示数据或切页有误")
-                try exposed("scrub-efficiency")
-                try exposed("efficiency-settings")
-                try await click("Token 统计")
-                try require(demo.overviewTab == 1, "遮罩未拦住总览切页")
-            case .board:
-                let board = demo.board
-                try require(board.briefOpen && board.cards.count == 6 && board.schedule != nil &&
-                            board.cards.contains { $0.pin.severity == .p0 && !$0.pin.metrics.isEmpty }, "每日简报缺少高危发现或指标")
-                try exposed("board-brief-summary")
-                try exposed("board-brief-covers")
-                try await click("board-brief-covers")
-                try require(board.briefOpen && board.tool == nil && board.selection == nil, "导览点穿到审阅看板")
-            case .pipeline:
-                let state = demo.delivery
-                try require(state.workflow == .v8 && state.tab == .factory && state.layout == 0 &&
-                            state.decision?.sources.count == 2 && state.items.contains { $0.state == .working } &&
-                            !state.completedToday.isEmpty && state.inspected == nil, "交付总览缺少接力、待拍板、在办或今日交付任务")
-                let lazyDeadline = ContinuousClock.now + .milliseconds(450)
-                while Capture.frame(window, "stage-work-0") == nil && ContinuousClock.now < lazyDeadline {
-                    try await Capture.settle(window)
-                }
-                for key in ["8 环节", "focus-needs_you", "focus-working", "focus-done", "stage-work-0", "sprite-work-0"] {
-                    try exposed(key)
-                }
-                let first = try frame("column-ok")
-                let last = try frame(size == "wide" ? "column-delivered" : "column-ci")
-                try require(first.minX >= Theme.sidebarWidth && last.maxX <= root.bounds.maxX &&
-                            first.minX - Theme.sidebarWidth <= 12, "交付总览左右截断了任务卡片 \(first) · \(last)")
-                try await click("stage-work-0")
-                try require(state.inspected == nil && state.preview == nil, "点击打开了演示任务或大图")
-            case .settings:
-                try exposed("runtime-antigravity")
-                try exposed("runtime-codex")
-                try exposed("settings-step-1")
-                try exposed("settings-step-2")
-                try exposed("settings-agent-antigravity")
-                try exposed("settings-agent-dsh")
-                if size == "wide" {
-                    try require(try frame("settings-anchor-1").maxX < frame("settings-step-1").minX, "演示目录未放在左侧")
-                } else { try require(Capture.frame(window, "settings-anchor-1") == nil, "窄窗演示仍显示目录") }
-                try await click("settings-header-export")
-                try require(demo.config.clipboard.string(forType: .string) == nil &&
-                            tour.workspace?.config.clipboard.string(forType: .string) == nil, "设置按钮透传到了演示或真实工作台")
-                try require(try dock.contains(frame("完成导览")), "最后一步没有显示完成导览")
+            if size == "standard" {
+                try checkScrimContrast(root, card: rect)
+                try Capture.save(root, work, "tour-\(step.rawValue)-standard")
+            } else {
+                try Capture.save(root, work, "tour-\(step.rawValue)-\(size)")
             }
-            try require(demo.page == target.page && tour.phase == .spotlight(index), "背景点击改变了导览步骤")
-            try unchanged()
-            try Capture.save(root, work, "tour-\(target.rawValue)-\(size)")
         }
 
-        window.setContentSize(Capture.wide)
+        window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-        let first = try card(0)
-        try await verify(0, size: "wide")
-        // Confirm the manual tour stays pinned on station 0 without an auto-advance timer.
-        try await Task.sleep(for: .milliseconds(1500))
-        try require(try tour.phase == .spotlight(0) && demo.agent.stage == .idle && card(0) == first &&
-                    Capture.frame(window, "agent-idle-item-0") != nil, "导览自行轮播或跳幕")
-        try await click("sidebar-settings")
-        try require(demo.page == .agent, "遮罩没有拦住侧栏点击")
-        for index in 1..<tour.stations.count {
-            try await click("tour-next")
-            try await verify(index, size: "wide")
+        // Step 1: Commander — choose AI engine + bind a workspace directory directly in config
+        try await verifyCard(0, size: "standard")
+        try await click("tour-engine-codex")
+        try require(try store.load().runtime.defaultProvider == "codex", "第 1 步选择 AI 引擎未落盘")
+        model.config.save { draft in
+            draft.workspaces.append(.init(id: "ws-demo", path: repo.path, name: "demo-repo"))
         }
+        try await Capture.settle(window)
+        try Capture.save(root, work, "tour-commander-filled")
+
+        // Step 2: Overview — auto-reuses Step 1 folder, edits CI adapter + Git alias
+        try await click("tour-next")
+        try await verifyCard(1, size: "standard")
+        try await click("GitHub")
+        try require(try store.load().workspaces.first?.ciAdapter == .github, "第 2 步 CI 平台未落盘")
+        try await typeIn("tour-git-aliases", "dev, builder")
+        let rightArrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}",
+                                          isARepeat: false, keyCode: 124)!
+        NSApp.sendEvent(rightArrow)
+        try await Capture.settle(window)
+        try require(tour.currentStep == .overview, "输入文字时右箭头误触发了切步")
+        window.makeFirstResponder(nil)
+        try await Capture.settle(window)
+        try require(try store.load().gitAuthorAliases == ["dev", "builder"], "第 2 步 Git 别名未落盘")
+
+        // Step 3: Accounts
+        try await click("tour-next")
+        try await verifyCard(2, size: "standard")
+
+        // Step 4: Monitor — reuses Step 1 repo, fills SSH target and saves to 0600 targets.json
+        try await click("tour-next")
+        try await verifyCard(3, size: "standard")
+        try await typeIn("tour-monitor-name", "测试站")
+        try await typeIn("tour-monitor-host", "10.0.0.8")
+        try await typeIn("tour-monitor-user", "deploy")
+        try await click("tour-monitor-save")
+        let saved = try store.load()
+        let savedConns = try store.monitorConnections(for: saved.monitor.targets)
+        try require(saved.monitor.enabled && saved.monitor.defaultWorkspace == repo.path &&
+                    saved.monitor.targets.first?.name == "测试站" &&
+                    savedConns.values.first?.hosts == ["10.0.0.8"] &&
+                    savedConns.values.first?.user == "deploy",
+                    "第 4 步监控环境与 SSH 凭据未落盘")
+        try Capture.save(root, work, "tour-monitor-filled")
+
+        // Step 5: Pipeline — toggle Agent directly in config
+        try await click("tour-next")
+        try await verifyCard(4, size: "standard")
+        let hadCodex = model.config.value.agent("codex")?.enabled == true
+        try await click("tour-agent-codex")
+        try require((try store.load().agent("codex")?.enabled == true) == !hadCodex, "第 5 步 Agent 开关未落盘")
+
+        // Compact window check across all 5 steps in reverse
         window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
         for index in tour.stations.indices.reversed() {
-            try await verify(index, size: "compact")
+            try await verifyCard(index, size: "compact")
             if index > 0 { try await click("tour-back") }
         }
-        for _ in 1..<tour.stations.count { try await click("tour-next") }
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-        try await click("tour-next")
-        print("PASS Tour · manual navigation, full-window shade, isolated native pages and unobstructed controls at both sizes")
+        for _ in 0..<tour.stations.count { try await click("tour-next") }
+        print("PASS Tour · 5 interactive spotlight steps, real config persistence, typing isolation and compact layout")
     }
 
-    private static func checkShade(_ root: NSView, dock: CGRect) throws {
+    private static func checkScrimContrast(_ root: NSView, card: CGRect) throws {
         let image = try Capture.raster(root)
         func brightness(_ x: CGFloat, _ y: CGFloat) -> Int {
             var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
             image.getPixel(&pixel, atX: Int(x * 2), y: Int(y * 2))
             return pixel[0]
         }
-        let sidebar = brightness(16, 400)
-        let canvas = brightness(root.bounds.maxX - 20, 160)
-        let panel = brightness(dock.midX, dock.minY + 8)
-        try require((155...213).contains(sidebar) && (155...213).contains(canvas) &&
-                    abs(sidebar - canvas) < 16 && panel > 245, "侧栏和画布遮罩或白窗亮度不符 \(sidebar) / \(canvas) / \(panel)")
+        let panel = brightness(card.midX, card.minY + 10)
+        let dimmed = brightness(root.bounds.maxX - 18, root.bounds.maxY - 18)
+        try require(panel > 245 && dimmed < 225, "遮罩或白卡亮度对比异常 \(dimmed) / \(panel)")
     }
 }

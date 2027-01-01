@@ -2,97 +2,182 @@ import AppKit
 import Observation
 import Instrument
 
-enum TourTarget: String, CaseIterable {
-    case agent, token, efficiency, board, pipeline, settings
+enum TourStep: String, CaseIterable, Equatable {
+    case commander, overview, accounts, monitor, pipeline
 
     var page: Page {
         switch self {
-        case .agent: .agent
-        case .token, .efficiency: .token
-        case .board: .board
+        case .commander: .agent
+        case .overview: .token
+        case .accounts: .accounts
+        case .monitor: .board
         case .pipeline: .pipeline
-        case .settings: .settings
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .commander: "Commander"
+        case .overview: "效能总览"
+        case .accounts: "账号台"
+        case .monitor: "监控看板"
+        case .pipeline: "交付流水线"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .commander: "Commander · 开口就派活"
+        case .overview: "效能工程总览 · 账单与提交一屏看清"
+        case .accounts: "Codex 账号台 · 额度与多号接力"
+        case .monitor: "监控看板 · 异常巡检与拍板派修"
+        case .pipeline: "交付流水线 · 接通 Agent 自动打卡"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .commander: "按快捷键或点击精灵说出需求，自动路由到对应项目与对话窗口。"
+        case .overview: "Token 账单自动汇总，上一步选好的代码目录已自动点亮本机提交统计。"
+        case .accounts: "统一查看 5 小时与 7 天剩余额度，额度见底时可平滑切换备用号。"
+        case .monitor: "定时巡检各环境日志并定位根因，你只需审阅简报并一键派修。"
+        case .pipeline: "多个 AI 干活自动按阶段打卡，过程清晰透明，你只需在关键节点拍板。"
+        }
+    }
+
+    var skipLabel: String {
+        switch self {
+        case .accounts: "不用 Codex，跳过"
+        case .monitor: "暂无服务器，先跳过"
+        default: "先跳过"
         }
     }
 }
 
 @MainActor @Observable final class TourState {
-    enum Phase: Equatable { case inactive, welcome, spotlight(Int), finale }
+    enum Phase: Equatable { case inactive, welcome, concept, spotlight(Int) }
     private(set) var phase = Phase.inactive
-    private(set) var showcase: Workspace?
     @ObservationIgnored weak var workspace: Workspace?
+    private var savedCollapsed: Bool?
+    private var savedPage: Page?
+    private var savedOverviewTab = 0
 
     var active: Bool { phase != .inactive }
-    var stations: [TourTarget] {
-        let pages = (showcase ?? workspace)?.visiblePrimaryPages ?? []
-        return TourTarget.allCases.filter { $0 == .settings || pages.contains($0.page) }
+
+    var stations: [TourStep] {
+        let pages = workspace?.visiblePrimaryPages ?? Page.primaryCases
+        let visible = TourStep.allCases.filter { pages.contains($0.page) }
+        return visible.isEmpty ? [.pipeline] : visible
     }
 
-    var target: TourTarget? {
+    var currentStep: TourStep? {
         guard case .spotlight(let index) = phase else { return nil }
-        return stations[index]
+        let list = stations
+        guard list.indices.contains(index) else { return nil }
+        return list[index]
     }
 
     func replay() {
-        finishDemo()
-        phase = .welcome
-    }
-
-    private func visit(_ index: Int) {
         guard let workspace else { return }
-        let demo = showcase ?? Workspace.tourPreview(for: workspace.config.value)
-        let target = stations[index]
-        if target == .efficiency, demo.efficiency.report == nil { TourEfficiency.install(in: demo) }
-        demo.overviewTab = target == .efficiency ? 1 : 0
-        demo.activatePage(target.page)
-        showcase = demo
-        phase = .spotlight(index)
+        if !active {
+            savedCollapsed = workspace.sidebarCollapsed
+            savedPage = workspace.page
+            savedOverviewTab = workspace.overviewTab
+        }
+        phase = .welcome
+        if workspace.config.health == nil, workspace.config.store != nil {
+            Task { await workspace.config.detect() }
+        }
     }
 
     func next() {
         switch phase {
         case .inactive: break
-        case .welcome: visit(0)
+        case .welcome: phase = .concept
+        case .concept: visit(0)
         case .spotlight(let index):
             if index + 1 < stations.count { visit(index + 1) }
-            else { finishDemo(); phase = .finale }
-        case .finale: dismiss()
+            else { complete() }
         }
     }
 
     func back() {
         switch phase {
         case .inactive, .welcome: break
+        case .concept: phase = .welcome
         case .spotlight(let index):
-            if index == 0 { replay() } else { visit(index - 1) }
-        case .finale: visit(stations.count - 1)
+            if index == 0 {
+                restoreSavedView()
+                phase = .concept
+            } else {
+                visit(index - 1)
+            }
         }
     }
 
-    private func finishDemo() {
-        showcase?.stop()
-        showcase = nil
+    private func visit(_ index: Int) {
+        guard let workspace else { return }
+        let list = stations
+        let clamped = min(max(0, index), list.count - 1)
+        let step = list[clamped]
+        if workspace.sidebarCollapsed { workspace.sidebarCollapsed = false }
+        if step == .overview {
+            workspace.overviewTab = workspace.config.value.workspaces.contains(where: \.enabled) ? 1 : 0
+        }
+        workspace.activatePage(step.page)
+        phase = .spotlight(clamped)
+    }
+
+    func complete() {
+        finish(permanent: true, restorePage: false)
     }
 
     func dismiss(permanent: Bool = true) {
+        finish(permanent: permanent, restorePage: true)
+    }
+
+    private func finish(permanent: Bool, restorePage: Bool) {
         guard active, let workspace else { return }
-        finishDemo()
         phase = .inactive
+        if let collapsed = savedCollapsed { workspace.sidebarCollapsed = collapsed }
+        if restorePage, let origin = savedPage {
+            workspace.overviewTab = savedOverviewTab
+            workspace.activatePage(origin)
+        }
+        savedCollapsed = nil
+        savedPage = nil
         if permanent && !workspace.config.value.onboardingDismissed {
             workspace.config.save { $0.onboardingDismissed = true }
         }
         workspace.restoreAfterTour()
     }
 
+    private func restoreSavedView() {
+        guard let workspace, let origin = savedPage else { return }
+        workspace.overviewTab = savedOverviewTab
+        workspace.activatePage(origin)
+    }
+
     func shortcut(_ event: NSEvent) -> Bool {
+        let typing = event.window?.firstResponder is NSTextView || event.window?.firstResponder is NSTextField
         if event.modifierFlags.contains(.command) {
-            return !["w", "q"].contains(event.charactersIgnoringModifiers)
+            let key = event.charactersIgnoringModifiers ?? ""
+            if ["w", "q"].contains(key) { return false }
+            if typing && ["a", "c", "v", "x", "z"].contains(key) { return false }
+            return true
+        }
+        if typing {
+            if event.keyCode == 53, (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
+                event.window?.makeFirstResponder(nil)
+                return true
+            }
+            return false
         }
         switch event.keyCode {
         case 53: dismiss()
         case 123: back()
         case 36, 76, 124: next()
-        default: break
+        default: return true
         }
         return true
     }

@@ -142,10 +142,10 @@ import WorkbenchCore
         let pipeline = shown && page == .pipeline
         if delivery.visible != pipeline { delivery.visible = pipeline }
         board.setVisible(shown && page == .board && !tourActive)
-        config.setActive(shown && page == .settings && !tourActive)
+        config.setActive(shown && (page == .settings || tourActive))
         guard running else { return }
-        token.setVisible(shown && page == .token && overviewTab == 0 && !tourActive)
-        efficiency.setVisible(shown && page == .token && overviewTab == 1 && !tourActive, in: self)
+        token.setVisible(shown && page == .token && overviewTab == 0)
+        efficiency.setVisible(shown && page == .token && overviewTab == 1, in: self)
         if !shown { efficiency.cancel() }
         memory.active = shown && page == .memory
         if memory.active {
