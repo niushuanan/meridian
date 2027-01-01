@@ -205,7 +205,7 @@ meridian efficiency sync --json
 
 - `meridian status --json` 查看概况，`meridian token summary --range 7d --json` 看近 7 天，`meridian token models --range 30d --top 5 --json` 看排行。`meridian memory --top 8 --json` 查看占用最高的应用。
 - Token 数据仍在 `BigBrother` 根目录。`history.bin`、`usage.log`、`index.bin` 分别承担锁定历史、追加用量和索引。日界线按上海时间，用量含缓存读写，推理已经计入输出。
-- ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
+- ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。命令行单独运行且没有交互终端时，遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
 - 在 Commander 的「路由范围」里添加本机目录，按接收任务的工具分别启停目录、编辑项目备注和别名。打开浮层时精灵保持居中，点外部或按 Esc 关闭。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
 - 常驻进程每 5 分钟通知工作台检查更新。工作台未运行时调用 `meridian router sync`，完成后退出。只将新增的明确问答交给 Gemini Helium（xhigh）整理。每条摘要保留初始目标、里程碑、当前进展和关键词，展示文本最多 200 字。`Router/map.sqlite` 存放摘要、读取进度、全文索引和确认后的改选计数。
 - 工作台按工具配置隔离 ACP 进程。命令栏、只读路由各自独立，转写和摘要共用无工具进程，各自空闲 5 分钟后退出。Antigravity 运行时可在命令栏按回车追加指令。停止本轮后，等基座确认取消即可在原会话继续。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
@@ -213,6 +213,14 @@ meridian efficiency sync --json
 - 图片与文件保存在数据目录的 `Router/attachments` 下，按 7 天和 100 MB 清理。图片通过桌面桥或 Relay 的原生附件参数发送，追发和排队由客户端按支持能力附本地路径。
 - Codex 候选只包含桌面线程。Relay 确认接管或排队后才写入任务卡，排队时会单独标明。明确拒收可以重试。Antigravity 回执尚未到达时只查原请求。投递结果未知时会保留草稿和已有标识，请到目标客户端核对，回车不会重复新建或追发。
 - 构建及打卡无需第三方 Swift 包。首次提问前请安装并登录 Antigravity CLI。账号切换完全由外部 Antigravity 读取页面策略并按 Skill 渐进式披露手册自主操控，不依赖硬编码恢复脚本。
+
+### 权限审批和手机连接
+
+- 在「交付流水线 → 时间线」顶部或 ⌘K 查看工具权限请求。切页、收起命令栏和关闭窗口都会保留正在等待的会话。想结束命令栏的本轮任务，请点「停止」。长命令保留首尾，点「查看完整内容」可核对原文，隐藏字符会标出码位。
+- 批准或拒绝后，原卡先显示「等待进程确认」。收到执行端回执后才显示裁决结果，工具运行是否成功还要看任务进展。「等你拍板」里的业务问题单独处理，标记收工不会批准工具权限。
+- 独立协作宿主通过本机账本把真实的 ACP 和 Codex 长连接请求交给工作台。裁决只送回提出请求的会话和轮次。宿主退出后，恢复协作不会重放旧授权。
+- 手机审批默认关闭。在时间线的「手机审批」里开启后，服务只监听本机回环地址。要在手机上使用，请自行将 Tailscale Serve 的 HTTPS 根路径转发到面板显示的本机地址。Meridian 只读取 Tailscale 状态，不修改网络配置。
+- 在同一 Tailscale 网络内用手机打开已配置的地址，输入 5 分钟内有效的一次性配对码。核对两端的设备编号，在 Mac 点「允许该设备」。手机可查看活跃任务摘要，并对待审批工具请求作出一次裁决。可在 Mac 单独撤销设备。关闭服务或退出 Meridian 会清除全部配对。
 
 ### 账号、额度和预约
 
@@ -267,5 +275,5 @@ zsh -f Tests/run.zsh
 - `build.zsh` 优先使用非空的 `MERIDIAN_SIGN_IDENTITY`，其次用钥匙串里的 `Meridian Local Signing`，都没有时回退到 ad-hoc。沿用同一证书有助于跨版本保留 macOS 授权。首次切换证书或用 ad-hoc 覆盖安装后，可能需要重新授权辅助功能。构建不做 Developer ID 公证。
 - 本机 APFS 不区分大小写，`Meridian` 和 `meridian` 在同一目录会互相覆盖。打包时先放置宿主，再检查小写路径是否已存在。若重名，CLI 单独签名并放入 `Contents/Helpers/meridian`。从指定小写路径或软链执行时，宿主在创建 NSApplication 前通过 `execv` 原地转入 CLI。从大写路径启动则进入图形应用。区分大小写的卷可以把两个文件都放在 MacOS 下。测试统一在单个 `.build/checks`（或 `--fast` 的 `.build/fast`）中编译 `--target Resident` 与 `--product meridian`，不生成大写 `Meridian` 产物以规避大小写冲突并省去共享模块重复编译。
 - `Packaging/build.zsh` 用 `sips` 和 `iconutil` 生成五组 1×、2× 图层。128、256、512 px 的 JPEG 2000 候选图使用质量参数 99。仅 1024 px 层用 45，保留原图与其余九个图层。`Packaging/Icon.swift` 逐槽比较字节数，只有 JP2 加上 8 字节头仍小于原槽时才替换，否则保留原 PNG。AppKit 再读回 ICNS，核验十个槽位、透明边缘和中心，输出 1024 px 预览。
-- 默认测试与实拍在独立临时目录中运行，系统沙箱禁止访问真实的 Codex 目录、cc-switch 数据和账号保管库，禁止出站连接。设置 `MERIDIAN_DSH_DIR` 后，打包时的 CLI 探测和测试沙箱都会禁止读写该目录，测试还会核验读取、写入和删除权限。未设置时跳过 DSH 源码隔离检查。用 `--factory` 单独检查签名 CLI、分布式通知与菜单字段。`--capture` 通过签名包生成 [2× 实拍图](dist/QA/)，只拍摄隔离样本。客户端打开使用替身，避免真实跳转和改动剪贴板。
+- 默认测试与实拍在独立临时目录中运行，系统沙箱禁止访问真实的 Codex 目录、cc-switch 数据和账号保管库，禁止出站连接。仅手机审批的隔离用例可访问本轮随机分配的回环端口，网络状态由本地替身提供。设置 `MERIDIAN_DSH_DIR` 后，打包时的 CLI 探测和测试沙箱都会禁止读写该目录，测试还会核验读取、写入和删除权限。未设置时跳过 DSH 源码隔离检查。用 `--factory` 单独检查签名 CLI、分布式通知与菜单字段。`--capture` 通过签名包生成 [2× 实拍图](dist/QA/)，只拍摄隔离样本。客户端打开使用替身，避免真实跳转和改动剪贴板。
 - 显式传入 `--ledger` 才核对本机账本和 DSH 环回用量。`--digest` 核对各时间窗的打卡条数。`--brand-proof` 生成 20 个品牌的矢量标对照。`zsh -f Tests/live-harness.zsh --bootstrap-only` 读取本机已登录的模型列表。`zsh -f Tests/live-harness.zsh --router-only` 用虚构项目验证真实双路返回，后接一段 16 kHz PCM WAV 文件还可验证纯语音输入。无参数时验证命令栏与会话生命周期，空闲测试缩短为 2 秒。传入 `--lifecycle-only` 可实测默认的 5 分钟空闲退出。`zsh -f Tests/run.zsh --chrome` 可在临时目录生成 Commander 主窗和悬浮窗的 2× PNG。

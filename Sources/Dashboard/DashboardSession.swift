@@ -81,7 +81,7 @@ import WorkbenchCore
             return
         }
         let held = withObservationTracking {
-            model.commands.busy
+            model.phone.enabled || model.commands.busy
         } onChange: { [weak self, weak model] in
             Task { @MainActor in
                 if let model { self?.finishWhenIdle(model) }

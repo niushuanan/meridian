@@ -41,6 +41,7 @@ private struct AttentionQueue: View {
     let compact: Bool
     @Environment(Workspace.self) private var model
     @State private var expanded = false
+    @State private var showPhone = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -52,10 +53,16 @@ private struct AttentionQueue: View {
                 HStack {
                     FactoryHeading(title: "注意力队列 · AI 主动播报")
                     Spacer()
+                    let pending = model.phone.devices.contains { !$0.allowed }
+                    ActionButton(pending ? "确认设备" : "手机审批", icon: "iphone",
+                                 tint: model.phone.enabled ? Theme.merged : nil, height: 24) {
+                        showPhone.toggle()
+                    }.controlID("approval-phone")
                     if state.filter != nil {
                         ActionButton("取消筛选") { state.filter = nil }
                     }
                 }.frame(height: 24).padding(.bottom, 16)
+                if showPhone { PhoneApprovalPanel(server: model.phone).padding(.bottom, 15) }
                 if (state.filter == nil || state.filter == .needsYou) &&
                     (!approvals.isEmpty || !model.approvals.issue.isEmpty) {
                     ApprovalList(center: model.approvals, entries: approvals).padding(.bottom, 15)

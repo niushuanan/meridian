@@ -26,6 +26,11 @@ import SwiftUI
                     try await OnboardingChecks.run(work)
                     exit(0)
                 }
+                if CommandLine.arguments.contains("--phone") {
+                    try await testPhoneApproval(work)
+                    try Capture.flush()
+                    exit(0)
+                }
                 if CommandLine.arguments.contains("--chrome") {
                     try await testApprovalCards(work)
                     try await testAntigravityReadings(work)

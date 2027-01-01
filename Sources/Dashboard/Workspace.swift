@@ -21,6 +21,7 @@ import WorkbenchCore
     let delivery: DeliveryState
     let memory: MemoryState
     let approvals: ApprovalCenter
+    let phone: RemoteApprovalServer
     let commands: CommandState
     let agent: AgentState
     private(set) var page = Page.token
@@ -65,6 +66,7 @@ import WorkbenchCore
         }
         accounts = AccountState(store: store, online: codex?.appending(path: "auth.json"), now: now, preferences: preferences)
         approvals = ApprovalCenter(profile: profile, root: root)
+        phone = RemoteApprovalServer(approvals, profile: root == nil ? nil : profile)
         commands = CommandState(center: approvals)
         agent = AgentState(profile: profile, root: root, client: commands.client, preferences: self.preferences)
         board = BoardState(root: root, profile: profile, now: now)
@@ -205,6 +207,7 @@ import WorkbenchCore
     func stop() {
         running = false
         config.stop()
+        phone.stop()
         approvals.stop()
         clock?.cancel()
         accountRead?.cancel()
