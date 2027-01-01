@@ -39,7 +39,7 @@ struct HandoffDelivery: Sendable {
     func omitted(_ id: String) throws -> String? { try watermark().progress.omitted[id] }
 
     // Never hold the SQLite writer while opening another provider's transcript or awaiting its reply.
-    func prepare(for adapter: AgentProfile.Adapter, tokens: Int = 16_000) throws -> HandoffContext {
+    func prepare(for adapter: AgentProfile.Adapter, tokens: Int = 16_000, suppliedResult: String = "") throws -> HandoffContext {
         var mark = try watermark()
         guard !mark.pending, !target.conversation.isEmpty else { throw Uncertain() }
         let events = try ledger.history(for: task)
@@ -50,6 +50,8 @@ struct HandoffDelivery: Sendable {
         for event in events {
             let source = event.source
             if source.client == target.client && source.conversation == target.conversation { continue }
+            // A step already carries its predecessor's structured result, including any rejection reason.
+            if event.executionID == suppliedResult, event.outcome == .done || event.outcome == .rejected { continue }
             if event.id > mark.sequence {
                 let id = "e\(event.id)"
                 let kind: HandoffContext.Kind = !event.ask.isEmpty || event.outcome == .rejected ? .comment :

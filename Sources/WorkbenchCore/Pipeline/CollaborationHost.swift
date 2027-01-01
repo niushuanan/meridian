@@ -112,6 +112,7 @@ import Instrument
         let listener: HarnessBridge.Listener = { [weak self, id = run.id, access = run.privilegeCap] event in
             self?.observe(event, id: id, access: access)
         }
+        var opening = false
         let session: ManagedSession
         if let current = sessions[run.id] { session = current }
         else {
@@ -121,19 +122,21 @@ import Instrument
             session = ManagedSession(runtime, install: install)
             sessions[run.id] = session
             if !run.sessionID.isEmpty, try runner.handoff(run).needsNewSession { run.sessionID = "" }
+            opening = run.sessionID.isEmpty
             run.sessionID = try await session.open(run, receive: listener)
         }
         run = try runner.bind(run.id, session: run.sessionID)
         var handoff: HandoffDelivery?
         var text = job.payload
         if job.operation == .start, !run.stepID.isEmpty,
-           try runner.ledger.inspect({ db in
-               try db.plan(run.parentID)?.loop.steps.first { $0.id == run.stepID }?.freshSession
-           }) == false {
-            let delivery = runner.handoff(run)
-            let history = try delivery.prepare(for: agent.adapter)
-            if !history.text.isEmpty { text = history.text + "\n\n" + text }
-            handoff = delivery
+           let plan = try runner.ledger.inspect({ try $0.plan(run.parentID) }) ?? nil {
+            if opening { text = plan.brief + "\n" + text }
+            if plan.loop.steps.first(where: { $0.id == run.stepID })?.freshSession == false {
+                let delivery = runner.handoff(run)
+                let history = try delivery.prepare(for: agent.adapter, suppliedResult: run.requestKey)
+                if !history.text.isEmpty { text = history.text + "\n\n" + text }
+                handoff = delivery
+            }
         }
         evidence[run.id] = HandoffEvidence()
         sending()

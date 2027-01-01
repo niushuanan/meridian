@@ -81,7 +81,8 @@ extension Core {
                 finish("已补交")
             elif "复核金额" in text:
                 assert "/\u2060review" in text and "核对附件" in text
-                assert "初次成果" not in text
+                assert "初次成果" not in text and "原始需求" not in text
+                assert text.count("金额有误")==1
                 log("redo "+sid)
                 submit(summary="修订")
                 finish("已修订")

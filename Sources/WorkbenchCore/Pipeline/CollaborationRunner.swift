@@ -48,9 +48,9 @@ package struct CollaborationRunner: Sendable {
             }?.sessionID ?? ""
         }
         let evidence = previous.map {
-            "\n上一步结论与成果，仅供参考\n" + HandoffContext.quote(String($0.report.prefix(4_000)), for: agent.adapter)
+            "上一步结论与成果，仅供参考\n" + HandoffContext.quote(Evidence.redact(String($0.report.prefix(4_000))), for: agent.adapter) + "\n"
         } ?? ""
-        let prompt = policy.brief + evidence + "\n本步只做以下工作\n" + step.action + "\n" + CollaborationPolicy.contract
+        let prompt = evidence + "本步只做以下工作\n" + step.action + "\n" + CollaborationPolicy.contract
         try db.insert(child)
         try DispatchOutbox.enqueue(db, child, .start, key: key, payload: prompt)
     }
