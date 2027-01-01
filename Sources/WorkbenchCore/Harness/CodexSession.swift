@@ -104,7 +104,8 @@ actor CodexSession {
     }
 
     @discardableResult
-    func steer(_ id: String, _ text: String, message: String = UUID().uuidString, images: [String] = []) async throws -> Steering {
+    func steer(_ id: String, _ text: String, message: String = UUID().uuidString, images: [String] = [],
+               beforeNextTurn: @Sendable () throws -> Void = {}) async throws -> Steering {
         if let turn = pendingRootTurns[id], !turn.id.isEmpty, !turn.cancelled {
             var params = input(id, text, message: message, images: images)
             params["expectedTurnId"] = turn.id
@@ -116,6 +117,8 @@ actor CodexSession {
             }
         }
         while let turn = pendingRootTurns[id] { await withCheckedContinuation { turn.followers.append($0) } }
+        try Task.checkCancellation()
+        try beforeNextTurn()
         try await prompt(id, text, message: message, images: images)
         return .queueAfterActive
     }

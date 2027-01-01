@@ -99,6 +99,14 @@ package struct CollaborationRunner: Sendable {
         }
     }
 
+    // Only a new turn supersedes the previous submission. The claimed steer holds back advance.
+    func beginFollowUp(_ job: DispatchOutbox.Job) throws {
+        try ledger.orchestrate { db in
+            guard try db.execution(job.executionID).status == .running else { throw Problem("原执行已经结束。") }
+            try db.execute("DELETE FROM execution_results WHERE execution_id=?", [job.executionID])
+        }
+    }
+
     func turnEnded(_ job: DispatchOutbox.Job, handoff: HandoffDelivery? = nil, receipt: String = "") throws {
         try ledger.orchestrate { db in
             try handoff?.confirm(db)
@@ -131,10 +139,14 @@ package struct CollaborationRunner: Sendable {
                 return
             }
             guard let result = try db.result(run.id) else {
-                let corrected = try db.rows("SELECT 1 FROM dispatches WHERE execution_id=? AND operation='correction'",
-                                            [run.id]) { $0.number(0) }
+                let round = try db.rows("""
+                    SELECT id FROM dispatches WHERE execution_id=? AND operation='steer' AND receipt='queue_after_active'
+                    ORDER BY rowid DESC LIMIT 1
+                    """, [run.id]) { $0.text(0) }.first ?? run.id
+                let corrected = try db.rows("SELECT 1 FROM dispatches WHERE execution_id=? AND operation='correction' AND request_key=?",
+                                            [run.id, round]) { $0.number(0) }
                 if corrected.isEmpty {
-                    try DispatchOutbox.enqueue(db, run, .correction, key: run.id, payload: CollaborationPolicy.correction)
+                    try DispatchOutbox.enqueue(db, run, .correction, key: round, payload: CollaborationPolicy.correction)
                 } else {
                     try settle(db, run, .init(verdict: .needsHuman, summary: "补交后仍未收到有效结论，请核对本次工作。"))
                 }

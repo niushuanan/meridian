@@ -128,12 +128,18 @@ extension Core {
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
             if "等待引导" in text:
+                if "晚到" in text: submit(summary="追加前的结论")
                 log("steer-"+text.splitlines()[0]+" "+sid)
                 answer(turn=dict(id=turn))
             elif "补充晚到" in text:
                 assert p["clientUserMessageId"]==message and p["input"]==extra
-                submit(summary="晚到消息已处理")
+                if "补交" not in text:
+                    submit(summary="晚到消息已处理")
+                    submit(summary="晚到消息已处理")
                 finish("下一轮补充")
+            elif "不要重做" in text:
+                submit(summary="晚到补交消息已处理")
+                finish("已按补充要求提交")
             elif "同端接力" in text:
                 (root/"writer").touch()
                 holds_lock=True

@@ -52,7 +52,7 @@ extension Core {
         let dispatcher = RouterDispatcher(profile: profile, root: ledger.directory.deletingLastPathComponent())
         let preview = RouterAttachment(url: profile.appending(path: "proof.png"), name: "proof.png", mimeType: "image/png", bytes: 1)
         try Data([1]).write(to: preview.url)
-        for (key, label) in [("now", "当轮"), ("late", "晚到")] {
+        for (key, label) in [("now", "当轮"), ("late", "晚到"), ("resubmit", "晚到补交")] {
             let task = try launch(key, step: Self.collab.steps[1], brief: "等待引导" + label)
             let host = CollaborationHost(runner, cli: cli)
             let processing = Task { try await host.run(scope: task.scope) }
@@ -68,6 +68,11 @@ extension Core {
             equal(receipt.mode, "collaboration")
             try await processing.value
             equal(try ledger.history(for: key).last?.note, label + "消息已处理")
+            equal(try ledger.inspect { try $0.result(latest.executionID!)?.summary } ?? nil, label + "消息已处理")
+            equal(try ledger.inspect { db in
+                try db.rows("SELECT count(*) FROM dispatches WHERE execution_id=? AND operation='correction'",
+                            [latest.executionID!]) { $0.number(0) }
+            }, [key == "resubmit" ? 1 : 0])
             equal(try ledger.inspect { db in
                 try db.rows("SELECT receipt FROM dispatches WHERE execution_id=? AND operation='steer' AND state='confirmed'",
                             [latest.executionID!]) { $0.text(0) }
@@ -75,7 +80,7 @@ extension Core {
             let next = HandoffDelivery(ledger: ledger, profile: profile, task: key, target: .init(.antigravity, "other"))
             equal(try next.prepare(for: .antigravity).text.contains("补充" + label), true)
         }
-        print("PASS Managed steer · router targets the live writer, same message and image on fallback, next provider sees the instruction")
+        print("PASS Managed steer · live writer, original image on fallback, new result or correction, duplicate submission, handoff")
 
         let root = try launch("stop", step: Self.collab.steps[1], brief: "等待中断")
         let host = CollaborationHost(runner, cli: cli)

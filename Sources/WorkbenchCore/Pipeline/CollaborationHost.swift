@@ -86,7 +86,9 @@ import Instrument
                 guard case .codex(let client) = sessions[run.id] else { throw Problem("原 Codex 会话已断开，请核对进度。") }
                 let input = try JSONDecoder().decode(CodexSession.Direction.self, from: Data(job.payload.utf8))
                 sent = true
-                let route = try await client.steer(run.sessionID, input.text, message: job.id, images: input.images)
+                let route = try await client.steer(run.sessionID, input.text, message: job.id, images: input.images) { [runner] in
+                    try runner.beginFollowUp(job)
+                }
                 try runner.ledger.orchestrate { db in
                     try DispatchOutbox.finish(db, job, receipt: route.rawValue)
                     try db.record(run.update(route == .applied ? "Codex 已收到追加指令。" : "Codex 已在下一轮处理追加指令。"))
