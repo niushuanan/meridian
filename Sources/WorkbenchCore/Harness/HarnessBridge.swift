@@ -2,7 +2,7 @@ import Foundation
 import Instrument
 
 package actor HarnessBridge {
-    package typealias Listener = @MainActor @Sendable (HarnessEvent) -> Void
+    package typealias Listener = @MainActor @Sendable (ProviderEvent) -> Void
     package typealias Purpose = RuntimePurpose
     private let installation: HarnessInstallation
     private let idleDelay: Duration
@@ -46,19 +46,21 @@ package actor HarnessBridge {
         return value
     }
 
-    private func acp(_ provider: RuntimeProvider) async -> ACPDriver {
-        if let existing = drivers[provider.id] {
+    private func acp(_ provider: RuntimeProvider, purpose: Purpose) async -> ACPDriver {
+        let profile = MCPProfile(purpose)
+        let key = profile.rawValue + ":" + provider.id
+        if let existing = drivers[key] {
             if existing.provider == provider { return existing }
             await existing.shutdown()
         }
-        let driver = ACPDriver(installation, provider: provider, idleDelay: idleDelay)
-        drivers[provider.id] = driver
+        let driver = ACPDriver(installation, provider: provider, profile: profile, idleDelay: idleDelay)
+        drivers[key] = driver
         return driver
     }
 
     package func list() async throws -> [String] {
         let value = try provider(.interactive)
-        if value.driver == .acp { return try await acp(value).list() }
+        if value.driver == .acp { return try await acp(value, purpose: .interactive).list() }
         return sessions.keys.filter { sessions[$0]?.provider == value }
     }
 
@@ -72,10 +74,13 @@ package actor HarnessBridge {
                       instruction: String = "") async throws -> HarnessSession {
         let value = try provider(purpose)
         if value.driver == .acp {
-            let driver = await acp(value)
-            var session = try await driver.open(resuming: id, purpose: purpose, instruction: instruction)
+            let driver = await acp(value, purpose: purpose)
+            let previous = id.flatMap { sessions[$0] }
+            let key = previous?.driver === driver ? previous?.remoteID : id
+            var session = try await driver.open(resuming: key, purpose: purpose, instruction: instruction)
             let remote = session.id
-            if let previous = sessions[remote], previous.driver !== driver { session.id = UUID().uuidString }
+            if let id, previous?.driver === driver { session.id = id }
+            else if let previous = sessions[remote], previous.driver !== driver { session.id = UUID().uuidString }
             sessions[session.id] = Session(provider: value, purpose: purpose, driver: driver, remoteID: remote)
             return session
         }
@@ -121,7 +126,12 @@ package actor HarnessBridge {
             throw Problem("会话已关闭或基座已变更，请重新打开会话。")
         }
         if let driver = entry.driver {
-            return try await driver.prompt(entry.remoteID, text, access: access, audio: audio, timeout: timeout, receive: receive)
+            return try await driver.prompt(entry.remoteID, text, access: access, audio: audio, timeout: timeout) { event in
+                if case .configuration(var session) = event {
+                    session.id = id
+                    receive(.configuration(session))
+                } else { receive(event) }
+            }
         }
         guard audio == nil else { throw Problem("这个基座只接受文字，请改用文字输入或支持语音的基座。") }
         guard entry.request == nil else { throw Problem("此会话正在执行任务。") }
@@ -144,12 +154,19 @@ package actor HarnessBridge {
         return reply
     }
 
+    package func steer(_ id: String, _ text: String) async throws {
+        guard let entry = sessions[id], let driver = entry.driver, try provider(entry.purpose) == entry.provider else {
+            throw Problem("当前基座不支持运行中追加指令。")
+        }
+        try await driver.steer(entry.remoteID, text)
+    }
+
     package func answer(_ id: String, call key: String, _ decision: Approval) async {
         if let entry = sessions[id] { await entry.driver?.answer(entry.remoteID, call: key, decision) }
     }
 
     package func cancel(_ id: String) async {
-        guard let entry = sessions.removeValue(forKey: id) else { return }
+        guard let entry = sessions[id] else { return }
         entry.request?.cancel()
         await entry.driver?.cancel(entry.remoteID)
     }

@@ -1,5 +1,6 @@
 import Foundation
 import Instrument
+import Synchronization
 
 extension Process {
     // Register before launch so even an immediate exit is buffered until the caller has drained stdout.
@@ -34,6 +35,11 @@ struct HarnessInstallation: Sendable {
 
 final class HarnessProcess: Sendable {
     let task = Process()
+    private let errors = Mutex(Data())
+    var diagnostic: String {
+        let text = errors.withLock { String(decoding: $0, as: UTF8.self) }
+        return String(Evidence.redact(text).trimmingCharacters(in: .whitespacesAndNewlines).suffix(400))
+    }
     private let input = Pipe()
     let frames: AsyncStream<Data>
     let exitStatus: AsyncStream<Int32>
@@ -44,7 +50,7 @@ final class HarnessProcess: Sendable {
             throw Problem("未找到 \(provider.name) 的启动命令，请检查基座配置。")
         }
         try FileManager.default.createDirectory(at: install.workspace, withIntermediateDirectories: true)
-        let output = Pipe()
+        let output = Pipe(), stderr = Pipe()
         let (frames, stream) = AsyncStream.makeStream(of: Data.self)
         self.frames = frames
         task.executableURL = launcher
@@ -55,10 +61,22 @@ final class HarnessProcess: Sendable {
         task.environment = env
         task.standardInput = input
         task.standardOutput = output
-        task.standardError = FileHandle.nullDevice
+        task.standardError = stderr
         exitStatus = try task.runTrackingExit()
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        DispatchQueue.global(qos: .utility).async {
+        let drains = DispatchGroup()
+        let queue = DispatchQueue.global(qos: .utility)
+        queue.async(group: drains) { [self] in
+            while true {
+                let bytes = stderr.fileHandleForReading.availableData
+                if bytes.isEmpty { return }
+                errors.withLock { tail in
+                    tail.append(bytes)
+                    if tail.count > 8192 { tail.removeFirst(tail.count - 8192) }
+                }
+            }
+        }
+        queue.async(group: drains) {
             let pipe = output.fileHandleForReading
             var buffer = Data()
             while true {
@@ -70,8 +88,9 @@ final class HarnessProcess: Sendable {
                     buffer.removeSubrange(...index)
                 }
             }
-            stream.finish()
+            if !buffer.isEmpty { stream.yield(buffer) }
         }
+        drains.notify(queue: queue) { stream.finish() }
     }
 
     func send(_ frame: [String: Any]) throws {

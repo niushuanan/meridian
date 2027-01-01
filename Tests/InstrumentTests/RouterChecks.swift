@@ -6,6 +6,7 @@ import Foundation
 extension Core {
     @MainActor func testRouter() async throws {
         testWake()
+        testWakeRecovery()
         let root = Self.scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let stub = try AgentFixture.install(at: root)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -34,6 +35,7 @@ extension Core {
         equal(checked, "checked")
         await bridge.close(lookup.id)
         try await testCancellation(bridge)
+        try await testACPOptionsAndSteering(bridge)
         let recent = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p", conversationId: "c1")
         let target = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p", conversationId: "c2")
         let fresh = RouterCandidate(client: .antigravity, folderPath: "/sample", projectId: "p")
@@ -54,22 +56,23 @@ extension Core {
         let invalid = await router.route("invalid", snapshot: snapshot)
         equal(invalid.candidates, snapshot.fallback(for: "invalid"))
         try await testPresets(root, router, snapshot, clip)
+        try await testSpeechGuard(router, root, clip)
         let short = QuickRouter(bridge: bridge, timeout: .milliseconds(120))
         let delayed = await short.route("timeout", snapshot: snapshot)
         equal(delayed.candidates, snapshot.fallback(for: "timeout"))
         equal(await short.polish("timeout", snapshot: snapshot), "timeout")
         let starts = try String(contentsOf: bridge.workspace.appending(path: "starts"), encoding: .utf8)
             .split(separator: "\n").compactMap { Int32($0) }
-        equal(starts.count, 1)
+        try require(starts.count >= 3, "Expected independent command, router and tool-free processes")
         try await Task.sleep(for: .milliseconds(900))
         equal(await bridge.memory, nil)
         let deadline = ContinuousClock.now + .seconds(4)
-        while ProcessTree.info(starts[0]) != nil && ContinuousClock.now < deadline {
+        while starts.contains(where: { ProcessTree.info($0) != nil }) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        try require(ProcessTree.info(starts[0]) == nil, "ACP process did not exit")
+        try require(starts.allSatisfy { ProcessTree.info($0) == nil }, "ACP process did not exit")
         try await testDispatch(root, fresh: fresh, target: target)
-        print("PASS Router · one process, concurrent sessions, isolated permissions, M4A, fallback, shutdown, delivery receipts")
+        print("PASS Router · separate MCP processes, concurrent sessions, isolated permissions, M4A, fallback, shutdown, delivery receipts")
     }
 
     private func testPresets(_ root: URL, _ router: QuickRouter, _ snapshot: ContextSnapshot, _ clip: VoiceAudio) async throws {
@@ -137,8 +140,9 @@ extension Core {
                 try await Task.sleep(for: .milliseconds(5))
             }
             if byTask { previous.cancel() } else { await bridge.cancel(old.id) }
-            // Re-ask without awaiting the cancelled prompt. The fixture withholds its final response.
-            let next = try await bridge.open()
+            // A late permission must be denied before the fixture acknowledges cancellation.
+            if byTask { _ = try? await previous.value }
+            let next = old
             var events = [String]()
             let reply = try await bridge.prompt(next.id, "same question") { event in
                 if case .text(let chunk) = event { events.append(chunk) }
@@ -148,7 +152,6 @@ extension Core {
                 _ = try await previous.value
                 throw Problem("A cancelled question completed normally")
             } catch is CancellationError {}
-            equal(await bridge.isOpen(old.id), false)
             equal(await bridge.isOpen(next.id), true)
             equal(permissions, ["first"])
             equal(stale, "")

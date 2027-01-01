@@ -18,6 +18,7 @@ for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
 done
 otool -l "$bundle/Contents/Helpers/MeridianDashboard" | grep 'sectname __info_plist' >/dev/null
 cmp -s Packaging/Bloub-LICENSE.txt "$bundle/Contents/Resources/Bloub-LICENSE.txt"
+cmp -s Packaging/T3Code-LICENSE.txt "$bundle/Contents/Resources/T3Code-LICENSE.txt"
 cmp -s Packaging/Router/presets.json "$bundle/Contents/Resources/Router/presets.json"
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))

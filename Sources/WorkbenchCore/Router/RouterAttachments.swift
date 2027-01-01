@@ -7,6 +7,7 @@ package struct RouterAttachment: Sendable, Equatable, Identifiable {
     package let name: String
     package let mimeType: String
     package let bytes: Int64
+    package var window: WindowContext?
     package var id: String { url.path }
     package var isImage: Bool { mimeType.hasPrefix("image/") }
     var record: [String: String] {

@@ -17,12 +17,14 @@ import MenuPanel
     var visible = false
     var query = "" {
         didSet {
-            if oldValue != query {
-                resetAnswer()
+            if oldValue != query && !canSteer {
+                if !hasFollowUp || trimmedQuery.isEmpty { resetAnswer() }
                 index = 0
             }
         }
     }
+    var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private(set) var hasFollowUp = false
     var index = 0
     var busy = false
     var loading = false
@@ -34,7 +36,10 @@ import MenuPanel
     var approvals = [HarnessCall]()
     var issue = ""
     private var sessionID: String?
-    @ObservationIgnored private var answering: String?
+    private var answering: String?
+    var canSteer: Bool {
+        busy && answering != nil && provider?.isAntigravityACP == true
+    }
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var opening: Task<HarnessSession, Error>?
 
@@ -116,13 +121,8 @@ import MenuPanel
 
     func resetAnswer() {
         request?.cancel()
-        request = nil
-        if let id = answering {
-            answering = nil
-            sessionID = nil
-            ready = false
-            Task { [client] in await client?.close(id) }
-        }
+        answering = nil
+        hasFollowUp = false
         busy = false
         thinking = false
         answer = nil
@@ -132,7 +132,24 @@ import MenuPanel
         issue = ""
     }
 
+    func steer() {
+        let text = trimmedQuery
+        guard canSteer, let id = answering, let client, !text.isEmpty else { return }
+        query = ""
+        issue = ""
+        Task {
+            do { try await client.steer(id, Evidence.redact(text)) }
+            catch is CancellationError { return }
+            catch {
+                guard answering == id else { return }
+                if query.isEmpty { query = text }
+                issue = error.localizedDescription
+            }
+        }
+    }
+
     func escape() {
+        if busy { resetAnswer(); query = ""; return }
         if query.isEmpty && !busy && answer == nil && issue.isEmpty { close(); return }
         if query.isEmpty { resetAnswer() } else { query = "" }
     }
@@ -159,7 +176,7 @@ import MenuPanel
     func ask(page: Page, task: String) {
         guard !busy else { return }
         guard let client else { issue = previewIssue; return }
-        let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = trimmedQuery
         guard !question.isEmpty else { return }
         resetAnswer()
         busy = true
@@ -171,9 +188,15 @@ import MenuPanel
         除非用户明确要求执行，建议操作只列出来。不要复述隐私信息或内部 ID。
         用户问题：\(Evidence.redact(question))
         """
-        request = Task {
+        // Escape cancels asynchronously. Finish the old turn before reusing its session and event listener.
+        request = Task { [previous = request] in
+            await previous?.value
             defer {
                 if !Task.isCancelled {
+                    if canSteer {
+                        hasFollowUp = !trimmedQuery.isEmpty
+                        if !hasFollowUp { query = question }
+                    }
                     answering = nil
                     request = nil
                     busy = false
@@ -187,6 +210,7 @@ import MenuPanel
                 let session = try await connection()
                 try Task.checkCancellation()
                 answering = session.id
+                if canSteer { query = "" }
                 try await client.prompt(session.id, prompt, access: access) { [weak self] event in
                     guard let self, self.answering == session.id else { return }
                     self.receive(event)
@@ -202,7 +226,7 @@ import MenuPanel
         }
     }
 
-    private func receive(_ event: HarnessEvent) {
+    private func receive(_ event: ProviderEvent) {
         switch event {
         case .thought: thinking = true
         case .configuration(let session): install(session)

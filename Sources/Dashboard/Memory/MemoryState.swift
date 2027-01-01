@@ -1,18 +1,45 @@
 import AppKit
 import Observation
+import MenuPanel
 import Instrument
 import WorkbenchCore
 
 @Observable @MainActor final class MemoryState {
-    enum Sort: String, CaseIterable { case bytes = "占用", name = "名称", pid = "PID" }
+    enum Sort: String, CaseIterable { case bytes = "内存占用", name = "名称 / 归属", pid = "PID / 启动时刻" }
     let live: Bool
+    private let ledger: FactoryLedger?
+    @ObservationIgnored private var owners = [pid_t: ApplicationUsage]()
+    private(set) var pressure = MemoryPressure()
+    private(set) var apps = [ApplicationUsage]()
+    var dimension = MemoryDimension.application {
+        didSet {
+            guard dimension != oldValue else { return }
+            cancelConfirmation()
+            table = 0
+            query = ""
+            selection = ""
+            regroup()
+        }
+    }
     @ObservationIgnored var active = true
     @ObservationIgnored private var lastBadge = Date.distantPast
     private(set) var used: UInt64?
     var snapshot: MemorySample? {
         didSet {
             used = snapshot?.system.used
-            if let snapshot { lastBadge = snapshot.system.generatedAt }
+            owners.removeAll(keepingCapacity: true)
+            if let snapshot {
+                lastBadge = snapshot.system.generatedAt
+                pressure.update(snapshot.system.pressureLevel)
+                for app in snapshot.apps {
+                    for process in app.processes { owners[process.pid] = app }
+                }
+            }
+            regroup()
+            if let target = quitting, let process = target.process ?? target.app.mainProcess,
+               owners[process.pid]?.processes.contains(where: { $0.id == process.id }) != true {
+                cancelConfirmation()
+            }
         }
     }
     var selection = ""
@@ -20,16 +47,45 @@ import WorkbenchCore
     var table = 0
     var order = Sort.bytes
     var descending = true
-    private(set) var quitting: ApplicationUsage?
+    private(set) var quitting: Detail?
     private(set) var message = ""
     private(set) var pending = false
     private(set) var sampling = false
     private(set) var failure = ""
-    var apps: [ApplicationUsage] { snapshot?.apps ?? [] }
-    var current: ApplicationUsage? {
-        apps.first { $0.path == selection } ?? apps.first { !$0.background } ?? apps.first
+    var current: ApplicationUsage? { apps.first { $0.id == selection } }
+    init(live: Bool, root: URL? = nil) {
+        self.live = live
+        ledger = root.map(FactoryLedger.init)
     }
-    init(live: Bool) { self.live = live }
+
+    private func regroup() {
+        apps = snapshot?.groups(by: dimension) ?? []
+        if current == nil {
+            let preferred = apps.first {
+                switch $0.group {
+                case .agent, .task: true
+                default: false
+                }
+            }
+            selection = (preferred ?? apps.first(where: { !$0.background }) ?? apps.first)?.id ?? ""
+        }
+    }
+
+    var pressureText: String {
+        var names = [String]()
+        var bytes: UInt64 = 0
+        for app in snapshot?.apps ?? [] {
+            for process in app.processes {
+                guard let client = process.attribution?.client else { continue }
+                bytes += process.bytes
+                if !names.contains(client.name) { names.append(client.name) }
+            }
+        }
+        let detail = names.isEmpty ? "" : names.joined(separator: " 与 ") + " 合计占用 " + Self.size(bytes) + " · "
+        return "内存压力预警 · " + detail + "建议先结束闲置任务"
+    }
+
+    func ignorePressure() { pressure.ignore() }
 
     func readBadge() {
         guard live, Date().timeIntervalSince(lastBadge) >= 15, let system = try? PhysicalMemory.read() else { return }
@@ -47,15 +103,11 @@ import WorkbenchCore
         sampling = true
         defer { sampling = false }
         do {
-            let next = try await MemorySample.read()
+            let next = try await MemorySample.read(ledger: ledger, previous: snapshot)
             guard active else { return }
             MemoryArtwork.shared.retainIcons(for: next.apps)
-            failure = ""
+            failure = next.taskIssue
             snapshot = next
-            if selection.isEmpty || !next.apps.contains(where: { $0.path == selection }) {
-                selection = current?.path ?? ""
-            }
-            if let target = quitting, target.pid != current?.pid { cancelConfirmation() }
         } catch {
             if active { failure = error.localizedDescription }
         }
@@ -63,7 +115,7 @@ import WorkbenchCore
 
     func select(_ item: ApplicationUsage) {
         cancelConfirmation()
-        selection = item.path
+        selection = item.id
         table = 0
         query = ""
         if !pending { message = "" }
@@ -75,26 +127,42 @@ import WorkbenchCore
     }
 
     struct Detail: Identifiable {
-        let id, name: String
-        let pid: pid_t
-        let bytes: UInt64
         let app: ApplicationUsage
+        var process: MemoryProcess?
+        var id: String { process?.id ?? app.id }
+        var pid: pid_t { process?.pid ?? app.pid }
+        var bytes: UInt64 { process?.bytes ?? app.bytes }
+        var name: String { process?.name ?? app.name }
+        var owner: AgentAttribution? { (process ?? app.mainProcess)?.attribution }
+        var started: String {
+            guard let start = (process ?? app.mainProcess)?.startMicros, start > 0 else { return "" }
+            return Display.date(Date(timeIntervalSince1970: Double(start) / 1_000_000), "HH:mm")
+        }
+        var relation: String {
+            if let process {
+                if let owner = process.attribution { return owner.task?.title ?? "shared:" + owner.client.rawValue }
+                return app.background ? "系统与后台" : "外部应用"
+            }
+            let tasks = app.processes.compactMap { $0.attribution?.task }
+            if let first = tasks.first {
+                return tasks.allSatisfy { $0.id == first.id } ? first.title : "多个任务"
+            }
+            return app.processes.contains(where: { $0.attribution != nil }) ? "共享组件" : "—"
+        }
     }
+
     var rows: [Detail] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        func matches(_ name: String, _ pid: pid_t) -> Bool {
-            term.isEmpty || name.localizedCaseInsensitiveContains(term) || String(pid).contains(term)
-        }
-        let candidates: [Detail]
+        let items: [Detail]
         if table == 1 {
-            candidates = apps.filter { matches($0.name, $0.pid) }.map {
-                Detail(id: $0.path, name: $0.name, pid: $0.pid, bytes: $0.bytes, app: $0)
-            }
+            items = (snapshot?.apps ?? []).map { Detail(app: $0) }
         } else if let current {
-            candidates = current.processes.filter { matches($0.name, $0.pid) }.map {
-                Detail(id: String($0.pid), name: $0.name, pid: $0.pid, bytes: $0.bytes, app: current)
-            }
+            items = current.processes.map { Detail(app: owners[$0.pid] ?? current, process: $0) }
         } else { return [] }
+        let candidates = term.isEmpty ? items : items.filter {
+            $0.name.localizedCaseInsensitiveContains(term) || $0.app.name.localizedCaseInsensitiveContains(term) ||
+                String($0.pid).contains(term) || $0.relation.localizedCaseInsensitiveContains(term)
+        }
         if order == .bytes && descending { return candidates }
         return candidates.sorted { a, b in
             let (a, b) = descending ? (b, a) : (a, b)
@@ -113,24 +181,24 @@ import WorkbenchCore
         if !message.isEmpty { message = "" }
         if !failure.isEmpty { failure = "" }
     }
-    func requestForce() {
-        guard live, !pending, let app = current, app.canQuit else { return }
-        quitting = app
+    func requestForce(_ row: Detail? = nil) {
+        guard live, !pending, let target = row ?? current.map({ Detail(app: $0) }), target.app.canQuit else { return }
+        quitting = target
     }
 
-    func quit(force: Bool = false) {
-        guard live, !pending, let target = force ? quitting : current else { return }
+    func quit(_ row: Detail? = nil, force: Bool = false) {
+        guard live, !pending, let target = force ? quitting : row ?? current.map({ Detail(app: $0) }) else { return }
         pending = true
         message = "正在退出 \(target.name)"
         Task {
             defer { pending = false; sample() }
             do {
-                let result = try await ApplicationActions.quit(target, force: force) { candidate in
-                    guard candidate.pid == self.quitting?.pid, candidate.path == self.quitting?.path else { return false }
+                let result = try await ApplicationActions.quit(target.app, process: target.process, force: force) { _ in
+                    guard self.quitting?.id == target.id else { return false }
                     self.quitting = nil
                     return true
                 }
-                message = result?.message ?? ""
+                message = result?.message(for: target.name) ?? ""
             } catch { message = error.localizedDescription }
         }
     }

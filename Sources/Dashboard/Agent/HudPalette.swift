@@ -110,15 +110,25 @@ struct EdgeFade: ViewModifier {
 struct VoicePulse: View {
     let state: AgentState
     var body: some View {
-        Button(action: state.stopListening) {
-            HStack(spacing: 10) {
-                VoiceBars(state: state, listening: true)
-                Text("正在聆听").ui(13, .medium, HudPalette.primary).tracking(0.1)
+        HStack(spacing: 0) {
+            Button(action: state.stopListening) {
+                HStack(spacing: 10) {
+                    VoiceBars(state: state, listening: true)
+                    Text("正在聆听").ui(13, .medium, HudPalette.primary).tracking(0.1)
+                }
+                .frame(width: state.floating ? 148 : 162, height: state.floating ? 40 : 44)
+                .contentShape(Capsule())
+            }.buttonStyle(.plain).focusEffectDisabled().controlID("agent-listening")
+            ActionButton("", icon: state.windowCapture != nil ? "clock" : "camera",
+                         tint: HudPalette.secondary, action: state.attachWindow)
+                .accessibilityLabel("截取窗口").help("截取窗口  ⌥⌘S")
+                .controlID("agent-voice-capture").disabled(state.windowCapture != nil)
+            if !state.attachments.isEmpty {
+                Text(String(state.attachments.count)).ui(11, .medium, HudPalette.secondary)
             }
-            .frame(width: state.floating ? 148 : 162, height: state.floating ? 40 : 44)
-            .modifier(HudSurface(floating: state.floating, radius: state.floating ? 20 : 22))
-            .contentShape(Capsule())
-        }.buttonStyle(.plain).focusEffectDisabled().controlID("agent-listening")
+        }
+        .padding(.trailing, 12)
+        .modifier(HudSurface(floating: state.floating, radius: state.floating ? 20 : 22))
         .overlay(alignment: .bottom) {
             if !state.recorder.available {
                 Button("启用全局快捷键") {

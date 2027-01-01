@@ -99,6 +99,9 @@ extension Workspace {
         }
         switch message.action {
         case .routerSync: agent.routing.update()
+        case .snapShot:
+            guard !tourActive else { return }
+            agent.captureWindow(message.window, onPage: agentPageVisible)
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
             // Let the user finish an existing recording, but never start one behind the guide.
             guard !tourActive || agent.stage == .listening else { return }

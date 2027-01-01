@@ -54,6 +54,7 @@ package struct RoomSummarizer: Sendable {
         guard lock >= 0 else { throw Problem("无法写入路由索引目录。") }
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Problem("正在更新路由索引，请稍后查看。") }
+        defer { flock(lock, LOCK_UN) }
         let config = ConfigFile(profile: profile)
         let original = FileStamp(config.url)
         let catalog = try RouterCatalog(profile: profile)

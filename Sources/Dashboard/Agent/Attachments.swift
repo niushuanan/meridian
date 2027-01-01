@@ -61,14 +61,13 @@ extension AgentState {
 
     func add(_ urls: [URL], image: Data? = nil, convert: Bool = false) {
         guard let store, !locked else { return }
-        if stage == .idle || stage == .listening { manual() }
+        if stage == .idle { manual() }
         expanded = false
         presetMenuOpen = false
-        pose = .catchDrop
+        if stage != .listening { pose = .catchDrop }
         issue = ""
         fileBatches.append((urls, image, convert))
         guard importing == nil else { return }
-        savingFiles = true
         importing = Task {
             while !fileBatches.isEmpty {
                 let batch = fileBatches.removeFirst()
@@ -88,7 +87,6 @@ extension AgentState {
                     issue = error.localizedDescription
                 }
             }
-            savingFiles = false
             importing = nil
         }
     }

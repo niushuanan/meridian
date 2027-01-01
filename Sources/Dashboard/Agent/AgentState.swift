@@ -38,7 +38,8 @@ import WorkbenchCore
     @ObservationIgnored var polishing: Task<Void, Never>?
     @ObservationIgnored var shipment: Task<Void, Never>?
     @ObservationIgnored var closing: Task<Void, Never>?
-    @ObservationIgnored var importing: Task<Void, Never>?
+    var windowCapture: Task<Void, Never>?
+    var importing: Task<Void, Never>?
     @ObservationIgnored var fileBatches = [(urls: [URL], image: Data?, convert: Bool)]()
     @ObservationIgnored weak var editor: PromptText?
     @ObservationIgnored var inputKeys = [NSEvent]()
@@ -79,7 +80,7 @@ import WorkbenchCore
     var promptBusy = false
     var streaming = false
     var awaitingText: Bool { promptBusy && !streaming }
-    var savingFiles = false
+    var savingFiles: Bool { importing != nil || windowCapture != nil }
     var sending = false
     var pending: DeliveryPending?
     var issue = ""
@@ -145,7 +146,7 @@ import WorkbenchCore
         }
     }
 
-    private func showHud(paused: Bool = false) {
+    func showHud(paused: Bool = false) {
         // A global wake can start the HUD without ever mounting the assistant page.
         if let profile, workspace == nil, hudObserver == nil {
             let file = ConfigFile(profile: profile)
@@ -216,6 +217,8 @@ import WorkbenchCore
         snapshot = nil
         stopLocating()
         stopPolishing()
+        windowCapture?.cancel()
+        windowCapture = nil
         importing?.cancel()
         importing = nil
         fileBatches.removeAll()
@@ -260,7 +263,6 @@ import WorkbenchCore
         editing = false
         dragPoint = nil
         focusRequested = false
-        savingFiles = false
         routeBusy = false
         sending = false
         retry = false

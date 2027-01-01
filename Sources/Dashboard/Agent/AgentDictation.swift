@@ -49,7 +49,7 @@ extension AgentState {
                 guard !Task.isCancelled else { return }
                 rms = 0
                 if let draft { process(draft) }
-                else if !prompt.isEmpty || !attachments.isEmpty { manual() }
+                else if !prompt.isEmpty || !attachments.isEmpty || savingFiles { manual() }
                 else { dismiss() }
             } catch {
                 if !Task.isCancelled { voiceIssue(error) }
@@ -66,7 +66,7 @@ extension AgentState {
     func interrupt() {
         held = false
         recordingSeconds = 0
-        if !prompt.isEmpty || !attachments.isEmpty { manual(focus: false) }
+        if !prompt.isEmpty || !attachments.isEmpty || savingFiles { manual(focus: false) }
         else { dismiss() }
     }
 
@@ -104,7 +104,8 @@ extension AgentState {
             } ?? ""
             guard !Task.isCancelled else { return }
             if result.isEmpty && !needsText {
-                result = await offline(audio, snapshot.contextualStrings)
+                let local = await offline(audio, snapshot.contextualStrings)
+                result = SpeechGuard.clean(local, snapshot: snapshot)
                 guard !Task.isCancelled else { return }
             }
             if result.isEmpty {

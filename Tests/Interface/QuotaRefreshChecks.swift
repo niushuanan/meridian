@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Synchronization
 @testable import Dashboard
 @testable import Instrument
@@ -41,6 +41,59 @@ private final class MutableClock: Sendable {
 }
 
 extension InterfaceChecks {
+    func testAntigravityReadings(_ work: URL) async throws {
+        let profile = work.appending(path: UUID().uuidString)
+        let bin = profile.appending(path: ".local/bin")
+        let cli = profile.appending(path: ".gemini/antigravity-cli")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: profile) }
+        for path in [bin, cli] { try fm.createDirectory(at: path, withIntermediateDirectories: true) }
+        let binary = bin.appending(path: "agy")
+        let result = binary.appendingPathExtension("result")
+        let script = "#!/bin/zsh -f\n[[ \"$*\" == \"usage --json\" ]] || exit 1\n/bin/cat \"$0.result\"\n"
+        try script.write(to: binary, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        try PrivateFile.replace(cli.appending(path: "antigravity-oauth-token"), with: Data("sample".utf8))
+        func respond(_ groups: String) throws {
+            let body = #"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[\#(groups)]}}}"#
+            try PrivateFile.replace(result, with: Data(body.utf8))
+        }
+        try respond(#"{"name":"Gemini","buckets":[{"id":"previous","window":"5h","remaining_fraction":0.9}]}"#)
+        let model = Workspace(profile: profile, root: profile.appending(path: "store"))
+        await model.accounts.load()
+        model.navigate(.accounts)
+        let controller = DashboardWindow(model, size: DashboardWindow.compact)
+        let window = showIdleWindow(controller)
+        defer { window.close() }
+        func waitForRow(_ name: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try await Capture.settle(window)
+                if Capture.frame(window, "quota-" + name) != nil { return }
+            } while ContinuousClock.now < deadline
+            throw Problem("未显示 Antigravity 额度 \(name)，窗口可见 \(model.delivery.windowVisible)")
+        }
+        try await waitForRow("previous")
+        try respond(#"""
+            {"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.72,"reset_time":"2030-01-01T06:30:00Z"},
+                                                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.43}]},
+            {"name":"Claude and GPT Models","buckets":[{"id":"3p-5h","window":"5h","remaining_fraction":0.18}]}
+            """#)
+        try await Capture.click(window, "刷新 Antigravity 额度")
+        try await waitForRow("3p-5h")
+        try require(Capture.frame(window, "quota-previous") == nil && Capture.frame(window, "quota-gemini-weekly") != nil,
+                    "手动刷新后没有替换旧额度")
+        try Capture.save(window.contentView!.superview!, work, "accounts-antigravity-compact")
+        model.setWindowVisible(false)
+        try respond(#"{"name":"Gemini","buckets":[{"id":"next","window":"5h","remaining_fraction":0.5}]}"#)
+        model.accounts.now.addTimeInterval(AccountState.autoRefreshInterval + 1)
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "quota-next") == nil, "隐藏的账号页仍在自动查询")
+        model.setWindowVisible(true)
+        try await waitForRow("next")
+        print("PASS Antigravity UI · isolated profile, manual refresh, separate groups and resume after hiding")
+    }
+
     func testQuotaRefresh(_ work: URL) async throws {
         let root = work.appending(path: UUID().uuidString)
         try PrivateFile.directory(root)

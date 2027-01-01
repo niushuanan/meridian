@@ -17,7 +17,8 @@ struct AccountsView: View {
                     if state.awaitingList {
                         Notice(title: "正在读取账号")
                     } else if cards.isEmpty {
-                        Notice(title: "尚未添加账号", detail: "通过官方 Codex 登录后，账号将保存在本机。")
+                        Notice(title: state.antigravity == nil ? "尚未添加账号" : "尚未添加 Codex 账号",
+                               detail: "通过官方 Codex 登录后，账号将保存在本机。")
                     } else if state.layout == 0 {
                         table(cards)
                     } else {
@@ -27,6 +28,9 @@ struct AccountsView: View {
                         .padding(.leading, -7)
                         .help("通过官方 codex login 登录并保存至本地 0600 保管库")
                         .disabled(state.signingIn || state.working || state.prompting)
+                    if let probe = state.antigravity {
+                        AntigravityReadings(probe: probe)
+                    }
                     if !state.list.relays.isEmpty || state.list.activeRelayID != nil {
                         RelayAccounts(state: state, width: width)
                     }

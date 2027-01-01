@@ -111,6 +111,16 @@ extension Core {
             let blob = [10,UInt8(body.count)] + body
             return try blob.withUnsafeBytes { try Generation.parse($0)! }
         }
+        // Field 3 already includes both thinking (9) and response (10).
+        let usage: [UInt8] = [16, 20, 24, 13, 72, 8, 80, 5]
+        let copy = [18, UInt8(usage.count)] + usage
+        let message = [34, UInt8(usage.count)] + usage + [138, 1, UInt8(copy.count)] + copy
+        let row = [10, UInt8(message.count)] + message
+        let generation = try row.withUnsafeBytes { try Generation.parse($0) }
+        equal(generation?.tokens, Usage(20, 13, 0, 0, 8))
+        equal(generation?.visible, 5)
+        equal(generation?.mirrored, true)
+        equal(generation?.tokens.processed, 33)
         let neon = "gemini-4-neon", named = try parse(neon), old = try parse(nil)
         equal(named.modelName,neon); equal(named.model,1535)
         equal(old.modelName,"1535"); equal(try parse("").modelName,"1535")
