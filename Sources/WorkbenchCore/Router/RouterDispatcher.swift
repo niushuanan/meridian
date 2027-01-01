@@ -21,11 +21,14 @@ package struct DispatchReceipt: Sendable {
 package struct RouterDispatcher: Sendable {
     let profile, root: URL
     let receiptTimeout: Duration
+    let codexDesktop: (any CodexDesktopBridge)?
 
-    package init(profile: URL, root: URL, receiptTimeout: Duration = .seconds(10)) {
+    package init(profile: URL, root: URL, receiptTimeout: Duration = .seconds(10),
+                 codexDesktop: (any CodexDesktopBridge)? = nil) {
         self.profile = profile
         self.root = root
         self.receiptTimeout = receiptTimeout
+        self.codexDesktop = codexDesktop
     }
 
     struct Delivery: Sendable {
@@ -103,8 +106,19 @@ package struct RouterDispatcher: Sendable {
         if agent.adapter == .codex, !target.isNew,
            let managed = try steerManaged(target, text, attachments, mode: mode) { return managed }
         if agent.dispatchCommand.isEmpty {
-            guard agent.adapter == .codex else { throw Problem("请先设置派发命令。") }
-            return try codex(target, text, attachments, mode, preset: preset)
+            if agent.adapter == .codex { return try codex(target, text, attachments, mode, preset: preset) }
+            if [.claudeCode, .dsh, .openCode].contains(agent.adapter) {
+                let req = ControlRequest(
+                    client: agent.id, workspace: target.folderPath, session: target.conversationId,
+                    message: text, mode: ControlMode(rawValue: mode) ?? .execute,
+                    title: title, images: attachments.filter(\.isImage).map { $0.url.path }
+                )
+                let control = AgentControl(profile: profile, codexDesktop: codexDesktop)
+                let row = target.isNew ? try await control.new(req) : try await control.send(req)
+                let sid = row.text("session").isEmpty ? target.conversationId : row.text("session")
+                return Delivery(conversation: sid, project: target.projectId, method: row.text("via"))
+            }
+            throw Problem("请先设置派发命令。")
         }
         let payload: [String: Any] = [
             "action": target.action, "workspace": target.folderPath, "projectId": target.projectId,
@@ -166,7 +180,7 @@ package struct RouterDispatcher: Sendable {
         let fields: [String: Any] = ["action": target.isNew ? "new" : "steer", "project": target.folderPath,
                                      "thread": target.conversationId, "mode": mode, "message": input.text]
         let relay = CodexRelay(fields, images: input.images, preset: preset)
-        let row = try relay.deliver(profile: profile)
+        let row = try relay.deliver(profile: profile, desktop: codexDesktop)
         let delivered = row.text("delivered")
         let method = row.text("via").isEmpty ? row.text("method") : row.text("via")
         let pending = row["queued_in_ui"] as? Bool == true

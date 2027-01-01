@@ -98,6 +98,7 @@ import Foundation
                 try await suite.testIncrementalSummaries()
                 try await suite.testRoutingDecisions()
                 try await suite.testRouter()
+                try await suite.testAgentControl()
             }
             try await group.waitForAll()
         }

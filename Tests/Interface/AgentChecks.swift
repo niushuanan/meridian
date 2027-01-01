@@ -319,15 +319,9 @@ extension InterfaceChecks {
                     state.prompt == prompt && state.attachments == files && state.flight.receipt == nil,
                     "Uncertain creation must retain attachments and block repeat sends")
         state.stop()
-        let relay = profile.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
-        try FileManager.default.createDirectory(at: relay.deletingLastPathComponent(), withIntermediateDirectories: true)
         let thread = UUID().uuidString.lowercased()
-        let reply = """
-        import json, sys
-        sys.stdin.read()
-        print(json.dumps(dict(ok=True, thread_id="\(thread)", delivered="unverified_gui_submit")))
-        """
-        try reply.write(to: relay, atomically: true, encoding: .utf8)
+        try CodexControlFixture.installCodexCLI(in: profile, newThreadID: thread, writeQueueDB: false)
+        _ = try CodexControlFixture.seedThread(in: profile, id: thread, cwd: profile.path, title: "未确认投递", running: true)
         state.stage = .composing
         state.prompt = prompt
         state.attachments = files

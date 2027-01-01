@@ -40,7 +40,7 @@ import WorkbenchCore
         if args.command == "board.collect" || args.command == "board.act" {
             // The dispatcher resolves a new action only after checking for a pending delivery.
             WorkbenchConfig.present(try ConfigFile(root: root).read() ?? configStore.load())
-        } else if ["work", "board", "router", "digest", "skill", "ask", "run", "open", "mcp", "status"].contains(args.group) {
+        } else if ["work", "board", "router", "digest", "skill", "ask", "run", "open", "mcp", "status", "agent"].contains(args.group) {
             let writing = ["work.update", "work.done", "board.add", "board.run-start", "skill.install"].contains(args.command)
             let config = try writing ? configStore.initialize() : configStore.load()
             WorkbenchConfig.present(config)
@@ -72,6 +72,7 @@ import WorkbenchCore
         case "memory": return try await memory(top: args.positive("top", fallback: 15))
         case "open": return try await open(args.action)
         case "skill": return try skill()
+        case "agent": return try await agent()
         default: throw Failure.usage
         }
     }

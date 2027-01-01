@@ -24,4 +24,5 @@ description: 用同一任务 ID 汇报进展、交接和验收，按本机设置
 巡检、上板或处理看板派单前读 `references/monitor-board.md`。打开看板用 `meridian open board`。
 用量用 `meridian token summary --range today --json`，内存用 `meridian memory --top 10 --json`。
 账号用 `meridian accounts list --json`，切换策略用 `meridian accounts policy --json`。遇到额度或切换问题先读 `references/account-switching.md`，运行中的 Codex 只查不切。
+跨端操控 Codex、Antigravity、Claude Code、DSH、OpenCode 等客户端（新建、续聊、运行中插队、读记录与回提问）前读 `references/client-control.md`。
 找不到命令时试 `~/.local/bin/meridian --version`。

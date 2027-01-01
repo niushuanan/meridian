@@ -13,7 +13,8 @@ struct Args {
                   "routes", "schedule", "verify"],
         "digest": ["day", "week", "month"],
         "open": ["home", "agent", "token", "accounts", "board", "pipeline", "digest", "memory", "settings", "commands"],
-        "skill": ["check", "install"]
+        "skill": ["check", "install"],
+        "agent": ["list", "sessions", "status", "read", "new", "send", "steer", "questions", "answer"]
     ]
     static let usage = """
     Meridian \(Meridian.version) · 在任意命令末尾加 --json 供脚本读取
@@ -64,6 +65,9 @@ struct Args {
     meridian board verify --id ID --result cleared|recurred [--note 复检结果]
     meridian open [home|agent|token|accounts|board|pipeline|digest|memory|settings|commands]
     meridian skill [install|check] [--target Agent编号|all]
+    meridian agent [list|sessions|status|read|new|send|steer|questions|answer] [--client Agent]
+        [--workspace 目录] [--session ID] [--message 文案|--stdin] [--mode plan|execute]
+        [--delivery steer|queue] [--model 模型] [--effort 强度] [--image 路径] [--focus]
     """
     let group, action, command: String
     let target: String?
@@ -71,7 +75,8 @@ struct Args {
     private(set) var media = [String]()
     private(set) var metrics = [String]()
     private(set) var steps = [String]()
-    var hasOptions: Bool { !options.isEmpty || !media.isEmpty || !metrics.isEmpty || !steps.isEmpty }
+    private(set) var images = [String]()
+    var hasOptions: Bool { !options.isEmpty || !media.isEmpty || !metrics.isEmpty || !steps.isEmpty || !images.isEmpty }
     subscript(_ key: String) -> String? { options[key] }
     func has(_ key: String) -> Bool { options[key] != nil }
     func positive(_ key: String, fallback: Int) throws -> Int {
@@ -134,6 +139,10 @@ struct Args {
             case "skill": keys = ["target"]
             case "memory": keys = ["top"]
             case "open": flags = ["dry-run"]
+            case "agent":
+                keys = ["client", "workspace", "project", "session", "thread", "message", "mode", "delivery",
+                        "model", "effort", "speed-tier", "title", "question-id", "limit", "image"]
+                flags = ["stdin", "focus", "all", "dedup", "no-dedup", "no-wait"]
             default: break
             }
         }
@@ -146,6 +155,7 @@ struct Args {
             if flags.contains(key) { options[key] = "true" }
             else if keys.contains(key), let value = rest.popFirst(), !value.hasPrefix("--"), !value.isEmpty {
                 if key == "media" || key == "gif" { media.append(value) }
+                else if key == "image" { images.append(value) }
                 else if key == "metric" { metrics.append(value) }
                 else if key == "step" && command == "board.add" { steps.append(value) }
                 else { options[key] = value }
