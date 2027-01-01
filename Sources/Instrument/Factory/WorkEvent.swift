@@ -145,7 +145,11 @@ package struct WorkUpdate: Sendable {
         let name = WorkTitle.preferred(rawTitle, conversationTitle: source.title, previous: last?.title)
         if executionID != nil && state == .done { throw Problem("请提交本次执行的结果，由主任务决定何时收工。") }
         let state = state ?? (executionID != nil ? .working : ask == nil ? last?.state ?? .working : .needsYou)
-        let prior = executionID.map { key in history.last { $0.executionID == key } } ?? last
+        let prior: WorkEvent?
+        if let executionID { prior = history.last { $0.executionID == executionID } }
+        else if let old, old.executionID == nil, old.outcome == .active, old.stage == last?.stage, state == .working {
+            prior = old
+        } else { prior = last }
         let stage = try workflow.next(self, state: state, previous: prior?.stage ?? last?.stage)
         let definition = workflow.definition(stage)
         let defaultProgress = definition?.progress ?? 0

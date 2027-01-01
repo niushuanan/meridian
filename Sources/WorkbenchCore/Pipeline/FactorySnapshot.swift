@@ -34,12 +34,11 @@ package struct FactorySnapshot: Sendable {
         let rules = config?.projects ?? []
         let same = rules == self.rules && config?.workflow == workflow &&
             file?.device == stamp.device && file?.inode == stamp.inode && stamp.size >= (file?.size ?? 0)
-        var groups = try ledger.histories(afterSeq: same ? sequence : nil)
-        if same && groups.isEmpty && file == stamp { return self }
-        let append = same && !groups.isEmpty
-        if same && !append { groups = try ledger.histories() }
-        var next = append ? self : Self(rules: rules)
-        next.add(groups)
+        if same && file == stamp { return self }
+        let groups = try ledger.histories(afterSeq: same ? sequence : nil)
+        // Dispatch receipts share this database. No new events means no changes to the cards or feed.
+        var next = same ? self : Self(rules: rules)
+        if !groups.isEmpty { next.add(groups) }
         next.workflow = config?.workflow
         next.file = stamp
         return next

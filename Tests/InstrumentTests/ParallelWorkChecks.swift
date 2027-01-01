@@ -28,6 +28,7 @@ extension Core {
         b.conversation = "list"
         b.step = "查明细"
         let second = try ledger.append(b)
+        a.step = nil
         a.note = "已核对总额"
         let third = try ledger.append(a)
         snapshot = try snapshot.refreshed(from: ledger)
@@ -36,6 +37,11 @@ extension Core {
         equal(snapshot.feed.prefix(2).map(\.id), [third.id, second.id])
         equal(snapshot.tasks.last?.parallel.map(\.id), [first.id, second.id])
         equal(snapshot.tasks.last?.steps.first?.note, third.note)
+        equal(third.step, "对账")
+        let peer = Execution(taskID: second.taskID, client: .codex, workspace: root.path,
+                             privilegeCap: .verify, requestKey: "background")
+        try ledger.orchestrate { try $0.insert(peer) }
+        equal(try snapshot.refreshed(from: ledger).feed, snapshot.feed)
 
         var review = b
         review.executionID = "review"
