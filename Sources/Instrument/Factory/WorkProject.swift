@@ -59,7 +59,7 @@ package struct WorkProject: Sendable {
     }
 
     // Keep the original spellings in memory only. Each distinct spelling is parsed once.
-    package struct Names {
+    package struct Names: Sendable {
         private var groups = [(aliases: [String], best: WorkProject)]()
         private let rules: [ProjectRule]
         package init(rules: [ProjectRule] = WorkbenchConfig.current.projects) { self.rules = rules }
@@ -141,7 +141,7 @@ extension WorkProject {
             }
         }
 
-        private static func repository(_ start: URL) -> (folder: String, root: String, branch: String)? {
+        package static func repository(_ start: URL) -> (folder: String, root: String, branch: String, rootURL: URL)? {
             func read(_ url: URL) -> String? {
                 try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -166,7 +166,8 @@ extension WorkProject {
                 let head = read(git.appending(path: "HEAD")) ?? ""
                 let prefix = "ref: refs/heads/"
                 let branch = head.hasPrefix(prefix) ? String(head.dropFirst(prefix.count)) : ""
-                return (folder.lastPathComponent, root.resolvingSymlinksInPath().lastPathComponent, branch)
+                root = root.resolvingSymlinksInPath()
+                return (folder.lastPathComponent, root.lastPathComponent, branch, root)
             }
             return nil
         }

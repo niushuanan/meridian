@@ -18,8 +18,10 @@ struct RouterMap: Sendable {
         return try Database.readSQLite(.file(file)) { db in
             var contents = Contents()
             let decoder = JSONDecoder()
-            try db.query("SELECT version, client, folder, data FROM rooms") { row in
-                guard scope.allows(WorkClient(rawValue: row.text(1)), row.text(2)) else { return }
+            try db.query("SELECT version, client, folder, data, key FROM rooms") { row in
+                let client = WorkClient(rawValue: row.text(1))
+                let conversation = String(row.text(4).dropFirst(client.rawValue.count + 1))
+                guard scope.allows(client, row.text(2), conversation: conversation) else { return }
                 let record = try decoder.decode(SummaryRecord.self, from: Data(row.text(3).utf8))
                 contents.records[record.key] = record
                 contents.version = max(contents.version, row.number(0))

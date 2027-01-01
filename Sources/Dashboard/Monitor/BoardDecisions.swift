@@ -82,6 +82,7 @@ extension BoardState {
 
     func submit(_ pin: BoardPin) {
         guard !sending, production == nil, pin.status == .unread, current?.id == pin.id else { return }
+        if current?.recovery != nil { return }
         if let pending = pendingDispatches[pin.id] {
             guard checkingReceipt != pending.requestID else { return }
             deliver(pin, note: pending.note) { try await $0.checkReceipt(for: pending) }
@@ -92,6 +93,20 @@ extension BoardState {
         let request = Request(pin: pin, route: route(for: pin), note: note)
         if pin.prodAction.isEmpty { execute(request, codeOnly: true) }
         else { production = request }
+    }
+
+    func resume(_ pin: BoardPin, check: BoardRecovery.Check? = nil) {
+        guard !sending, let dispatcher, current?.id == pin.id else { return }
+        sending = true
+        Task {
+            defer { sending = false; reload() }
+            do {
+                let receipt = try await dispatcher.dispatchExecuteVerified(pin: pin, check: check)
+                flash(receipt.summary)
+            } catch is BoardRecovery {
+                flash("还有派发待核实，请查看对应的原对话。")
+            } catch { flash(error.localizedDescription, isError: true) }
+        }
     }
 
     func confirm(codeOnly: Bool) {

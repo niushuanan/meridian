@@ -47,7 +47,8 @@ struct DecisionDrawer: View {
                         Text("成果 · " + item.deliverable).ui(12.5, .medium, Theme.done).textSelection(.enabled)
                     }
                     Hairline()
-                    FactoryHeading(title: "接力过程", count: item.steps.count)
+                    FactoryHeading(title: item.parallel.isEmpty ? "接力过程" : "执行过程 · \(item.parallel.count) 项并行",
+                                   count: item.parallel.isEmpty ? item.steps.count : nil)
                     VStack(spacing: 0) {
                         ForEach(item.steps) { step in
                             relay(step)
@@ -82,6 +83,9 @@ struct DecisionDrawer: View {
                 HStack(spacing: 6) {
                     Text(step.displayName(in: state.workflow)).ui(12.5, .semibold)
                     Text(step.mark).ui(12.5, .bold, step.tone)
+                    if step.outcome == .active && !item.parallel.isEmpty {
+                        Text("进行中").ui(11.5, .medium, Theme.control)
+                    }
                     if step.outcome == .rejected { Text("打回").ui(11.5, .medium, Theme.failed) }
                     Spacer()
                     Text(step.stamp(at: state.elapsedThrough, workflow: state.workflow)).ui(11.5, .regular, Theme.muted)

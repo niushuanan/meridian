@@ -32,7 +32,7 @@ extension Meridian {
             input.workspace = args["workspace"]
             input.branch = args["branch"]
             input.mr = args["mr"]
-            let saved = try ledger.append(input, closing: closing)
+            let saved = try CollaborationRunner(profile: profile).checkIn(input, closing: closing)
             var result = entry(saved)
             result["text"] = "\(saved.taskID) · \(saved.state.label) · \(saved.headline)"
             return result

@@ -83,22 +83,31 @@ package struct FactoryLedger: Sendable {
         let db = try FactoryConnection(file, writing: false)
         let names = try db.projectNames()
         var rows = [WorkEvent]()
+        var entered = [String: Int64]()
         try db.events("""
             WITH bounds AS (SELECT min(seq) AS firstSeq, max(seq) AS lastSeq FROM events GROUP BY task)
-            SELECT e.seq, e.body, first.project FROM bounds
+            SELECT COALESCE(ask.seq,e.seq), COALESCE(ask.body,e.body), first.project,
+                   (SELECT min(seq) FROM events WHERE task=latest.task AND seq > COALESCE(
+                     (SELECT max(seq) FROM events WHERE task=latest.task AND state != latest.state), 0))
+            FROM bounds
             JOIN events first ON first.seq = bounds.firstSeq
             JOIN events latest ON latest.seq = bounds.lastSeq
             JOIN events e ON e.task = latest.task
               AND e.seq >= CASE WHEN json_extract(latest.body, '$.stage') IS NULL THEN 0 ELSE latest.seq END
+            LEFT JOIN events ask ON ask.seq = json_extract(e.body, '$.parallel.decisionID') AND ask.task = e.task
             WHERE latest.state != 'done'
             ORDER BY latest.task, e.seq
             """) { event, row in
             var event = event
             event.project = names.displayName(for: row.text(2))
+            entered[event.taskID] = row.number(3)
             if rows.last?.taskID == event.taskID { rows.removeLast() }
             rows.append(event)
         }
-        return rows.sorted(by: WorkEvent.attention)
+        return rows.sorted {
+            if $0.state != $1.state { return $0.state.priority < $1.state.priority }
+            return entered[$0.taskID]! > entered[$1.taskID]!
+        }
     }
 
     // SQLite may wait for a writer. Keep both windows responsive during the transaction.
@@ -112,14 +121,27 @@ package struct FactoryLedger: Sendable {
     @discardableResult
     package func append(_ update: WorkUpdate, closing: Bool = false, skipIf: ((WorkEvent) -> Bool)? = nil,
                         beforeCommit: (String) throws -> Void = { _ in }) throws -> WorkEvent {
+        try transaction { db in
+            let event = try db.record(update, closing: closing, skipIf: skipIf)
+            try beforeCommit(event.taskID)
+            return event
+        }
+    }
+
+    package func read<T>(_ query: (FactoryConnection) throws -> T) throws -> T? {
+        guard hasLedger else { return nil }
+        return try query(FactoryConnection(file, writing: false))
+    }
+
+    package func transaction<T>(_ edit: (FactoryConnection) throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let db = try FactoryConnection(file, writing: true)
-        let result = try db.record(update, closing: closing, directory: directory, skipIf: skipIf, beforeCommit: beforeCommit)
-        if result.inserted {
+        let result = try db.transaction(edit)
+        if db.inserted {
             DistributedNotificationCenter.default().postNotificationName(Self.changed, object: channel,
                                                                           userInfo: nil, deliverImmediately: true)
         }
-        return result.event
+        return result
     }
 }

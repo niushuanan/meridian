@@ -8,6 +8,7 @@ extension InterfaceChecks {
         try await checkIgnoreLedger(URL(filePath: FileManager.default.currentDirectoryPath).appending(path: "ignored-fixture"))
         try await checkReviewSurface(folder)
         try await checkBoardDispatch(folder)
+        try await testBoardRecovery(folder)
         print("PASS Board UI · brief, 64 cards, navigation, media, reports, routes, production scope, receipts, schedule and delivery")
     }
 

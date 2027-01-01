@@ -35,6 +35,7 @@ package struct BoardResolvedRoute: Equatable, Sendable {
     package let fellBackToNew: Bool
     package let error: String?
     var agent: AgentProfile?
+    var managed: CollabLoop?
     var instructions = ""
     var projectName = ""
     package var action: String { plan.isNewConversation ? "new" : "send" }
@@ -101,14 +102,15 @@ package struct BoardRouting: Sendable {
         let catalog = try RouterCatalog(profile: profile)
         let folders = catalog.scope.folders.filter { $0.client == client && $0.enabled && available($0.path) }
         guard !folders.isEmpty else { return [] }
-        let scope = RouterScope(folders: folders)
+        var scope = RouterScope(folders: folders)
+        scope.bindings = catalog.scope.bindings.filter { $0.client == client }
         let map = try RouterMap(profile: profile).read(scope)
         let factory = FactoryLedger(root: profile.appending(path: "Library/Application Support/BigBrother"))
         let active = try factory.active().filter { $0.client == client }
         var options = [BoardRouteOption]()
         for hit in catalog.hits {
             let row = hit.candidate
-            guard row.client == client, scope.allows(client, row.folderPath) else { continue }
+            guard row.client == client, scope.allows(client, row.folderPath, conversation: row.conversationId) else { continue }
             if !row.isNew, !row.active, !active.contains(where: { $0.source.conversation == row.conversationId }) { continue }
             let alias = scope.alias(row)
             let plan = BoardRoutePlan(workspace: row.folderPath, projectID: row.projectId, conversationID: row.conversationId,
@@ -147,7 +149,7 @@ package struct BoardRouting: Sendable {
         let plan = plan.targeting(config, defaultWorkspace: defaultWorkspace)
         target.agentID = client.rawValue
         target.collab = collect ? .init(rawValue: "") : plan.collab
-        guard catalog.scope.allows(client, path) else {
+        guard catalog.scope.allows(client, path, conversation: plan.conversationID) else {
             return unavailable("该目录不在当前路由范围内，请重新选择。")
         }
         // A stored summary is never proof that the conversation still exists.
@@ -168,6 +170,13 @@ package struct BoardRouting: Sendable {
         }
         let loop = config.collaboration.loops.first { $0.id == target.collab.rawValue }
         if !target.collab.rawValue.isEmpty && loop == nil { return unavailable("该协作流程已移除，请重新选择。") }
+        if let loop, plan.isNewConversation, loop.steps.first?.agentID == client.rawValue {
+            let ready = CollaborationPolicy.available(in: config, profile: profile)
+            if loop.steps.allSatisfy({ step in ready.contains { $0.id == step.agentID } }) {
+                return BoardResolvedRoute(plan: target, fellBackToNew: false, error: nil, agent: config.dispatchAgent,
+                                          managed: loop, projectName: projectName(path, config))
+            }
+        }
         var instructions = [loop?.name ?? "按任务需要自由协作。"]
         for step in loop?.steps ?? [] {
             guard let agent = config.agent(step.agentID), agent.enabled else {

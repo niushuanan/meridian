@@ -6,9 +6,11 @@ package struct BoardPinEntry: Equatable, Sendable, Identifiable {
     package var pin: BoardPin
     package var progress: Int?
     package var workState: WorkState?
+    package var recovery: BoardRecovery?
     package var status: BoardPinStatus { pin.reviewStatus(workState) }
 
     package var deliveryLabel: String? {
+        if let recovery { return recovery.label }
         guard !pin.linkedTaskID.isEmpty else { return nil }
         if status == .verifying { return "已交付 · 待复检" }
         if status == .done { return status.label }
@@ -29,6 +31,27 @@ package struct BoardSnapshot: Equatable, Sendable {
     package var runs: [BoardRun]
     package var seenWelcomeDay: String
     package var configuredEnvironments: [String]
+    private var workers = [pid_t]()
+
+    package var workerExited: Bool { workers.contains { kill($0, 0) != 0 && errno == ESRCH } }
+
+    package mutating func loadRecovery(from ledger: FactoryLedger) throws {
+        let linked = entries.indices.filter {
+            !entries[$0].pin.linkedTaskID.isEmpty && (entries[$0].status == .active || entries[$0].status == .unread)
+        }
+        guard !linked.isEmpty else { return }
+        try ledger.inspect { db in
+            for i in linked {
+                let pin = entries[i].pin
+                guard let run = try db.boardRun(pin.id, task: pin.linkedTaskID), run.status.active else { continue }
+                if let pid = try db.liveHost(run.id) { workers.append(pid) }
+                else {
+                    let job = try DispatchOutbox.interrupted(db, rootID: run.id)
+                    entries[i].recovery = try BoardRecovery(db, root: run, job: job)
+                }
+            }
+        }
+    }
 
     package init(pins: [BoardPin], runs: [BoardRun], latest: [WorkEvent] = [],
                  seenWelcomeDay: String = "", configuredEnvironments: [String] = WorkbenchConfig.current.monitor.environments,

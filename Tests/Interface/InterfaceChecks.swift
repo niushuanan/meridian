@@ -49,6 +49,7 @@ import SwiftUI
                     try await testBoardInterface(captureTo: work)
                     try await testScrollIndicators(work)
                     try await testWindowChrome(output: work)
+                    try await testParallelPipeline(work)
                     try await checkInsetSegments(work)
                     try await testPipelineToolbar()
                     try await testDeliveryKeys()

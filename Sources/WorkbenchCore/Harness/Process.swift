@@ -18,18 +18,26 @@ extension Process {
 struct HarnessInstallation: Sendable {
     let profile: URL
     let cli: URL
-    var workspace: URL { profile.appending(path: "Library/Application Support/BigBrother/Agent", directoryHint: .isDirectory) }
+    let workspace: URL
+    let scope: String?
 
-    init(_ profile: URL, cli: URL? = nil) {
+    init(_ profile: URL, cli: URL? = nil, workspace: URL? = nil, scope: String? = nil) {
         self.profile = profile
+        self.workspace = workspace ?? profile.appending(path: "Library/Application Support/BigBrother/Agent", directoryHint: .isDirectory)
+        self.scope = scope
         let dir = Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent()
         let sibling = dir.appending(path: "meridian")
         self.cli = cli ?? (sibling.exists ? sibling : profile.appending(path: ".local/bin/meridian")).resolvingSymlinksInPath()
     }
 
+    var toolEnvironment: [String: String] {
+        guard let scope else { return ["MERIDIAN_CONTEXT": "interactive"] }
+        return ["MERIDIAN_CONTEXT": "collaboration", "MERIDIAN_EXECUTION": scope]
+    }
+
     func server(router: Bool) -> [String: Any] {
         ["name": "meridian", "command": cli.path, "args": router ? ["mcp", "--router"] : ["mcp"],
-         "env": [["name": "MERIDIAN_CONTEXT", "value": "interactive"]]]
+         "env": toolEnvironment.map { ["name": $0.key, "value": $0.value] }]
     }
 }
 
@@ -93,9 +101,9 @@ final class HarnessProcess: Sendable {
         drains.notify(queue: queue) { stream.finish() }
     }
 
-    func send(_ frame: [String: Any]) throws {
+    func send(_ frame: [String: Any], versioned: Bool = true) throws {
         var value = frame
-        value["jsonrpc"] = "2.0"
+        if versioned { value["jsonrpc"] = "2.0" }
         var bytes = try JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
         bytes.append(10)
         try input.fileHandleForWriting.write(contentsOf: bytes)

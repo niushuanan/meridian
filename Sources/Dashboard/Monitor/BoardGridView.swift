@@ -63,7 +63,7 @@ struct BoardReviewBar: View {
                     ActionButton("返回画布", action: state.showGrid).controlID("board-grid-back")
                     Hairline(axis: .vertical).frame(height: 12)
                 }
-                let position = index.map { "\($0 + 1) / \(entries.count)　\(entries[$0].status.label)" }
+                let position = index.map { "\($0 + 1) / \(entries.count)　\(entries[$0].recovery?.label ?? entries[$0].status.label)" }
                 Text(position ?? "\(entries.count) / \(entries.count)　已审阅")
                     .ui(12, .medium, Theme.control).monospacedDigit().controlID("board-carousel-position")
             }

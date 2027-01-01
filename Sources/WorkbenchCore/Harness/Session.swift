@@ -154,6 +154,7 @@ struct HarnessPolicy: Sendable {
     let workspace: URL
     var access = AgentAccess.confirm
     var grants = [String]()
+    var collaboration = false
     enum Decision { case allow, reject, ask }
 
     func decide(_ call: HarnessCall) -> Decision {
@@ -162,6 +163,9 @@ struct HarnessPolicy: Sendable {
         if access == .routerOnly {
             return ["meridian_probe_workspace", "meridian_search_rooms", "meridian_search_context", "meridian_read_transcript",
                     "meridian_work_list", "meridian_work_inspect"].contains(name) ? .allow : .reject
+        }
+        if collaboration && ["meridian_agents", "meridian_delegate", "meridian_run_status", "meridian_submit_result"].contains(name) {
+            return .allow
         }
         let reads = ["meridian_work_list", "meridian_work_inspect", "meridian_digest", "meridian_token_stats",
                      "meridian_accounts_status", "meridian_memory_snapshot", "meridian_codex_threads"]

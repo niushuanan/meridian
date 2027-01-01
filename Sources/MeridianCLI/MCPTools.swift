@@ -12,12 +12,26 @@ import WorkbenchCore
         ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
     }
 
-    static func catalog(router: Bool = false) -> [Record] {
+    static func catalog(router: Bool = false, collaboration: Bool = false) -> [Record] {
         var list = [Record]()
         func add(_ name: String, _ description: String, _ properties: Record = [:],
                  _ required: [String] = [], read: Bool = true) {
             list.append(["name": "meridian_" + name, "description": description,
                          "inputSchema": fields(properties, required), "annotations": ["readOnlyHint": read]])
+        }
+        if collaboration {
+            add("agents", "查询本次可委派的 Agent 和权限上限。长结果用 offset 续读。", ["offset": number])
+            add("delegate", "委派独立子任务，重试沿用同一 key。默认只读并共享工作区，workspace 可指定已绑定工作树。",
+                ["agentId": text, "key": text, "instruction": text, "access": one(["verify", "confirm", "full"]),
+                 "mode": one(["async", "wait"]), "timeoutMs": number, "workspace": text],
+                ["agentId", "key", "instruction"], read: false)
+            add("run_status", "查询本轮或直接子任务。读取终态即确认收到。用 itemId 反查交接省略项，用 offset 续读长结果。",
+                ["id": text, "itemId": text, "offset": number], read: false)
+            let strings: Record = ["type": "array", "items": text]
+            add("submit_result", "提交本次结论，无成果传空列表。驳回时请写明原因或问题清单。",
+                ["verdict": one(["pass", "reject", "needs_human"]), "summary": text, "deliverables": strings,
+                 "rejectionReason": text, "findings": strings], ["verdict", "summary", "deliverables"], read: false)
+            return list
         }
         let config = WorkbenchConfig.current
         let workflow = config.workflow

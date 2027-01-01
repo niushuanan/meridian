@@ -239,7 +239,7 @@ enum DeliveryTab: Int, CaseIterable, Sendable {
                 if justFinished(preview.item.id) {
                     dismissPreview()
                 } else if tab != .digest, let task = snapshot.tasks.first(where: { $0.id == preview.item.id }),
-                          task.latest.id != preview.item.latest.id || task.project != preview.item.project {
+                          task.events.last?.id != preview.item.events.last?.id || task.project != preview.item.project {
                     preview.refresh(task)
                 }
             }
