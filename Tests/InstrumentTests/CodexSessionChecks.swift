@@ -26,6 +26,7 @@ extension Core {
         equal(thoughts, ["准备"])
         equal(try await client.prompt(id, "approval"), "批准一次")
         equal(events.map(\.name), ["run_command", "run_command"])
+        equal(events.first?.id, "permit-1")
         equal(events.first?.arguments.text("CommandLine"), "echo 1")
         equal(events.last?.output, "1")
         equal(try await client.open(resuming: "two", access: .verify), "two")
@@ -115,7 +116,7 @@ extension Core {
                 finish()
             elif text == "approval":
                 emit(id="permit",method="item/commandExecution/requestApproval",
-                     params=dict(threadId="one",turnId=turn,itemId="cmd",command="echo 1"))
+                     params=dict(threadId="one",turnId=turn,itemId="cmd",approvalId="permit-1",command="echo 1"))
             elif text == "补充":
                 assert p["clientUserMessageId"] == "late"
                 delta("重新排队")

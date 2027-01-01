@@ -45,6 +45,7 @@ extension Core {
             send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
             answer(turn=dict(id=turn))
 
+    approving = False
     for row in sys.stdin:
         frame=json.loads(row)
         method,p,i=frame.get("method"),frame.get("params",{}),frame.get("id")
@@ -64,7 +65,7 @@ extension Core {
                 log("restart "+sid)
                 submit(summary="新会话执行一次")
                 finish("完成")
-            elif "不要重做" in text:
+            elif "不要重做" in text and not approving:
                 log("correct "+sid)
                 submit(summary="初次成果")
                 finish("已补交")
@@ -74,7 +75,7 @@ extension Core {
                 log("redo "+sid)
                 submit(summary="修订")
                 finish("已修订")
-            elif "测试审批" in text:
+            elif "测试审批" in text or approving:
                 command=dict(toolCallId="ask",name="run_command",rawInput=dict(CommandLine="echo 1"))
                 prompt=i
                 send(id="approval",method="session/request_permission",params=dict(sessionId=sid,toolCall=command,
@@ -89,7 +90,8 @@ extension Core {
             assert frame["result"]["outcome"]["optionId"]=="yes"
             log("approved")
             i=prompt
-            submit(summary="完成审批")
+            if approving: submit(summary="完成审批")
+            approving=True
             finish("完成")
         elif method == "thread/start":
             assert p["sandbox"]=="read-only"

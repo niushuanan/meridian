@@ -31,19 +31,25 @@ extension Core {
         input.id = "approve"
         let single = CollabLoop(id: "check", name: "审批", steps: [Self.collab.steps[0]])
         let approval = try runner.launch(input, loop: single, brief: "测试审批", key: "control", access: .confirm)
-        var requested = false
+        var requests = [String]()
         let controlled = CollaborationHost(runner, cli: cli) { id, event in
             guard case .permission(let call) = event else { return }
-            requested = true
-            do { try runner.answer(id, call: call.id, allow: true) }
+            requests.append(call.id)
+            do {
+                try runner.answer(id, call: call.id, allow: true)
+                try runner.answer(id, call: call.id, allow: true)
+            }
             catch { preconditionFailure(error.localizedDescription) }
         }
         try await controlled.run(scope: approval.scope)
-        equal(requested, true)
+        equal(requests, ["ask", "ask"])
+        equal(try runner.ledger.inspect { db in
+            try db.rows("SELECT COUNT(*) FROM dispatches WHERE operation='approval'") { $0.number(0) }.first
+        } ?? nil, 2)
         equal(try runner.ledger.history(for: "approve").last?.note, "完成审批")
         equal(try runner.ledger.inspect { db in
             try db.rows("SELECT COUNT(*) FROM dispatches WHERE state!='confirmed'") { $0.number(0) }.first
         } ?? nil, 0)
-        print("PASS Collaboration host · ACP → synchronous Codex child → correction → independent review → same-session revision → clean review, live control")
+        print("PASS Collaboration host · ACP → synchronous Codex child → correction → independent review → same-session revision → clean review, repeated approval IDs")
     }
 }

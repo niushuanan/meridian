@@ -32,7 +32,15 @@ extension CollaborationRunner {
 
     func answer(_ id: String, call: String, allow: Bool) throws {
         let bytes = try JSONEncoder().encode(Answer(call: call, allow: allow))
-        try enqueue(id, .approval, key: call, payload: String(decoding: bytes, as: UTF8.self))
+        try ledger.orchestrate { db in
+            // A provider can reuse a tool ID on the next turn. Retries only belong to this prompt.
+            guard let turn = try db.rows("""
+                SELECT id FROM dispatches WHERE execution_id=? AND lane='turns' AND state='claimed'
+                  AND operation!='advance' ORDER BY rowid LIMIT 1
+                """, [id], { $0.text(0) }).first else { throw Problem("审批所在的轮次已经结束。") }
+            try DispatchOutbox.enqueue(db, db.execution(id), .approval, key: turn + ":" + call,
+                                       payload: String(decoding: bytes, as: UTF8.self))
+        }
     }
 
     func unconfirmed(_ root: Execution, reason: String) throws {

@@ -16,8 +16,7 @@ extension CodexSession {
         if !turnID.isEmpty && turn.id.isEmpty { bind(id, turn, turnID: turnID) }
         if let key = frame["id"] {
             guard method.hasSuffix("/requestApproval") else { try unsupported(key); return }
-            let itemID = params.text("itemId")
-            let callID = itemID.isEmpty ? String(describing: key) : itemID
+            let callID = [params.text("approvalId"), params.text("itemId")].first { !$0.isEmpty } ?? String(describing: key)
             turn.approvals[callID] = (key, params["permissions"] as? [String: Any])
             let name = method.split(separator: "/").dropLast().last.map(String.init) ?? "approval"
             let request = Self.call(callID, name, fields: params)
