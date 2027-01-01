@@ -45,16 +45,31 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
     package internal(set) var project: String
     package let source: WorkSource
     package let date: Date
-    package let state: WorkState
+    package fileprivate(set) var state: WorkState
     package fileprivate(set) var stage: WorkStage
     package let step: String
     package let outcome: StepOutcome
     package let progress: Int
-    package let note, ask, deliverable: String
+    package let note: String
+    package fileprivate(set) var ask: String
+    package let deliverable: String
     package let rework: Bool
     package let workspace, branch, mr: String
     package let media: [WorkMedia]
     package var executionID: String?
+
+    // A sibling can keep working while the card stays on another execution's question.
+    fileprivate var parallelStage: WorkStage?
+
+    package var activity: Self {
+        guard let parallelStage else { return self }
+        var own = self
+        own.state = .working
+        own.stage = parallelStage
+        own.ask = ""
+        own.parallelStage = nil
+        return own
+    }
 
     package var headline: String { ask.isEmpty ? note : ask }
     package var client: WorkClient { source.client }
@@ -66,6 +81,17 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
 }
 
 extension Array where Element == WorkEvent {
+    fileprivate func pendingDecision(excluding execution: String?) -> WorkEvent? {
+        var seen = [String: Bool]()
+        for event in reversed() {
+            guard event.state == .needsYou else { break }
+            let id = event.executionID ?? ""
+            guard event.executionID != execution, seen.updateValue(true, forKey: id) == nil else { continue }
+            if event.parallelStage == nil { return event }
+        }
+        return nil
+    }
+
     // A workflow edit moves only the closing event. Earlier visits keep their original clocks.
     package func withTerminal(_ terminal: WorkStage) -> Self {
         guard let last, last.state == .done, last.stage != terminal else { return self }
@@ -105,6 +131,7 @@ extension WorkEvent: DecodableWithConfiguration {
         branch = try row.decode(String.self, forKey: .branch)
         mr = try row.decode(String.self, forKey: .mr)
         executionID = try row.decodeIfPresent(String.self, forKey: .executionID)
+        parallelStage = try row.decodeIfPresent(WorkStage.self, forKey: .parallelStage)
         media = try row.decodeIfPresent([WorkMedia].self, forKey: .media) ?? []
     }
 }
@@ -144,13 +171,21 @@ package struct WorkUpdate: Sendable {
                                 title: conversationTitle ?? old?.source.title ?? "")
         let name = WorkTitle.preferred(rawTitle, conversationTitle: source.title, previous: last?.title)
         if executionID != nil && state == .done { throw Problem("请提交本次执行的结果，由主任务决定何时收工。") }
-        let state = state ?? (executionID != nil ? .working : ask == nil ? last?.state ?? .working : .needsYou)
+        let own = executionID.flatMap { id in history.last { $0.executionID == id }?.activity }
+        let implicit: WorkState = executionID == nil ? (ask == nil ? last?.state ?? .working : .needsYou)
+            : (own?.state == .needsYou ? .needsYou : .working)
+        let state = state ?? implicit
+        let pending = state == .working ? history.pendingDecision(excluding: executionID) : nil
         let prior: WorkEvent?
-        if let executionID { prior = history.last { $0.executionID == executionID } }
+        if executionID != nil { prior = own }
         else if let old, old.executionID == nil, old.outcome == .active, old.stage == last?.stage, state == .working {
             prior = old
-        } else { prior = last }
-        let stage = try workflow.next(self, state: state, previous: prior?.stage ?? last?.stage)
+        } else { prior = last?.activity }
+        var previous = prior?.stage ?? last?.stage
+        if executionID != nil, state == .working, previous == workflow.approval {
+            previous = history.last { $0.executionID == executionID && $0.activity.state == .working }?.activity.stage ?? workflow.entry
+        }
+        let stage = try workflow.next(self, state: state, previous: previous)
         let definition = workflow.definition(stage)
         let defaultProgress = definition?.progress ?? 0
         // A parallel writer may have just checked in from another checkout.
@@ -167,14 +202,14 @@ package struct WorkUpdate: Sendable {
         }
         let progress = state == .done ? 100 : progress ?? fallback
         guard (0...100).contains(progress) else { throw Problem("进度请填 0 到 100 的整数。") }
-        let question = state == .needsYou ? ask ?? last?.ask ?? "" : ""
+        let question = state == .needsYou ? ask ?? prior?.ask ?? "" : pending?.headline ?? ""
         let note = note ?? ask ?? deliverable ?? step ?? state.label
         let outcome = state == .done ? StepOutcome.done : outcome ?? (state == .working ? .active : .waiting)
         return WorkEvent(taskID: last?.taskID ?? taskID,
-                         title: name, project: project, source: source, date: date, state: state,
-                         stage: stage, step: stepName, outcome: outcome, progress: progress, note: note,
+                         title: name, project: project, source: source, date: date, state: pending?.state ?? state,
+                         stage: pending?.stage ?? stage, step: stepName, outcome: outcome, progress: progress, note: note,
                          ask: question, deliverable: deliverable ?? "", rework: rework || outcome == .rejected,
                          workspace: location, branch: branch, mr: mr ?? inherited?.mr ?? "",
-                         media: media, executionID: executionID)
+                         media: media, executionID: executionID, parallelStage: pending == nil ? nil : stage)
     }
 }

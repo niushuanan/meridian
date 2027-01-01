@@ -22,7 +22,8 @@ package struct WorkStep: Identifiable, Sendable {
     static func track(_ events: [WorkEvent]) -> [Self] {
         var steps = [Self]()
         var open = [Int]()
-        for event in events {
+        for record in events {
+            let event = record.activity
             var current: Int?
             for i in open {
                 let step = steps[i]

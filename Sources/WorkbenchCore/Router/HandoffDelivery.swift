@@ -47,7 +47,8 @@ struct HandoffDelivery: Sendable {
         var items = [HandoffContext.Item]()
         var sources = [String: Bool]()
         var scope: RouterScope?
-        for event in events {
+        for record in events {
+            let event = record.activity
             let source = event.source
             if source.client == target.client && source.conversation == target.conversation { continue }
             // A step already carries its predecessor's structured result, including any rejection reason.

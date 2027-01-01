@@ -76,7 +76,7 @@ package struct FactorySnapshot: Sendable {
         }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 
         if !renamed.isEmpty { feed.removeAll { renamed[$0.taskID] == true } }
-        let additions = updates.flatMap { $0.events.suffix(changed[$0.id]!) }.sorted(by: Self.newer)
+        let additions = updates.flatMap { $0.events.suffix(changed[$0.id]!).map(\.activity) }.sorted(by: Self.newer)
         guard !feed.isEmpty else { feed = additions; return }
         var merged = [WorkEvent]()
         merged.reserveCapacity(feed.count + additions.count)

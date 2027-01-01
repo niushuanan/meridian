@@ -70,6 +70,34 @@ extension Core {
         review.state = .needsYou
         review.ask = "是否以财务报表为准？"
         equal(try ledger.append(review).stage, .ok)
+        var sibling = a
+        sibling.executionID = "billing"
+        sibling.state = .working
+        sibling.step = "核对账期"
+        sibling.note = "正在核对第二批"
+        let progress = try ledger.append(sibling)
+        try require(progress.state == .needsYou && progress.ask == review.ask, "并行进度冲掉了待拍板问题")
+        snapshot = try snapshot.refreshed(from: ledger)
+        equal(snapshot.tasks.first?.latest.stage, .ok)
+        equal(snapshot.tasks.first?.steps.last?.stage, .code)
+        equal(snapshot.tasks.first?.steps.last?.outcome, .active)
+        equal(snapshot.feed.first?.headline, sibling.note)
+        equal(snapshot.feed.first?.state, .working)
+        sibling.outcome = .done
+        sibling.deliverable = "第二批清单"
+        try ledger.append(sibling)
+        equal(try ledger.active().first?.ask, review.ask)
+        equal(try ledger.latest(for: ["store"]).first?.state, .needsYou)
+        review.state = nil
+        review.note = "补充差额说明"
+        let questionText = review.ask
+        review.ask = nil
+        equal(try ledger.append(review).ask, questionText)
+        review.state = .working
+        let resolved = try ledger.append(review)
+        equal(resolved.state, .working)
+        equal(resolved.ask, "")
+        equal(resolved.stage, .check)
         review.state = .done
         do { try ledger.append(review); preconditionFailure("子执行误关主单") } catch is Problem {}
         a.state = .done
@@ -77,6 +105,7 @@ extension Core {
         snapshot = try snapshot.refreshed(from: ledger)
         equal(snapshot.tasks.last?.steps.filter { $0.end == nil }.count, 0)
         equal(FactoryStats(snapshot.tasks).reworked, 1)
+        print("PASS Parallel decisions · preserve the asking execution across progress and delivery, release explicitly")
         print("PASS Parallel work · simultaneous slots, stable attention order, newest feed, clarification and rework")
     }
 }
