@@ -96,12 +96,20 @@ extension Meridian {
                 throw Problem("找不到指定的监控看板节点。")
             }
             let dispatcher = BoardDispatcher(profile: profile, root: root)
+            var check: BoardRecovery.Check?
+            if args.has("dispatch") || args.has("result") {
+                guard let job = args["dispatch"], !job.isEmpty, let result = args["result"],
+                      ["delivered", "missing"].contains(result), !args.has("confirm-prod") else { throw Failure.usage }
+                check = .init(job, delivered: result == "delivered", note: args["note"] ?? "")
+            }
             let production = args.has("confirm-prod") ? pin.prodAction : ""
             let receipt: BoardDispatchReceipt
             do {
                 receipt = try await dispatcher.dispatchExecuteVerified(
-                    pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run")
+                    pin: pin, userNote: args["note"] ?? "", codeOnly: production.isEmpty, dryRun: args.has("dry-run"), check: check
                 )
+            } catch let pending as BoardRecovery {
+                throw Problem(pending.hint(pin))
             } catch let pending as BoardPendingDispatch {
                 if pending.queued {
                     throw Problem("\(pending.localizedDescription) 任务 \(pending.taskID) 已排队，再次执行仅查询原对话的回执。")

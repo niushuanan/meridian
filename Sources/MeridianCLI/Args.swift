@@ -58,6 +58,7 @@ struct Args {
         [--dossier 研究包路径] [--prod-action 生产动作] [--route-workspace 目录]
         [--route-conv 对话ID] [--route-conv-title 对话标题] [--collab 协作流程编号]
     meridian board act --id ID [--note 补充意见] [--code-only|--confirm-prod] [--dry-run]
+    meridian board act --id ID --dispatch 派发编号 --result delivered|missing [--note 核实依据]
     act 默认仅改代码。只有 --confirm-prod 授权卡片列明的生产动作，预览请加 --dry-run。
     meridian board schedule [--time HH:MM]
     meridian board verify --id ID --result cleared|recurred [--note 复检结果]
@@ -118,7 +119,7 @@ struct Args {
             keys = ["id", "day", "env", "kind", "title", "summary", "metric", "evidence", "origin", "proposal",
                     "modules", "raw-sample", "media", "gif", "x", "y", "severity", "issue-key", "step", "dossier",
                     "prod-action", "route-workspace", "route-conv", "route-conv-title", "collab"]
-        case "board.act": keys = ["id", "note"]; flags = ["dry-run", "code-only", "confirm-prod"]
+        case "board.act": keys = ["id", "note", "dispatch", "result"]; flags = ["dry-run", "code-only", "confirm-prod"]
         case "board.schedule": keys = ["time"]
         case "board.verify": keys = ["id", "result", "note"]
         case "board.decline": keys = ["id", "reason"]

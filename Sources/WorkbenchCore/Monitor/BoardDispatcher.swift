@@ -106,10 +106,14 @@ package struct BoardDispatcher: Sendable {
 
     package func dispatchExecuteVerified(pin: BoardPin, userNote: String = "", routeOverride: BoardRoutePlan? = nil,
                                          codeOnly: Bool = true, receiptTimeout: Duration? = nil,
-                                         dryRun: Bool = false) async throws -> BoardDispatchReceipt {
+                                         dryRun: Bool = false, check: BoardRecovery.Check? = nil) async throws -> BoardDispatchReceipt {
         let board = BoardLedger(root: root)
+        let saved = try board.pin(id: pin.id)
+        if let saved, !saved.linkedTaskID.isEmpty,
+           let receipt = try await resume(saved, check: check, dryRun: dryRun) { return receipt }
+        guard check == nil else { throw Problem("这条发现没有待核实的协作派发。") }
         if !dryRun {
-            guard let current = try board.pin(id: pin.id), current.status == .unread else {
+            guard let current = saved, current.status == .unread else {
                 throw Problem("这条发现已处理或已移除，请刷新看板。")
             }
             if let waiting = BoardPendingDispatch.queued(current, config: ConfigFile(profile: profile).value, profile: profile) {

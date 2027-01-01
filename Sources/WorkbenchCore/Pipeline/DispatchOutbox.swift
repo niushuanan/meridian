@@ -99,22 +99,30 @@ struct DispatchOutbox: Sendable {
         }
     }
 
-    // Recover only dead writers. Losing an RPC reply does not prove the turn was never started.
+    // A preview never changes leases. A local advance can be replayed without a provider check.
+    static func interrupted(_ db: FactoryConnection, rootID: String) throws -> Job? {
+        try jobs(db, """
+            e.id IN (\(FactoryConnection.tree)) AND d.state IN ('uncertain','claimed')
+            AND d.operation!='advance' ORDER BY d.rowid LIMIT 1
+            """, [rootID]).first
+    }
+
+    // Recover only dead writers in this execution tree. A lost reply does not prove non-delivery.
     func recover(taskID: String, rootID: String = "") throws -> [Job] {
         try ledger.orchestrate { db in
+            let scope = "e.task_id=? AND (?='' OR e.id IN (\(FactoryConnection.tree)))"
+            let keys = [taskID, rootID, rootID]
             let owners = try db.rows("""
                 SELECT DISTINCT d.owner FROM dispatches d JOIN executions e ON e.id=d.execution_id
-                WHERE e.task_id=? AND d.state='claimed'
-                """, [taskID]) { pid_t($0.number(0)) }
+                WHERE \(scope) AND d.state='claimed'
+                """, keys) { pid_t($0.number(0)) }
             for owner in owners where kill(owner, 0) != 0 && errno == ESRCH {
-                for job in try Self.jobs(db, "e.task_id=? AND d.owner=? AND d.state='claimed'", [taskID, String(owner)]) {
+                for job in try Self.jobs(db, "\(scope) AND d.owner=? AND d.state='claimed'", keys + [String(owner)]) {
                     try db.execute("UPDATE dispatches SET state=?,owner=NULL,updated_at=unixepoch() WHERE id=?",
                                    [job.operation.replaySafe ? "pending" : "uncertain", job.id])
                 }
             }
-            return try Self.jobs(db, """
-                e.task_id=? AND d.state='uncertain' AND (?='' OR e.id IN (\(FactoryConnection.tree))) ORDER BY d.rowid
-                """, [taskID, rootID, rootID])
+            return try Self.jobs(db, "\(scope) AND d.state='uncertain' ORDER BY d.rowid", keys)
         }
     }
 

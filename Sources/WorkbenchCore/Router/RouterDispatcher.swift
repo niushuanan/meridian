@@ -137,7 +137,7 @@ package struct RouterDispatcher: Sendable {
         let bytes = try JSONEncoder().encode(codexInput(text, attachments))
         try ledger.orchestrate { db in
             let run = try db.execution(owner.id)
-            guard run.sessionID == owner.sessionID, try db.hasLiveHost(run.id) else {
+            guard run.sessionID == owner.sessionID, try db.liveHost(run.id) != nil else {
                 throw Problem("托管会话已断开，请先在看板恢复协作。")
             }
             let active = try db.rows("""

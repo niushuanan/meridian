@@ -79,6 +79,9 @@ extension Core {
                     submit(summary="两份明细均已核对")
                 log("wake "+sid)
                 finish("已合并")
+            elif "等待宿主退出" in text:
+                submit(summary="原会话已交付")
+                log("submitted "+sid)
             elif "核实后新开" in text:
                 log("restart "+sid)
                 submit(summary="新会话执行一次")

@@ -3,7 +3,7 @@ import Foundation
 import Instrument
 
 extension FactoryConnection {
-    func hasLiveHost(_ id: String) throws -> Bool {
+    func liveHost(_ id: String) throws -> pid_t? {
         let pid = try rows("""
             WITH RECURSIVE owners(id) AS (
                 SELECT ? UNION ALL SELECT e.parent_execution_id FROM executions e JOIN owners USING(id)
@@ -11,7 +11,14 @@ extension FactoryConnection {
             )
             SELECT host_pid FROM executions JOIN owners USING(id) WHERE parent_execution_id IS NULL
             """, [id]) { pid_t($0.number(0)) }.first ?? 0
-        return pid != 0 && (kill(pid, 0) == 0 || errno != ESRCH)
+        return pid > 0 && (kill(pid, 0) == 0 || errno != ESRCH) ? pid : nil
+    }
+
+    func queueDetachedRuns(_ rootID: String) throws {
+        try execute("""
+            UPDATE executions SET status='queued' WHERE id IN (\(Self.tree))
+            AND origin='app_owned' AND status='running'
+            """, [rootID])
     }
 }
 
@@ -26,8 +33,11 @@ extension CollaborationRunner {
         try ledger.orchestrate { db in
             guard let root = try db.executions("scope=? AND parent_execution_id IS NULL", [scope]).first,
                   root.status.active, try db.plan(root.id) != nil else { throw Problem("没有等待执行的协作流程。") }
-            guard try !db.hasLiveHost(root.id) else { throw Problem("该协作流程正在执行。") }
+            guard try db.liveHost(root.id) == nil else { throw Problem("该协作流程正在执行。") }
+            guard try db.rows("SELECT state FROM events WHERE task=? ORDER BY seq DESC LIMIT 1",
+                              [root.taskID], { $0.text(0) }).first != "done" else { throw Problem("这项任务已经收工。") }
             try db.execute("UPDATE executions SET host_pid=? WHERE id=?", [String(getpid()), root.id])
+            try db.queueDetachedRuns(root.id)
             return root
         }
     }
@@ -78,10 +88,7 @@ extension CollaborationRunner {
                 WHERE execution_id IN (\(FactoryConnection.tree)) AND state='claimed' AND owner=?
                 """, [root.id, String(getpid())])
             try db.execute("UPDATE executions SET host_pid=NULL WHERE id=?", [root.id])
-            try db.execute("""
-                UPDATE executions SET status='queued' WHERE id IN (\(FactoryConnection.tree))
-                AND origin='app_owned' AND status='running'
-                """, [root.id])
+            try db.queueDetachedRuns(root.id)
             let last = try db.history(for: root.taskID).last
             guard last?.state != .done && last?.state != .blocked else { return }
             var update = WorkUpdate()
