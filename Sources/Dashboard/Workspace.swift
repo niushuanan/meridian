@@ -68,7 +68,7 @@ import WorkbenchCore
         board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
                                  actions: actions ?? (profile == nil ? Scenes.inertConversations : .init()))
-        memory = MemoryState(live: profile != nil)
+        memory = MemoryState(live: profile != nil, root: root)
         agent.flight.activeCount = { [weak delivery] in delivery?.activeCount }
         agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
         board.workspace = self

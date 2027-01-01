@@ -6,9 +6,21 @@ struct AppMark: View {
     let app: ApplicationUsage
     var size: CGFloat = 24
     var body: some View {
-        Image(nsImage: MemoryArtwork.shared.icon(for: app))
-            .resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            .frame(width: size, height: size).accessibilityHidden(true)
+        Group {
+            switch app.group {
+            case .task: Image(systemName: "list.bullet.rectangle").resizable().scaledToFit()
+            case .agent(let client), .shared(let client):
+                BrandSymbol(brand: client.brand)
+            case nil:
+                if let client = app.mainProcess?.attribution?.client, app.name == client.name {
+                    BrandSymbol(brand: client.brand)
+                } else {
+                    Image(nsImage: MemoryArtwork.shared.icon(for: app))
+                        .resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                }
+            }
+        }
+        .frame(width: size, height: size).foregroundStyle(Theme.ink2).accessibilityHidden(true)
     }
 }
 
@@ -17,17 +29,17 @@ struct MemoryTreemap: View {
 
     var body: some View {
         let items = state.apps
-        let selected = state.current?.path
+        let selected = state.current?.id
         GeometryReader { proxy in
             let size = proxy.size
             let tiles = MemoryTile.layout(items, width: size.width, height: size.height)
             ZStack(alignment: .topLeading) {
-                ForEach(tiles, id: \.app.path) { tile in
+                ForEach(tiles, id: \.app.id) { tile in
                     let rect = tile.frame.applying(.init(scaleX: size.width, y: size.height))
                     // Round shared boundaries once. A half-point gutter exposes one grid pixel at 2×.
                     let x = (rect.minX * 2).rounded() / 2, y = (rect.minY * 2).rounded() / 2
                     let right = (rect.maxX * 2).rounded() / 2, bottom = (rect.maxY * 2).rounded() / 2
-                    let active = selected == tile.app.path
+                    let active = selected == tile.app.id
                     let w = max(0, right - x - Theme.pixel), h = max(0, bottom - y - Theme.pixel)
                     Tile(app: tile.app, density: tile.density, selected: active, width: w, height: h) {
                         state.select(tile.app)
@@ -36,7 +48,7 @@ struct MemoryTreemap: View {
             }.frame(width: size.width, height: size.height, alignment: .topLeading)
                 .background(Theme.line).surfaceCard()
                 .overlay(alignment: .topLeading) {
-                    if let tile = tiles.first(where: { $0.app.path == selected }) {
+                    if let tile = tiles.first(where: { $0.app.id == selected }) {
                         let rect = tile.frame.applying(.init(scaleX: size.width, y: size.height))
                         let x = max(0, ((rect.minX * 2).rounded() - 1) / 2)
                         let y = max(0, ((rect.minY * 2).rounded() - 1) / 2)
@@ -63,7 +75,13 @@ struct MemoryTreemap: View {
         let action: () -> Void
         @State private var hover = false
 
+        private var label: String {
+            if case .shared = app.group, width < 150 { return "共享" }
+            return app.name
+        }
+
         private var inset: CGFloat {
+            if width < 100 { return max(0, min(8, (min(width, height) - 16) / 2)) }
             if width >= 56 && height >= 48 { return min(14, (height - 36) / 2) }
             return min(14, max(0, (min(width, height) - 16) / 2))
         }
@@ -84,15 +102,17 @@ struct MemoryTreemap: View {
         }
 
         @ViewBuilder private func content(_ value: String) -> some View {
-            if width >= 58 && height >= 74 {
+            if width >= 48 && height >= 74 {
                 let spacing: CGFloat = height >= 124 ? 6 : 2
                 VStack(alignment: .leading, spacing: spacing) {
                     AppMark(app: app, size: height >= 80 ? 26 : 20)
                         .padding(.bottom, height >= 90 ? 9 - spacing : 0)
                     if density == .normal {
-                        Text(app.name).ui(13, .medium).lineLimit(1).minimumScaleFactor(0.85)
+                        Text(label).ui(13, .semibold).lineLimit(1).minimumScaleFactor(0.85)
+                        if height >= 136 {
+                            Text("\(app.processes.count) 个进程").ui(11.5, .regular, Theme.control)
+                        }
                         Text(value).ui(width >= 180 ? 18 : 16, .semibold).tracking(-0.35).lineLimit(1)
-                        if height > 119 { Text("\(app.processes.count) 个进程").ui(11.5, .regular, Theme.control) }
                     } else {
                         compactLabels(value)
                     }
@@ -107,18 +127,18 @@ struct MemoryTreemap: View {
             } else if width >= 56 && height >= 48 {
                 VStack(alignment: .leading, spacing: 2) {
                     AppMark(app: app, size: 18)
-                    Text(app.name).ui(11, .medium).lineLimit(1)
+                    Text(label).ui(11, .medium).lineLimit(1)
                 }
             } else if min(width, height) >= 19 {
                 HStack(alignment: .top, spacing: 5) {
                     AppMark(app: app, size: min(20, min(width, height) - 2 * inset))
-                    if width >= 100 { Text(app.name).ui(11, .medium).lineLimit(1) }
+                    if width >= 100 { Text(label).ui(11, .medium).lineLimit(1) }
                 }
             }
         }
 
         @ViewBuilder private func compactLabels(_ value: String) -> some View {
-            Text(app.name).ui(11.5, .medium).lineLimit(1).minimumScaleFactor(0.8)
+            Text(label).ui(11.5, .medium).lineLimit(1).minimumScaleFactor(0.8)
             Text(value).ui(width > 110 ? 16 : 13, .semibold).lineLimit(1).minimumScaleFactor(0.7)
         }
     }

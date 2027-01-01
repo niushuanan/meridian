@@ -6,8 +6,11 @@ import MenuPanel
 struct MemoryBoardView: View {
     let state: MemoryState
     var body: some View {
+        @Bindable var state = state
         VStack(spacing: 0) {
             PageHeader(page: .memory) { _ in
+                InsetSeg(items: MemoryDimension.allCases.map(\.title), selected: $state.dimension.choiceIndex)
+                    .controlID("memory-dimension")
                 Spacer(minLength: 0)
                 Text("每 3 秒更新").ui(11.5, .regular, Theme.control)
                 ActionButton("重新读取", icon: "arrow.clockwise", spinning: state.sampling, action: state.sample)
@@ -20,9 +23,10 @@ struct MemoryBoardView: View {
                     let compact = height < 600
                     VStack(alignment: .leading, spacing: 12) {
                         MemoryOverview(memory: snapshot.system)
+                        if state.pressure.visible { pressureNotice }
                         MemoryTreemap(state: state)
-                            .frame(height: compact ? max(178, height * 0.365) : min(360, height * 0.395))
-                            .accessibilityLabel("应用物理占用，选择应用查看子进程")
+                            .frame(height: min(360, height * (state.pressure.visible ? 0.34 : 0.385)))
+                            .accessibilityLabel(state.dimension.title + "查看内存占用，选择区块查看进程")
                         if let current = state.current {
                             VStack(spacing: 0) {
                                 tools(current)
@@ -48,6 +52,18 @@ struct MemoryBoardView: View {
         }
     }
 
+    private var pressureNotice: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "exclamationmark.triangle").ui(13, .medium, Theme.graphite)
+            Text(state.pressureText).ui(12).lineLimit(2)
+            Spacer(minLength: 0)
+            ActionButton("忽略", trailingIcon: "xmark", height: 24, action: state.ignorePressure)
+                .controlID("memory-ignore").help("本次压力解除前不再提醒")
+        }
+        .padding(.horizontal, 12).frame(minHeight: 34)
+        .insetWell(radius: 8, color: Theme.inset).hairline(radius: 8)
+    }
+
     private func tools(_ app: ApplicationUsage) -> some View {
         @Bindable var state = state
         return HStack(spacing: 6) {
@@ -56,13 +72,14 @@ struct MemoryBoardView: View {
             InsetSeg(items: ["子进程", "全部应用"], selected: $state.table,
                      counts: [app.processes.count, nil], compact: true)
             Spacer(minLength: 0)
-            ActionButton("复制路径") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(app.path, forType: .string)
-            }.disabled(app.background || app.path.isEmpty).help(app.path)
-            ActionButton("安全退出") { state.quit() }.disabled(!app.canQuit || state.pending)
-            ActionButton("强制退出", tint: Theme.failed) { state.requestForce() }
-                .disabled(!app.canQuit || state.pending)
+            if !app.path.isEmpty {
+                ActionButton("复制路径") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(app.path, forType: .string)
+                }.disabled(app.background).help(app.path)
+                ActionButton("安全退出") { state.quit() }.disabled(!app.canQuit || state.pending)
+                ActionButton("强制退出") { state.requestForce() }.disabled(!app.canQuit || state.pending)
+            }
             WorkbenchTextField("搜索应用或进程", text: $state.query, height: 28).frame(width: 146)
         }.padding(.horizontal, 14).frame(height: 46)
             .background(alignment: .bottom) { Hairline() }
@@ -71,7 +88,7 @@ struct MemoryBoardView: View {
 
 struct MemoryQuitDialog: View {
     let state: MemoryState
-    let app: ApplicationUsage
+    let app: MemoryState.Detail
 
     var body: some View {
         ConfirmDialog(
@@ -119,46 +136,77 @@ private struct MemoryOverview: View {
 }
 
 private struct MemoryTable: View {
-    @Bindable var state: MemoryState
+    let state: MemoryState
+    private var all: Bool { state.table == 1 }
 
     var body: some View {
         let rows = state.rows
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                ForEach([MemoryState.Sort.name, .pid, .bytes], id: \.rawValue) { key in
-                    Button { state.sort(key) } label: {
-                        HStack(spacing: 4) {
-                            Text(key.rawValue)
-                            if state.order == key { Image(systemName: state.descending ? "arrow.down" : "arrow.up").font(.system(size: 10)) }
-                        }.ui(11.5, .medium, state.order == key ? Theme.ink : Theme.control).frame(height: 28)
-                            .frame(width: key == .bytes ? 96 : nil, alignment: .trailing)
-                    }.focusEffectDisabled()
-                    if key == .name { Spacer() }
-                }
-            }.frame(height: 30).ruled()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        if state.table == 1 {
-                            Button { state.select(row.app) } label: { detail(row) }.focusEffectDisabled()
-                        } else {
-                            detail(row).textSelection(.enabled)
+        GeometryReader { area in
+            let nameWidth = area.size.width * (all ? 0.34 : 0.28)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    sort(.name).frame(width: nameWidth, alignment: .leading)
+                    sort(.pid).frame(width: 132, alignment: .leading)
+                    Text("任务关联").ui(11.5, .medium, Theme.control).frame(maxWidth: .infinity, alignment: .leading)
+                    sort(.bytes).frame(width: 84, alignment: .trailing)
+                    Color.clear.frame(width: all ? 14 : 132)
+                }.frame(height: 30).ruled()
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { row in
+                            if all {
+                                Button {
+                                    state.dimension = .application
+                                    state.select(row.app)
+                                } label: { detail(row, width: nameWidth) }
+                                    .buttonStyle(.plain).focusEffectDisabled()
+                            } else { detail(row, width: nameWidth) }
                         }
+                        if rows.isEmpty { Text("没有匹配的记录").ui(12, .regular, Theme.control).padding(.top, 10) }
                     }
-                    if rows.isEmpty { Text("没有匹配的记录").ui(12, .regular, Theme.control).padding(.top, 10) }
                 }
             }
-        }.padding(.horizontal, 14).padding(.bottom, 4).frame(maxHeight: .infinity)
+        }.padding(.horizontal, 14).padding(.bottom, 4)
     }
 
-    private func detail(_ row: MemoryState.Detail) -> some View {
-        HStack(spacing: 8) {
-            if state.table == 1 { AppMark(app: row.app, size: 18) }
-            Text(row.name).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Text(row.pid > 0 ? "PID \(String(row.pid))" : "系统进程").ui(11.5, .regular, Theme.control)
-            Text(MemoryState.size(row.bytes, digits: 2)).ui(12.5, .medium).frame(width: 96, alignment: .trailing)
-            if state.table == 1 { Image(systemName: "chevron.right").ui(10, .medium, Theme.control) }
+    private func sort(_ key: MemoryState.Sort) -> some View {
+        Button { state.sort(key) } label: {
+            HStack(spacing: 4) {
+                Text(key.rawValue)
+                if state.order == key {
+                    Image(systemName: state.descending ? "arrow.down" : "arrow.up").font(.system(size: 10))
+                }
+            }.ui(11.5, .medium, state.order == key ? Theme.ink : Theme.control).frame(height: 28)
+        }.buttonStyle(.plain).focusEffectDisabled()
+    }
+
+    private func detail(_ row: MemoryState.Detail, width: CGFloat) -> some View {
+        let name = row.name + (row.process != nil && row.pid == row.app.pid ? "（主进程）" : "")
+        let started = row.started
+        let note = started.isEmpty ? "" : " · " + started
+        let pid = row.pid > 0 ? "PID \(String(row.pid))" + note : "系统进程"
+        let owner = row.owner?.client.name ?? row.app.name
+        return HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                if all { AppMark(app: row.app, size: 18) }
+                Text(name).ui(12.5).lineLimit(1)
+                if !all && !row.name.localizedCaseInsensitiveContains(owner) {
+                    Text(owner).ui(11, .regular, Theme.control).lineLimit(1)
+                }
+            }.frame(width: width, alignment: .leading).help(name + " · " + owner)
+            Text(pid).ui(11.5, .regular, Theme.control).frame(width: 132, alignment: .leading)
+            Text(row.relation).ui(12).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).help(row.relation)
+            Text(MemoryState.size(row.bytes, digits: 2)).ui(12.5, .medium).frame(width: 84, alignment: .trailing)
+            if all {
+                Image(systemName: "chevron.right").ui(10, .medium, Theme.control).frame(width: 14)
+            } else {
+                HStack(spacing: 0) {
+                    if row.app.canQuit {
+                        ActionButton("安全退出", height: 24) { state.quit(row) }
+                        ActionButton("强制退出", height: 24) { state.requestForce(row) }
+                    }
+                }.frame(width: 132, alignment: .trailing).disabled(state.pending)
+            }
         }.frame(minHeight: 36).ruled().contentShape(Rectangle())
     }
 }

@@ -27,6 +27,7 @@ import SwiftUI
                     exit(0)
                 }
                 if CommandLine.arguments.contains("--chrome") {
+                    try await testMemoryBoard(work)
                     try await testEfficiency(work)
                     try BrandChecks.run(proof: nil)
                     try checkSprite()

@@ -4,10 +4,10 @@ import Instrument
 @MainActor package enum ApplicationActions {
     package enum Exit: Sendable {
         case exited, waiting
-        package var message: String {
+        package func message(for name: String) -> String {
             switch self {
-            case .exited: "应用已退出。"
-            case .waiting: "应用仍在运行，请检查是否正在等待保存。"
+            case .exited: "\(name) 已退出。"
+            case .waiting: "\(name) 仍在运行，请检查是否正在等待保存。"
             }
         }
     }
