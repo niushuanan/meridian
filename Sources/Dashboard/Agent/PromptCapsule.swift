@@ -78,7 +78,8 @@ struct PromptBody<Content: View>: View {
     private var footer: some View {
         HStack(spacing: 5) {
             PromptTool(symbol: "paperclip", label: "添加附件", action: state?.chooseFiles)
-            PromptTool(symbol: "mic", label: "继续口述", action: state?.listen)
+            PromptTool(symbol: "camera", label: "截取窗口  ⌥⌘S", action: state?.attachWindow)
+                .disabled(state?.windowCapture != nil).controlID("agent-capture")
             if let state {
                 PresetTrigger(state: state)
                 if state.savingFiles { Text("正在添加").ui(11, .medium, HudPalette.muted) }
@@ -87,12 +88,13 @@ struct PromptBody<Content: View>: View {
                 }
                 Spacer(minLength: 2)
                 if state.editing && state.issue.isEmpty { Text("⇧↩ 换行").ui(10.5, .regular, HudPalette.muted) }
-                SendAction(state: state)
             } else {
                 PresetLabel()
                 Spacer(minLength: 2)
-                SendLabel().scrollTargetFrame("agent-idle-send")
             }
+            PromptTool(symbol: "mic", label: "继续口述", action: state?.listen)
+            if let state { SendAction(state: state) }
+            else { SendLabel().scrollTargetFrame("agent-idle-send") }
         }.frame(height: 24)
     }
 }

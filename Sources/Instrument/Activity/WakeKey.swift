@@ -43,6 +43,13 @@ package struct WakeKey: Sendable, Equatable {
         return state.rawValue & (sides.0 | sides.1) == expected
     }
 
+    package func matchesCapture(code: Int, flags: CGEventFlags, held: Bool) -> Bool {
+        var modifiers = flags.intersection(Self.mask)
+        guard code == 1, self.code != code || self.flags != modifiers.rawValue else { return false }
+        if held { modifiers.remove(.maskShift) }
+        return modifiers == [.maskCommand, .maskAlternate]
+    }
+
     package static func load(_ defaults: UserDefaults?) -> WakeKey {
         guard let value = defaults?.dictionary(forKey: key), let code = value["code"] as? Int,
               let flags = value["flags"] as? NSNumber, let label = value["label"] as? String else { return .standard }
@@ -81,7 +88,9 @@ package struct WakeGesture {
             return changed && !holding ? interrupt() : release()
         }
         guard !waitingForRelease else { return nil }
-        if holding && binding.matches(flags) && flags.contains(.maskCommand) { return nil }
+        if holding && binding.matches(flags) && !modifiers.intersection([.maskCommand, .maskAlternate]).isEmpty {
+            return nil
+        }
         guard !changed, modifiers == WakeKey.modifier(binding.code), binding.matches(flags) else {
             waitingForRelease = true
             return interrupt()
@@ -98,7 +107,7 @@ package struct WakeGesture {
         }
         if holding {
             if type == .leftMouseDown || (type == .keyDown && code == 9 && flags.contains(.maskCommand)) { return nil }
-            if binding.isModifier && type == .flagsChanged && code != binding.code { return nil }
+            if type == .flagsChanged && code != binding.code && flags.rawValue & binding.flags == binding.flags { return nil }
         }
         if type == .keyUp && code != binding.code { return nil }
         let modifiers = flags.intersection(WakeKey.mask)

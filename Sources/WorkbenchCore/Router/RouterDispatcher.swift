@@ -39,7 +39,8 @@ package struct RouterDispatcher: Sendable {
         let core = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !core.isEmpty else { throw Problem("请先写下要发送的内容。") }
         let preset = preset.flatMap { $0.matches(target) ? $0 : nil }
-        let text = RouterPresetStore.compose(prompt: core, preset: preset)
+        let composed = RouterPresetStore.compose(prompt: core, preset: preset)
+        let text = try WindowContext.appending(to: composed, attachments: attachments)
         let subject = String(Evidence.redact(title.isEmpty ? core : title).prefix(22))
         let config = try ConfigFile(profile: profile).read()
         let agent = (config?.agents ?? WorkClient.builtins).first { $0.client == target.client }

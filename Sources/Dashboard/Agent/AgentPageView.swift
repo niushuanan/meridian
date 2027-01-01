@@ -14,6 +14,10 @@ struct AgentPageView: View {
         VStack(spacing: 0) {
             PageHeader(page: .agent) { _ in
                 Spacer(minLength: 0)
+                if !state.floating && state.stage == .idle {
+                    ActionButton("截取窗口", icon: "camera", height: 26, action: state.attachWindow)
+                        .controlID("agent-window").help("截取上一个窗口并附到草稿  ⌥⌘S")
+                }
                 let routing = state.routing
                 ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
                     state.recorder.cancel()

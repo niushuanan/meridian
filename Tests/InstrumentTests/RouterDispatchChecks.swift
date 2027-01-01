@@ -11,6 +11,7 @@ extension Core {
         try Data().write(to: base.appending(path: "dispatch-bridge.alive"))
         let store = RouterAttachmentStore(root: root)
         let image = try store.save(Data([1, 2]), name: "input.png")
+        try testWindowCapture(image)
         let document = try store.save(Data([3]), name: "brief.pdf")
         let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
         equal(mode?.intValue, 0o600)

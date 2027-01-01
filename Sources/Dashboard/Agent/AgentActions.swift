@@ -62,6 +62,10 @@ extension AgentState {
     func shortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !fading else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if recorder.binding.matchesCapture(code: Int(event.keyCode), flags: CGEventFlags(rawValue: UInt64(flags.rawValue)), held: held) {
+            if !event.isARepeat { attachWindow() }
+            return true
+        }
         let shortcuts = held ? flags.subtracting(.shift) : flags
         if shortcuts == .command, event.keyCode == 9 {
             if locked { return true }

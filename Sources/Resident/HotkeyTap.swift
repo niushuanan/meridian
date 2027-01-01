@@ -113,6 +113,10 @@ import Instrument
         }
         guard !recording, event.timestamp > gesture.syncedAt else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        if type == .keyDown && gesture.binding.matchesCapture(code: code, flags: event.flags, held: gesture.holding) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { link?.captureWindow() }
+            return true
+        }
         let combo = type == .keyDown && code == gesture.binding.code && gesture.binding.flags != 0 &&
             event.flags.intersection(WakeKey.mask).rawValue == gesture.binding.flags
         if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return combo }

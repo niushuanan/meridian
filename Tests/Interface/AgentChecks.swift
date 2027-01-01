@@ -207,6 +207,22 @@ extension InterfaceChecks {
         await state.importing?.value
         try require(state.stage == .listening && state.held && state.attachments.count == 1 && !state.canSend,
                     "粘贴图片中断了录音或提前启用了发送")
+        guard let png = paste.data(forType: .png) else { throw Problem("缺少隔离窗口样本") }
+        let target = WindowTarget(id: 73, pid: 72, bounds: CGRect(x: 0, y: 0, width: 960, height: 640))
+        state.captureWindow(target, onPage: true, image: { _ in png }, accessibility: { _ in
+            WindowContext([.init(role: "AXButton", text: "示例按钮", depth: 1)])
+        })
+        try require(state.savingFiles, "截图还没保存就允许发送")
+        await state.windowCapture?.value
+        try require(state.stage == .listening && state.held && state.attachments.count == 2 &&
+                    state.attachments.last?.window?.elements.first?.text == "示例按钮" &&
+                    state.shipment == nil && state.prompt.isEmpty, "窗口上下文脱离了当前草稿或提前发送")
+        state.held = false
+        state.attachments.removeFirst()
+        Scenes.composed(state)
+        try await Capture.settle(window)
+        try require(Capture.frame(window, "agent-capture") != nil, "未找到窗口截图按钮")
+        try Capture.save(root, work, "commander-snapshot-compact")
         state.reset()
         Scenes.composed(state)
         state.selectPreset("standard-dev")

@@ -45,7 +45,7 @@ package struct QuickAccount: Codable, Sendable, Equatable, Identifiable {
 // No arbitrary strings for shell execution, credentials, file paths or user messages on this channel.
 package struct Message: Sendable, Codable {
     package enum Action: String, Sendable, Codable {
-        case routerSync
+        case routerSync, snapShot
         case voicePrepare, voiceToggle, voiceStart, voiceStop, voiceCancel, keyCapture, keyResume, keyEnabled, keyDisabled
         case open, assistant, account, check, cancel, refresh, batch, activity, status, ready, close, quit
     }
@@ -54,6 +54,7 @@ package struct Message: Sendable, Codable {
     }
     package let action: Action
     package var page: Page?
+    package var window: WindowTarget?
     package var id = ""
     package var status: Status?
     package var sequence: UInt64 = 0

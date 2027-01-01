@@ -68,7 +68,6 @@ extension AgentState {
         issue = ""
         fileBatches.append((urls, image, convert))
         guard importing == nil else { return }
-        savingFiles = true
         importing = Task {
             while !fileBatches.isEmpty {
                 let batch = fileBatches.removeFirst()
@@ -88,7 +87,6 @@ extension AgentState {
                     issue = error.localizedDescription
                 }
             }
-            savingFiles = false
             importing = nil
         }
     }
