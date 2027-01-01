@@ -37,6 +37,7 @@ package struct BoardDispatchReceipt: Sendable, Equatable {
     }
 
     package var summary: String {
+        if mode == "collaboration" { return "Meridian 已接手协作，请在交付流水线查看进度。" }
         if queued { return "消息已在目标对话排队，等待接收端确认。" }
         if let previewIssue { return "仅预览，\(previewIssue)" }
         if mode == "dry-run" { return fellBackToNew ? "仅预览，原对话已失效，将在同一项目新建对话" : "仅预览，任务未发出" }
@@ -97,7 +98,7 @@ package struct BoardDispatcher: Sendable {
     private func destination(_ plan: BoardRoutePlan, dryRun: Bool, collect: Bool = false) throws -> BoardResolvedRoute {
         let route = BoardRouting(profile: profile).resolve(plan, defaultWorkspace: workspacePath, collect: collect)
         if !dryRun, let error = route.error { throw Problem(error) }
-        if !dryRun, let agent = route.agent, agent.usesDesktopBridge, !bridge.active {
+        if !dryRun, route.managed == nil, let agent = route.agent, agent.usesDesktopBridge, !bridge.active {
             throw Problem("任务未发出，请先启用桌面派发桥。")
         }
         return route
@@ -125,6 +126,9 @@ package struct BoardDispatcher: Sendable {
         let note = userNote.trimmingCharacters(in: .whitespacesAndNewlines)
         let taskID = pin.linkedTaskID.isEmpty ? BoardLedger.shortID() : pin.linkedTaskID
         let prompt = executePrompt(pin: pin, userNote: note, target: target, taskID: taskID, codeOnly: codeOnly)
+        if let loop = target.managed {
+            return try await collaborate(loop, target: target, task: taskID, pin: pin, title: title, note: note, brief: prompt)
+        }
         var pending = BoardPendingDispatch(taskID: taskID, note: note, target: target, pinID: pin.id, title: title,
                                            taskTitle: String(pin.title.prefix(22)), media: pin.media)
         pending.delivery = try await submit(pending.requestID, target, title: title, prompt: prompt,
@@ -322,7 +326,8 @@ package struct BoardDispatcher: Sendable {
         }
         for (i, step) in pin.resolvedSteps.enumerated() { lines.append("\(i + 1). \(step)") }
         for image in pin.media { lines.append("用 read_file 查看已有基准图 \(image.path)（\(image.caption)），无需重复出图。") }
-        lines.append(target.instructions)
+        if target.managed == nil { lines.append(target.instructions) }
+        else { lines[0] = "Meridian 任务 ID 为 \(taskID)。只执行当前步骤，由宿主协调后续工作。" }
         return lines.joined(separator: "\n")
     }
 }

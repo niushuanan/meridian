@@ -80,6 +80,17 @@ import WorkbenchCore
 let arguments = Array(CommandLine.arguments.dropFirst())
 let json = arguments.contains("--json")
 let words = arguments.filter { $0 != "--json" }
+if arguments == ["--collaboration-worker"] {
+    do {
+        let app = try Meridian(Args(["mcp"]))
+        guard let scope = readLine(), !scope.isEmpty else { throw Failure.usage }
+        try await CollaborationRunner(profile: app.profile).serve(scope)
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data((Evidence.redact(error.localizedDescription) + "\n").utf8))
+        exit(1)
+    }
+}
 if words.first == "mcp" {
     do {
         let router = arguments == ["mcp", "--router"]

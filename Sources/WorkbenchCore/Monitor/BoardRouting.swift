@@ -35,6 +35,7 @@ package struct BoardResolvedRoute: Equatable, Sendable {
     package let fellBackToNew: Bool
     package let error: String?
     var agent: AgentProfile?
+    var managed: CollabLoop?
     var instructions = ""
     var projectName = ""
     package var action: String { plan.isNewConversation ? "new" : "send" }
@@ -168,6 +169,13 @@ package struct BoardRouting: Sendable {
         }
         let loop = config.collaboration.loops.first { $0.id == target.collab.rawValue }
         if !target.collab.rawValue.isEmpty && loop == nil { return unavailable("该协作流程已移除，请重新选择。") }
+        if let loop, plan.isNewConversation, loop.steps.first?.agentID == client.rawValue {
+            let ready = CollaborationPolicy.available(in: config, profile: profile)
+            if loop.steps.allSatisfy({ step in ready.contains { $0.id == step.agentID } }) {
+                return BoardResolvedRoute(plan: target, fellBackToNew: false, error: nil, agent: config.dispatchAgent,
+                                          managed: loop, projectName: projectName(path, config))
+            }
+        }
         var instructions = [loop?.name ?? "按任务需要自由协作。"]
         for step in loop?.steps ?? [] {
             guard let agent = config.agent(step.agentID), agent.enabled else {

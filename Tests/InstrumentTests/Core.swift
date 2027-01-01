@@ -48,6 +48,7 @@ import Foundation
         try await suite.testCollaboration()
         try await suite.testCollaborationMCP()
         try await suite.testCollaborationHost()
+        try await suite.testBoardCollaboration()
         try await suite.testAccounts()
         try await suite.testAntigravityQuota()
         try await withThrowingTaskGroup(of: Void.self) { group in
