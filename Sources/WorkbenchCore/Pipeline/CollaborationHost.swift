@@ -10,6 +10,7 @@ import Instrument
     let receive: Listener?
     private var sessions = [String: ManagedSession]()
     private var pending = [String: Task<Void, Never>]()
+    private var releasing = [String: Task<Void, Never>]()
     private var stopping = false
     private var failure: Error?
     private var evidence = [String: HandoffEvidence]()
@@ -68,9 +69,12 @@ import Instrument
             switch job.operation {
             case .advance:
                 try runner.advance(job)
-                if try !runner.execution(run.id).status.active {
-                    await sessions.removeValue(forKey: run.id)?.shutdown()
+                if try !runner.execution(run.id).status.active, let session = sessions.removeValue(forKey: run.id) {
                     evidence[run.id] = nil
+                    // The writer owns the thread until process exit. Only its successor needs to wait.
+                    releasing[run.sessionKey] = pending[job.id]
+                    await session.shutdown()
+                    releasing[run.sessionKey] = nil
                 }
             case .interrupt, .stop, .approval:
                 guard let session = sessions[run.id] else { throw Problem("原执行进程已断开，请先核对会话。") }
@@ -123,6 +127,7 @@ import Instrument
             sessions[run.id] = session
             if !run.sessionID.isEmpty, try runner.handoff(run).needsNewSession { run.sessionID = "" }
             opening = run.sessionID.isEmpty
+            if !opening { await releasing[run.sessionKey]?.value }
             run.sessionID = try await session.open(run, receive: listener)
         }
         run = try runner.bind(run.id, session: run.sessionID)

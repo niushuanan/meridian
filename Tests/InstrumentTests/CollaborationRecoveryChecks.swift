@@ -63,6 +63,22 @@ extension Core {
         let task = WorkItem(try ledger.history(for: "stop"))
         equal(task?.state, .paused)
         equal(task?.steps.contains { $0.outcome == .active }, false)
+        var input = WorkUpdate()
+        input.id = "resume"
+        input.project = "收银"
+        input.workspace = profile.path
+        input.title = "查看订单"
+        let pair = CollabLoop(id: "resume", name: "分步查证", steps: [
+            .init(id: "read", agentID: "codex", stageID: "code", action: "读取订单"),
+            .init(id: "check", agentID: "codex", stageID: "check", action: "核对接力")
+        ])
+        let plan = try runner.launch(input, loop: pair, brief: "同端接力", key: "check", access: .verify)
+        try await CollaborationHost(runner, cli: cli).run(scope: plan.scope)
+        let handover = try String(contentsOf: logs, encoding: .utf8).split(separator: "\n").suffix(2).map { $0.split(separator: " ") }
+        equal(handover.map { String($0[0]) }, ["first", "second"])
+        equal(handover[0][1], handover[1][1])
+        equal(try ledger.history(for: "resume").last?.note, "同一会话继续")
+        print("PASS Sequential Codex · wait for previous writer to exit, resume same session with pinned effort")
         print("PASS Host recovery · no speculative resend, confirm receipt, force fresh session, native stop during pending turn")
     }
 }

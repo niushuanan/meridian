@@ -72,6 +72,7 @@ struct Execution: Sendable {
     var stepID = ""
     var requestKey: String
     var scope = UUID().uuidString
+    var sessionKey: String { client.rawValue + ":" + sessionID }
 
     func requireControl() throws {
         guard origin == .appOwned else { throw Problem("此执行由客户端管理，只能查看进度。") }

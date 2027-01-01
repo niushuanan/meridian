@@ -46,6 +46,7 @@ extension Core {
             answer(turn=dict(id=turn))
 
     approving = False
+    holds_lock = False
     for row in sys.stdin:
         frame=json.loads(row)
         method,p,i=frame.get("method"),frame.get("params",{}),frame.get("id")
@@ -104,16 +105,33 @@ extension Core {
             if approving: submit(summary="完成审批")
             approving=True
             finish("完成")
-        elif method == "thread/start":
+        elif method in ("thread/start", "thread/resume"):
             assert p["sandbox"]=="read-only"
-            sid=str(uuid.uuid4())
+            if method == "thread/resume":
+                if (root/"writer").exists():
+                    send(id=i,error=dict(code=-32600,message="thread already has an active writer"))
+                    continue
+                sid=p["threadId"]
+                assert p["config"]["model_reasoning_effort"]=="medium"
+            else: sid=str(uuid.uuid4())
             server=p["config"]["mcp_servers.meridian"]
             answer(thread=dict(id=sid))
         elif method == "turn/start":
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "核算明细" in text:
+            if "同端接力" in text:
+                (root/"writer").touch()
+                holds_lock=True
+                log("first "+sid)
+                submit(summary="已读订单")
+                finish("第一步结束")
+            elif "核对接力" in text:
+                assert method=="turn/start" and "已读订单" in text
+                log("second "+sid)
+                submit(summary="同一会话继续")
+                finish("第二步结束")
+            elif "核算明细" in text:
                 label = text.splitlines()[0][-1]
                 (root/label).touch()
                 until = time.monotonic()+6
@@ -145,5 +163,8 @@ extension Core {
             log("stopped")
             send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="interrupted")))
             answer()
+    if holds_lock:
+        time.sleep(.4)
+        (root/"writer").unlink()
     """#
 }
