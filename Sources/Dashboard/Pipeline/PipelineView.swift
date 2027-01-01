@@ -18,7 +18,9 @@ struct PipelineView: View {
                     }
                     if !state.notice.isEmpty {
                         Notice(title: state.notice)
-                    } else if state.data.tasks.isEmpty && state.tab != .timeline {
+                    } else if state.data.tasks.isEmpty &&
+                                (state.tab != .timeline ||
+                                 (model.approvals.items.isEmpty && model.approvals.issue.isEmpty && !model.phone.enabled)) {
                         if state.loading { Notice(title: "正在读打卡记录") }
                         else { FactoryEmpty(state: state) }
                     } else {
