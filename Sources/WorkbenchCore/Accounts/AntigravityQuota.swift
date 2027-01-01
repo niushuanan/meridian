@@ -18,16 +18,14 @@ package struct AntigravityQuota: Sendable {
 
     private let profile: URL
     private let executable: URL
-    private let scratch: URL
     private let unified: Bool
     private static let legacy = "antigravity-oauth-token"
     private static let token = legacy + "-unified"
     private static let marker = token + "-session"
 
-    package init?(profile: URL, scratch: URL = FileManager.default.temporaryDirectory) {
+    package init?(profile: URL) {
         guard let binary = ConfigDetect(profile: profile).executable("agy") else { return nil }
         self.profile = profile
-        self.scratch = scratch
         executable = binary
         let choice = ProcessInfo.processInfo.environment["AGY_UNIFIED_LOGIN"] ?? ""
         unified = ["", "1", "true", "on"].contains(choice.lowercased())
@@ -70,6 +68,9 @@ package struct AntigravityQuota: Sendable {
     package func read(allowPrompt: Bool = false) async throws -> [Bucket] {
         try Task.checkCancellation()
         let original = try credential(allowPrompt: allowPrompt)
+        // On macOS Foundation can return the user's temp directory even when the launcher supplied a private one.
+        let scratch = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
         let directory = scratch.appending(path: UUID().uuidString)
         try PrivateFile.directory(directory)
         defer { try? FileManager.default.removeItem(at: directory) }

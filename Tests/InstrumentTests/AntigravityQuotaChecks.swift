@@ -46,7 +46,7 @@ extension Core {
         """#
         try script.write(to: program, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-        let probe = AntigravityQuota(profile: root, scratch: root)!
+        let probe = AntigravityQuota(profile: root)!
         try PrivateFile.replace(file, with: Data("original".utf8))
         let limits = try await probe.read()
         equal(limits.map(\.remaining), [40, 0, 80])
