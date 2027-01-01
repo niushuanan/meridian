@@ -201,6 +201,13 @@ extension InterfaceChecks {
         guard let root = window.contentView?.superview else { throw Problem("缺少派发验收窗口") }
         try await Capture.settle(window)
         paste.setData(try Capture.raster(root).representation(using: .png, properties: [:]), forType: .png)
+        state.stage = .listening
+        state.held = true
+        try require(state.attach(paste), "录音中粘贴截图失败")
+        await state.importing?.value
+        try require(state.stage == .listening && state.held && state.attachments.count == 1 && !state.canSend,
+                    "粘贴图片中断了录音或提前启用了发送")
+        state.reset()
         Scenes.composed(state)
         state.selectPreset("standard-dev")
         try require(state.attach(paste), "No screenshot on the pasteboard")

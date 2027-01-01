@@ -105,7 +105,8 @@ import SwiftUI
                     if panel.acceptsKeys, let tap = panel.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                     return false
                 }
-                guard panel.acceptsKeys, !panel.isKeyWindow, !panel.state.held, let key = NSEvent(cgEvent: event) else { return false }
+                guard panel.acceptsKeys, !panel.isKeyWindow, let key = NSEvent(cgEvent: event) else { return false }
+                if panel.state.held && !(key.keyCode == 9 && key.modifierFlags.contains(.command)) { return false }
                 return panel.state.shortcut(key)
             }
             return handled ? nil : Unmanaged.passUnretained(event)
