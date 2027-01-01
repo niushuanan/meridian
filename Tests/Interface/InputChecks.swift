@@ -208,6 +208,41 @@ extension InterfaceChecks {
 
 extension InterfaceChecks {
     // Reopen the dashboard after queuing, with the simulated client now closed.
+    func testCommandIsolation(_ work: URL) async throws {
+        let profile = work.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        _ = try AgentFixture.install(at: profile)
+        let model = Workspace(profile: profile, root: profile.appending(path: "store"))
+        let command = model.commands
+        command.connect(to: ConfigDetect.agy)
+        let until = ContinuousClock.now + .seconds(6)
+        command.open()
+        command.query = "same question"
+        command.ask(page: .agent, task: "")
+        while command.approvals.isEmpty && command.busy && ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try require(command.approvals.first?.copyText == "first", "No permission before cancellation")
+        command.escape()
+        command.query = "same question"
+        command.ask(page: .agent, task: "")
+        while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
+        try require(command.answer == "fresh" && command.issue.isEmpty && command.approvals.isEmpty,
+                    "Cancelled events escaped into the next command: \(command.issue)")
+        command.query = "start steer"
+        command.ask(page: .agent, task: "")
+        while command.answer == nil && command.busy && ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try require(command.canSteer && command.query.isEmpty, "命令栏执行中不能补充指令")
+        command.query = "append detail"
+        model.submit()
+        while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
+        await command.client?.shutdown()
+        try require(command.answer == "started appended" && command.issue.isEmpty, "追加指令中断了命令栏回复")
+        print("PASS Command bar · Escape isolates text and approvals, immediate retry and steering keep the session")
+    }
+
     func testAccountFlow(_ work: URL) async throws {
         let root = work.appending(path: "ui-accounts-\(UUID().uuidString)")
         let manager = FileManager.default

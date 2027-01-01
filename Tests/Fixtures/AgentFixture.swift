@@ -105,7 +105,7 @@ enum AgentFixture {
                 answer(i, stopReason="end_turn")
                 continue
             prompts[sid] = i
-            if text == "start steer":
+            if text.endswith("start steer"):
                 chunk(sid, "started ")
                 continue
             if role == "route" and "本地检索线索" in text:

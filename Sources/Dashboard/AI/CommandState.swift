@@ -119,7 +119,6 @@ import MenuPanel
 
     func resetAnswer() {
         request?.cancel()
-        request = nil
         answering = nil
         busy = false
         thinking = false
@@ -186,7 +185,9 @@ import MenuPanel
         除非用户明确要求执行，建议操作只列出来。不要复述隐私信息或内部 ID。
         用户问题：\(Evidence.redact(question))
         """
-        request = Task {
+        // Escape cancels asynchronously. Finish the old turn before reusing its session and event listener.
+        request = Task { [previous = request] in
+            await previous?.value
             defer {
                 if !Task.isCancelled {
                     if canSteer && query.isEmpty { query = question }
