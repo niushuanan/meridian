@@ -143,8 +143,82 @@ extension Core {
         server.revoke(phone)
         _ = try await send("/state", token: token, expect: 401)
         _ = try await send("/decision", first, token: token, expect: 401)
+        _ = try await send("/agent/list", token: token, expect: 401)
         server.stop()
         equal(server.enabled || !server.devices.isEmpty || !server.code.isEmpty, false)
-        print("PASS Remote approval · loopback, 401, expiry, Mac consent, live sequence, atomic ACP decision, isolated Codex worker and revoke")
+        try await testRemoteAgentControl(profile: profile, center: center, session: session, port: server.port)
+        print("PASS Remote approval · loopback, 401, expiry, Mac consent, live sequence, atomic ACP decision, isolated Codex worker, mobile agent control and revoke")
+    }
+
+    @MainActor private func testRemoteAgentControl(
+        profile: URL, center: ApprovalCenter, session: URLSession, port: UInt16
+    ) async throws {
+        let workspace = profile.appending(path: "Workspace/mobile")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let thread = UUID().uuidString.lowercased()
+        let createdID = UUID().uuidString.lowercased()
+        _ = try CodexControlFixture.installCodexCLI(in: profile, newThreadID: createdID)
+        let log = try CodexControlFixture.seedThread(
+            in: profile, id: thread, cwd: workspace.path, title: "手机遥控主线", running: true, asyncQuestion: "是否直接发布？"
+        )
+        let desktop = StubCodexDesktop()
+        desktop.onSteer = { _, _ in try? CodexControlFixture.appendUserMessage(to: log, text: "立刻引导执行") }
+        desktop.onAnswer = { _, ans in if let a = ans.first { try? CodexControlFixture.appendUserMessage(to: log, text: a) } }
+
+        let server = RemoteApprovalServer(center, profile: profile)
+        server.port = port
+        server.codexDesktop = desktop
+        defer { server.stop() }
+        let base = "http://127.0.0.1:\(port)"
+        @MainActor func call(_ path: String, _ fields: [String: Any]? = nil, token: String = "", expect status: Int = 200) async throws -> [String: Any] {
+            var req = URLRequest(url: URL(string: base + path)!, timeoutInterval: 10)
+            if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+            if let fields {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpMethod = "POST"
+                req.httpBody = try JSONSerialization.data(withJSONObject: fields)
+            }
+            let (data, resp) = try await session.data(for: req)
+            let http = resp as! HTTPURLResponse
+            try require(http.statusCode == status, "手机遥控 \(path) 返回 \(http.statusCode)，预期 \(status)")
+            return object(data) ?? [:]
+        }
+        server.start()
+        try await waitForApproval { !server.code.isEmpty }
+        _ = try await call("/agent/list", expect: 401)
+        let paired = try await call("/pair", ["code": server.code], expect: 202)
+        let tok = paired.text("token")
+        _ = try await call("/agent/list", token: tok, expect: 401)
+        server.allow(server.devices[0].id)
+
+        let state = try await call("/state", token: tok)
+        equal(state["agentEnabled"] as? Bool, true)
+        let listed = try await call("/agent/list", token: tok)
+        let agents = listed["agents"] as? [[String: Any]] ?? []
+        precondition(agents.contains { $0.text("id") == "codex" && $0["ready"] as? Bool == true })
+
+        let sessions = try await call("/agent/sessions?client=codex&limit=5", token: tok)
+        equal(sessions.number("count"), 1)
+        let status = try await call("/agent/status?client=codex&session=\(thread)", token: tok)
+        equal(status.text("status"), "running")
+        let qs = try await call("/agent/questions?client=codex", token: tok)
+        equal(qs.number("totalPendingQuestions"), 1)
+
+        let sent = try await call("/agent/send", [
+            "client": "codex", "session": thread, "message": "立刻引导执行", "delivery": "steer"
+        ], token: tok)
+        equal(sent.text("delivered"), "steered")
+        equal(desktop.steerCalls, 1)
+
+        let answered = try await call("/agent/answer", [
+            "client": "codex", "session": thread, "message": "直接发版"
+        ], token: tok)
+        equal(answered.text("via"), "desktop_ax_question_row3")
+        equal(desktop.answerCalls, 1)
+
+        let created = try await call("/agent/new", [
+            "client": "codex", "workspace": workspace.path, "message": "手机发起新任务"
+        ], token: tok)
+        equal(created.text("session"), createdID)
     }
 }

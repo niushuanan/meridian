@@ -12,6 +12,7 @@ import Security
     }
 
     package internal(set) var port: UInt16 = 47837
+    package var codexDesktop: (any CodexDesktopBridge)?
     package private(set) var devices = [Device]()
     package private(set) var code = ""
     package private(set) var issue = ""
@@ -19,7 +20,7 @@ import Security
     package var enabled: Bool { listener != nil }
     private var listener: NWListener?
     private let center: ApprovalCenter
-    private let profile: URL?
+    let profile: URL?
     @ObservationIgnored var connections = [RemoteHTTP]()
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var expires = ContinuousClock.now
@@ -55,7 +56,7 @@ import Security
                         }
                     case .failed(let error), .waiting(let error):
                         self.stop()
-                        self.issue = "无法开启手机审批 · " + error.localizedDescription
+                        self.issue = "无法开启手机遥控 · " + error.localizedDescription
                     default: break
                     }
                 }
@@ -88,7 +89,7 @@ import Security
     private func random(_ count: Int) -> Data? {
         var bytes = [UInt8](repeating: 0, count: count)
         guard SecRandomCopyBytes(kSecRandomDefault, count, &bytes) == errSecSuccess else {
-            issue = "未能生成随机凭据，请重新开启手机审批。"
+            issue = "未能生成随机凭据，请重新开启手机遥控。"
             return nil
         }
         return Data(bytes)
@@ -167,6 +168,10 @@ import Security
             return
         }
         guard device.allowed else { client.reply(401); return }
+        if route.hasPrefix("GET /agent/") || route.hasPrefix("POST /agent/") {
+            serveAgent(client, route: route, body: body)
+            return
+        }
         guard route == "POST /decision" else { client.reply(404); return }
         let key = body.text("id"), action = body.text("decision")
         guard action == "allow" || action == "deny" else { client.reply(400); return }
@@ -196,7 +201,7 @@ import Security
                     if item.status.active { approvals.append(item.mobile) }
                     else { receipts[item.id] = item.status.label }
                 }
-                client.reply(200, ["seq": seq, "tasks": work, "approvals": approvals, "receipts": receipts])
+                client.reply(200, ["seq": seq, "tasks": work, "approvals": approvals, "receipts": receipts, "agentEnabled": profile != nil])
             } catch { client.reply(503) }
         }
     }
