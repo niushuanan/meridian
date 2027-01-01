@@ -242,6 +242,8 @@ meridian efficiency sync --json
 
 **日常开发与合入（默认）**　在任务 worktree 运行 `zsh -f Tests/run.zsh --fast`。它检查源码、图标引用和 `Packaging/App.plist`，用 SwiftPM 调试配置并行增量编译四个目标并复用主仓 SDK 模块缓存，在隔离目录并发运行核心单测和 CLI 测试。无需 `dist`，跳过 LTO 发包、签名、整包界面测试和性能测试。合入并推送 `main` 后清理任务分支和 worktree，不改本机应用、CLI 软链和两端 Skill。
 
+**Antigravity 用量核验**　2027 年 1 月 1 日按修改时间只读抽检 128 个无待写入 WAL 的会话库。9,447 条 `gen_metadata` 中有 9,421 条主用量，逐条满足 `4.3 = 4.9 + 4.10`，总输出 9,702,731，其中推理 4,752,087、可见回复 4,950,644。本机 agy 的 Protobuf 定义分别为 `thinking_output_tokens`（9）和 `response_output_tokens`（10）。9,677 个 `17.2` 中 9,421 份与主记录字节一致，256 份没有用量，未发现独立计费重试。只修正后续采集的分类，仍以字段 3 计一次输出，已入账历史不回写。
+
 **主窗顶栏验收**　在任务 worktree 运行 `zsh -f Tests/run.zsh --chrome`。调试程序在隔离窗口里检查两种尺寸下的顶栏、目录、搜索和切页，并验证改名、分段切换、简报、画布、轮盘、排查详情、排班、补采、环境管理、线上确认、六幕导览、开发效能宽窄窗、工作区 CI 适配、设置长文本、路由范围、双胶囊加载、流式编辑、改字复核、预设选择与派发动画。缺少 Git 身份时，在 `engineering-workspace-identity-wide` 核对统计范围提示。重点查看 `engineering-token-wide`、`engineering-development-wide/compact`、`engineering-workspace-ci-wide`、`engineering-workspace-auto-wide` 和 `tour-efficiency-wide/compact`。完成后会打印当前工作区下的 2× 截图目录 `.build/meridian-checks.*/work/`。无需发包或安装。
 
 导览截图以 `tour-` 开头。六幕分别保留宽窗（`-wide`）和窄窗（`-compact`）原图。欢迎页、默认四阶段收官页和八阶段带外轨的收官页另有标准窗口截图。检查会逐像素核对两种动效设置下的字标，并确认下划线留有收笔空间。

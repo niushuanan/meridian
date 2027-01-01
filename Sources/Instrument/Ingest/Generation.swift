@@ -33,8 +33,8 @@ struct Generation {
                         case 3: g.tokens.output = amount
                         case 4: g.tokens.write = amount
                         case 5: g.tokens.cache = amount
-                        case 9: g.visible = amount
-                        case 10: g.tokens.reasoning = amount
+                        case 9: g.tokens.reasoning = amount
+                        case 10: g.visible = amount
                         default: break
                         }
                     }
