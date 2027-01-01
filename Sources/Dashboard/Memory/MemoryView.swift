@@ -21,11 +21,14 @@ struct MemoryBoardView: View {
                 GeometryReader { proxy in
                     let height = proxy.size.height
                     let compact = height < 600
+                    let treemapHeight = state.pressure.visible
+                        ? min(360, height * 0.34)
+                        : (compact ? max(178, height * 0.365) : min(360, height * 0.395))
                     VStack(alignment: .leading, spacing: 12) {
                         MemoryOverview(memory: snapshot.system)
                         if state.pressure.visible { pressureNotice }
                         MemoryTreemap(state: state)
-                            .frame(height: min(360, height * (state.pressure.visible ? 0.34 : 0.385)))
+                            .frame(height: treemapHeight)
                             .accessibilityLabel(state.dimension.title + "查看内存占用，选择区块查看进程")
                         if let current = state.current {
                             VStack(spacing: 0) {
