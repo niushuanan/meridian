@@ -59,15 +59,20 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
     package var executionID: String?
 
     // A sibling can keep working while the card stays on another execution's question.
-    fileprivate var parallelStage: WorkStage?
+    fileprivate struct ParallelActivity: Codable, Equatable, Sendable {
+        let stage: WorkStage
+        let decisionID: Int64
+    }
+    fileprivate var parallel: ParallelActivity?
+    package var decisionID: Int64? { parallel?.decisionID }
 
     package var activity: Self {
-        guard let parallelStage else { return self }
+        guard let parallel else { return self }
         var own = self
         own.state = .working
-        own.stage = parallelStage
+        own.stage = parallel.stage
         own.ask = ""
-        own.parallelStage = nil
+        own.parallel = nil
         return own
     }
 
@@ -87,7 +92,7 @@ extension Array where Element == WorkEvent {
             guard event.state == .needsYou else { break }
             let id = event.executionID ?? ""
             guard event.executionID != execution, seen.updateValue(true, forKey: id) == nil else { continue }
-            if event.parallelStage == nil { return event }
+            if event.parallel == nil { return event }
         }
         return nil
     }
@@ -131,7 +136,7 @@ extension WorkEvent: DecodableWithConfiguration {
         branch = try row.decode(String.self, forKey: .branch)
         mr = try row.decode(String.self, forKey: .mr)
         executionID = try row.decodeIfPresent(String.self, forKey: .executionID)
-        parallelStage = try row.decodeIfPresent(WorkStage.self, forKey: .parallelStage)
+        parallel = try row.decodeIfPresent(ParallelActivity.self, forKey: .parallel)
         media = try row.decodeIfPresent([WorkMedia].self, forKey: .media) ?? []
     }
 }
@@ -210,6 +215,7 @@ package struct WorkUpdate: Sendable {
                          stage: pending?.stage ?? stage, step: stepName, outcome: outcome, progress: progress, note: note,
                          ask: question, deliverable: deliverable ?? "", rework: rework || outcome == .rejected,
                          workspace: location, branch: branch, mr: mr ?? inherited?.mr ?? "",
-                         media: media, executionID: executionID, parallelStage: pending == nil ? nil : stage)
+                         media: media, executionID: executionID,
+                         parallel: pending.map { .init(stage: stage, decisionID: $0.id) })
     }
 }

@@ -119,7 +119,8 @@ package struct WorkItem: Identifiable, Sendable {
     package init?(_ history: [WorkEvent], origins: ArraySlice<WorkEvent>? = nil, names: WorkProject.Names = .init()) {
         let events = names.resolved(history)
         let historyToDate = origins ?? events[...]
-        guard let latest = events.last, let first = historyToDate.first else { return nil }
+        guard let last = events.last, let first = historyToDate.first else { return nil }
+        let latest = last.decisionID.flatMap { id in historyToDate.last { $0.id == id } } ?? last
         self.started = first.date
         self.events = events
         self.latest = latest
@@ -138,10 +139,11 @@ package struct WorkItem: Identifiable, Sendable {
             seen[client, default: [:]][window] = true
             sources.append(event.source)
         }
-        // Keep the latest joiner first. Progress updates refresh titles without moving shortcuts.
-        for step in parallel {
+        // Pin the question's conversation. Otherwise keep the latest joiner first.
+        let leads = latest.state == .needsYou ? [latest.source] : parallel.map(\.source)
+        for lead in leads {
             if let index = sources.firstIndex(where: {
-                $0.client == step.source.client && $0.conversation == step.source.conversation
+                $0.client == lead.client && $0.conversation == lead.conversation
             }), index != 0 {
                 let source = sources.remove(at: index)
                 sources.insert(source, at: 0)

@@ -69,6 +69,8 @@ extension Core {
         equal(snapshot.feed, try FactorySnapshot(ledger.histories()).feed)
         review.state = .needsYou
         review.ask = "是否以财务报表为准？"
+        review.workspace = root.appending(path: "receipt").path
+        review.branch = "review"
         equal(try ledger.append(review).stage, .ok)
         var sibling = a
         sibling.executionID = "billing"
@@ -78,7 +80,13 @@ extension Core {
         let progress = try ledger.append(sibling)
         try require(progress.state == .needsYou && progress.ask == review.ask, "并行进度冲掉了待拍板问题")
         snapshot = try snapshot.refreshed(from: ledger)
-        equal(snapshot.tasks.first?.latest.stage, .ok)
+        let decision = snapshot.tasks.first!
+        equal(decision.latest.stage, .ok)
+        try require(decision.latest.executionID == review.executionID && decision.sources.first?.conversation == review.conversation,
+                    "拍板卡片跳到了其他执行的会话")
+        equal(decision.latest.workspace, review.workspace)
+        equal(decision.latest.branch, review.branch)
+        equal(try ledger.active().first?.source, decision.latest.source)
         equal(snapshot.tasks.first?.steps.last?.stage, .code)
         equal(snapshot.tasks.first?.steps.last?.outcome, .active)
         equal(snapshot.feed.first?.headline, sibling.note)
@@ -88,6 +96,15 @@ extension Core {
         try ledger.append(sibling)
         equal(try ledger.active().first?.ask, review.ask)
         equal(try ledger.latest(for: ["store"]).first?.state, .needsYou)
+        sibling.outcome = nil
+        sibling.deliverable = nil
+        sibling.state = .needsYou
+        sibling.ask = "第二批也要计入吗？"
+        equal(try ledger.append(sibling).ask, sibling.ask)
+        sibling.state = .working
+        sibling.ask = nil
+        equal(try ledger.append(sibling).ask, review.ask)
+        equal(try ledger.active().first?.executionID, review.executionID)
         review.state = nil
         review.note = "补充差额说明"
         let questionText = review.ask

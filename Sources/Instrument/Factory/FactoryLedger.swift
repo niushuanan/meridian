@@ -86,7 +86,7 @@ package struct FactoryLedger: Sendable {
         var entered = [String: Int64]()
         try db.events("""
             WITH bounds AS (SELECT min(seq) AS firstSeq, max(seq) AS lastSeq FROM events GROUP BY task)
-            SELECT e.seq, e.body, first.project,
+            SELECT COALESCE(ask.seq,e.seq), COALESCE(ask.body,e.body), first.project,
                    (SELECT min(seq) FROM events WHERE task=latest.task AND seq > COALESCE(
                      (SELECT max(seq) FROM events WHERE task=latest.task AND state != latest.state), 0))
             FROM bounds
@@ -94,6 +94,7 @@ package struct FactoryLedger: Sendable {
             JOIN events latest ON latest.seq = bounds.lastSeq
             JOIN events e ON e.task = latest.task
               AND e.seq >= CASE WHEN json_extract(latest.body, '$.stage') IS NULL THEN 0 ELSE latest.seq END
+            LEFT JOIN events ask ON ask.seq = json_extract(e.body, '$.parallel.decisionID') AND ask.task = e.task
             WHERE latest.state != 'done'
             ORDER BY latest.task, e.seq
             """) { event, row in
