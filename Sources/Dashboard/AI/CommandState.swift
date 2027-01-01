@@ -17,7 +17,7 @@ import MenuPanel
     var visible = false
     var query = "" {
         didSet {
-            if oldValue != query {
+            if oldValue != query && !canSteer {
                 resetAnswer()
                 index = 0
             }
@@ -34,7 +34,10 @@ import MenuPanel
     var approvals = [HarnessCall]()
     var issue = ""
     private var sessionID: String?
-    @ObservationIgnored private var answering: String?
+    private var answering: String?
+    var canSteer: Bool {
+        busy && answering != nil && provider?.isAntigravityACP == true
+    }
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var opening: Task<HarnessSession, Error>?
 
@@ -117,12 +120,7 @@ import MenuPanel
     func resetAnswer() {
         request?.cancel()
         request = nil
-        if let id = answering {
-            answering = nil
-            sessionID = nil
-            ready = false
-            Task { [client] in await client?.close(id) }
-        }
+        answering = nil
         busy = false
         thinking = false
         answer = nil
@@ -132,7 +130,24 @@ import MenuPanel
         issue = ""
     }
 
+    func steer() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSteer, let id = answering, let client, !text.isEmpty else { return }
+        query = ""
+        issue = ""
+        Task {
+            do { try await client.steer(id, Evidence.redact(text)) }
+            catch is CancellationError { return }
+            catch {
+                guard answering == id else { return }
+                if query.isEmpty { query = text }
+                issue = error.localizedDescription
+            }
+        }
+    }
+
     func escape() {
+        if busy { resetAnswer(); query = ""; return }
         if query.isEmpty && !busy && answer == nil && issue.isEmpty { close(); return }
         if query.isEmpty { resetAnswer() } else { query = "" }
     }
@@ -174,6 +189,7 @@ import MenuPanel
         request = Task {
             defer {
                 if !Task.isCancelled {
+                    if canSteer && query.isEmpty { query = question }
                     answering = nil
                     request = nil
                     busy = false
@@ -187,6 +203,7 @@ import MenuPanel
                 let session = try await connection()
                 try Task.checkCancellation()
                 answering = session.id
+                if canSteer { query = "" }
                 try await client.prompt(session.id, prompt, access: access) { [weak self] event in
                     guard let self, self.answering == session.id else { return }
                     self.receive(event)
@@ -202,7 +219,7 @@ import MenuPanel
         }
     }
 
-    private func receive(_ event: HarnessEvent) {
+    private func receive(_ event: ProviderEvent) {
         switch event {
         case .thought: thinking = true
         case .configuration(let session): install(session)

@@ -21,28 +21,9 @@ package struct HarnessSession: Sendable {
     package var effort = ""
     var mode = ""
 
-    init(_ id: String, _ options: [[String: Any]]) {
-        self.id = id
-        for item in options {
-            let choices = item["options"] as? [[String: Any]] ?? []
-            let current = item.text("currentValue")
-            switch item.text("id") {
-            case "model":
-                for value in choices {
-                    let key = value.text("value"), name = value.text("name")
-                    let provider = value["provider"] as? String ?? (key.hasPrefix("claude") ? "Claude" : key.hasPrefix("gemini") ? "Gemini" : "")
-                    let entry = HarnessModel(id: key, provider: provider, model: name.isEmpty ? key : name)
-                    models.append(entry)
-                    if key == current { model = entry }
-                }
-            case "thought_level":
-                efforts = choices.map { $0.text("value") }
-                effort = current
-            case "mode": mode = current
-            default: break
-            }
-        }
-    }
+    var modelID = "model"
+    var effortID = "thought_level"
+    var revision = 0
 }
 
 struct HarnessPermission {
@@ -61,13 +42,18 @@ final class HarnessTurn {
     let receive: HarnessBridge.Listener
     var calls = [String: HarnessCall]()
     var approvals = [String: HarnessPermission]()
-    var cancelled = false
+    var cancellation: Error?
+    var cancelled: Bool { cancellation != nil }
+    var cancelDeadline: Task<Void, Never>?
+    var followers = [CheckedContinuation<Void, Never>]()
+    var steering = 0
+    var steersFinished: CheckedContinuation<Void, Never>?
     var checking = false
     var text = ""
     var declined = ""
     init(receive: @escaping HarnessBridge.Listener) { self.receive = receive }
 
-    func event(_ update: [String: Any]) -> HarnessEvent? {
+    func event(_ update: [String: Any]) -> ProviderEvent? {
         let key = update.text("toolCallId")
         switch update.text("sessionUpdate") {
         case "agent_message_chunk", "agent_thought_chunk":
@@ -153,7 +139,7 @@ package struct HarnessCall: Identifiable, Sendable, Equatable {
     }
 }
 
-package enum HarnessEvent: Sendable {
+package enum ProviderEvent: Sendable {
     case thought(String), text(String), tool(HarnessCall), permission(HarnessCall), configuration(HarnessSession)
 }
 

@@ -38,10 +38,13 @@ struct CommandPalette: View {
         return HStack(spacing: 10) {
             MeridianMark(size: 28)
             Text("Meridian").ui(13, .semibold).fixedSize()
-            WorkbenchTextField("搜索命令、切换账号，或直接提问", text: $state.query, icon: nil,
+            WorkbenchTextField(state.canSteer ? "输入补充指令，按回车追加" : "搜索命令、切换账号，或直接提问", text: $state.query, icon: nil,
                                size: 13, plain: true, focusOnAppear: true,
                                submit: { model.submit() }, cancel: state.escape)
                 .accessibilityIdentifier("command-query").id(inputFocus)
+            if state.canSteer && !state.query.isEmpty {
+                ActionButton("追加", icon: "return", action: state.steer)
+            }
             Button { state.escape() } label: { Text("Esc").ui(11.5, .medium, Theme.control) }.focusEffectDisabled().accessibilityLabel(state.query.isEmpty ? "关闭命令栏" : "返回命令列表")
         }.padding(.horizontal, 16).frame(height: 44).ruled()
     }

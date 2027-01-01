@@ -94,6 +94,7 @@ extension Workspace {
     }
 
     func submit() {
+        if commands.busy { commands.steer(); return }
         let options = choices
         if options.indices.contains(commands.index) { execute(options[commands.index]) }
     }

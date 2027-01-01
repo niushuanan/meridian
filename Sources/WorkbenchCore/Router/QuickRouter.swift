@@ -10,7 +10,7 @@ package struct RouteCue: Sendable {
     }
 }
 
-// Route and polish reuse separate sessions in one ACP process. Audio never leaves before release.
+// Route and polish reuse sessions within their own MCP profiles. Audio never leaves before release.
 package actor QuickRouter {
     private let bridge: HarnessBridge
     private let timeout: Duration

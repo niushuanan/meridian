@@ -205,7 +205,7 @@ meridian efficiency sync --json
 - ⌘K、`meridian ask` 和 `meridian run` 使用本机的 `~/.local/bin/agy acp --stdio --disable-telemetry --include-default-customizations=false`。提问可用 `--session ID` 续接。`ask` 只查证，`run` 按权限确认操作。非交互调用遇到审批默认拒绝。查任务时只能用 `meridian_work_list`、`meridian_work_inspect`、`meridian_digest` 读取打卡，不提供后台写回工具。`meridian_work_inspect` 的 `ask` 表示当前问题，`questions` 按时间列出历次提问的 `ask` 与 `at`。收工后仍可查看，连续沿用同一问题只保留第一次提问的时间。
 - 在 Commander 的「路由范围」里添加本机目录，按接收任务的工具分别启停目录、编辑项目备注和别名。打开浮层时精灵保持居中，点外部或按 Esc 关闭。设置保存在数据目录的 `Router/scope.json`。选择「立即补齐摘要」可更新已启用目录下的对话。系统会跳过子会话、临时工作区和助手自己的命令行会话。
 - 常驻进程每 5 分钟通知工作台检查更新。工作台未运行时调用 `meridian router sync`，完成后退出。只将新增的明确问答交给 Gemini Helium（xhigh）整理。每条摘要保留初始目标、里程碑、当前进展和关键词，展示文本最多 200 字。`Router/map.sqlite` 存放摘要、读取进度、全文索引和确认后的改选计数。
-- 工作台的命令栏、路由、转写和摘要共用一个 ACP 进程，空闲 5 分钟退出。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
+- 工作台按工具配置隔离 ACP 进程。命令栏、只读路由各自独立，转写和摘要共用无工具进程，各自空闲 5 分钟后退出。Antigravity 运行时可在命令栏按回车追加指令。停止本轮后，等基座确认取消即可在原会话继续。`meridian mcp` 提供 10 个工具。`meridian mcp --router` 仅允许在路由范围内使用 `meridian_search_rooms`、`meridian_search_context`、`meridian_read_transcript`、`meridian_work_list` 和 `meridian_work_inspect` 查证。转写和摘要均禁用工具。
 - 转写默认使用 Gemini Helium（low）。目录名、项目备注、活跃对话的关键词和本地术语会帮助识别专有名词。确认发送后，口述中被手动替换的短词可保存在 `Router/vocabulary.json`，供后续转写使用。匹配失败时仍可从本机候选中选择。
 - 图片与文件保存在数据目录的 `Router/attachments` 下，按 7 天和 100 MB 清理。图片通过桌面桥或 Relay 的原生附件参数发送，追发和排队由客户端按支持能力附本地路径。
 - Codex 候选只包含桌面线程。Relay 确认接管或排队后才写入任务卡，排队时会单独标明。明确拒收可以重试。Antigravity 回执尚未到达时只查原请求。投递结果未知时会保留草稿和已有标识，请到目标客户端核对，回车不会重复新建或追发。
