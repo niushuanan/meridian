@@ -10,6 +10,7 @@ import Instrument
     let receive: Listener?
     private var sessions = [String: ManagedSession]()
     private var pending = [String: Task<Void, Never>]()
+    private var stopping = false
     private var failure: Error?
     private var evidence = [String: HandoffEvidence]()
 
@@ -21,14 +22,15 @@ import Instrument
 
     func run(scope: String) async throws {
         let root = try runner.acquire(scope)
-        do {
-            guard try runner.outbox.recover(taskID: root.taskID, rootID: root.id).isEmpty else {
-                throw Problem("上次派发没有回执，请核对接收端的实际进度。")
+        guard try runner.outbox.recover(taskID: root.taskID, rootID: root.id).isEmpty else {
+            try runner.unconfirmed(root, reason: "")
+            throw Problem("上次派发没有回执，请核对接收端的实际进度。")
+        }
+        do { try await pump(root) } catch {
+            if failure == nil {
+                failure = error
+                do { try runner.stop(root, error: error) } catch { failure = error }
             }
-            try await pump(root)
-        } catch {
-            failure = error
-            do { try runner.stop(root, error: error) } catch { failure = error }
         }
         for job in pending.values { job.cancel() }
         for session in sessions.values { await session.shutdown() }
@@ -77,10 +79,11 @@ import Instrument
                     let answer = try JSONDecoder().decode(CollaborationRunner.Answer.self, from: Data(job.payload.utf8))
                     try await session.answer(run.sessionID, call: answer.call, allow: answer.allow)
                 } else {
+                    stopping = true
                     try await session.interrupt(run.sessionID)
                 }
                 try runner.ledger.orchestrate { try DispatchOutbox.finish($0, job) }
-                if job.operation == .stop { try runner.stop(root, error: CancellationError()) }
+                if job.operation != .approval { try runner.stop(root, error: CancellationError()) }
             case .steer where sessions[run.id] != nil:
                 sent = true
                 try await sessions[run.id]?.steer(run.sessionID, job.payload, message: job.id)
@@ -89,10 +92,15 @@ import Instrument
                 try await turn(job, run: run) { sent = true }
             }
         } catch {
-            if failure != nil { return }
+            if failure != nil || (stopping && job.operation.lane == .turns) { return }
             failure = error
-            do { try runner.stop(root, error: error, job: job, uncertain: sent && !(error is CancellationError)) }
-            catch { failure = error }
+            do {
+                if sent && !(error is CancellationError) {
+                    try runner.unconfirmed(root, reason: error.localizedDescription)
+                } else {
+                    try runner.stop(root, error: error, job: job)
+                }
+            } catch { failure = error }
         }
     }
 

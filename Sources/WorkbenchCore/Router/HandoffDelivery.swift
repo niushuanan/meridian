@@ -97,9 +97,16 @@ struct HandoffDelivery: Sendable {
     }
 
     func confirm(_ db: FactoryConnection) throws {
-        guard try db.execute("""
+        guard try db.consumeHandoff(task: task, target: target) else { throw Uncertain() }
+    }
+}
+
+extension FactoryConnection {
+    @discardableResult
+    func consumeHandoff(task: String, target: WorkSource) throws -> Bool {
+        try execute("""
             UPDATE handoff_watermarks SET delivery_status='inline',last_seq=pending_seq,pending_seq=NULL
             WHERE task_id=? AND client=? AND session_id=? AND delivery_status='pending'
-            """, keys) else { throw Uncertain() }
+            """, [task, target.client.rawValue, target.conversation])
     }
 }

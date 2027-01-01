@@ -60,7 +60,11 @@ extension Core {
             answer()
         elif method == "session/prompt":
             text = p["prompt"][0]["text"]
-            if "不要重做" in text:
+            if "核实后新开" in text:
+                log("restart "+sid)
+                submit(summary="新会话执行一次")
+                finish("完成")
+            elif "不要重做" in text:
                 log("correct "+sid)
                 submit(summary="初次成果")
                 finish("已补交")
@@ -96,7 +100,10 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "校对总计" in text:
+            if "等待中断" in text:
+                log("waiting")
+                answer(turn=dict(id=turn))
+            elif "校对总计" in text:
                 assert "调整订单" not in text and "原始需求" not in text
                 log("child "+sid)
                 submit(summary="合计正确")
@@ -113,5 +120,9 @@ extension Core {
                     assert "修订" in text
                     submit(summary="复审通过")
                     finish("通过")
+        elif method == "turn/interrupt":
+            log("stopped")
+            send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="interrupted")))
+            answer()
     """#
 }

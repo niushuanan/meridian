@@ -1,0 +1,68 @@
+import Foundation
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension Core {
+    @MainActor func testCollaborationRecovery() async throws {
+        let profile = Self.scratch.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let runner = try managedFixture(profile), ledger = runner.ledger
+        let cli = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MERIDIAN_TEST_BINARY"]!)
+        func launch(_ task: String, step: CollabStep, brief: String) throws -> Execution {
+            var input = WorkUpdate()
+            input.id = task
+            input.project = "收银"
+            input.workspace = profile.path
+            input.title = "核对订单"
+            return try runner.launch(input, loop: .init(id: "once", name: "核对", steps: [step]), brief: brief,
+                                     key: "once", access: .verify)
+        }
+        for delivered in [true, false] {
+            let task = delivered ? "accepted" : "missing"
+            let root = try launch(task, step: Self.collab.steps[0], brief: "核实后新开")
+            let start = try runner.outbox.claim(.turns, taskID: task)!
+            let first = try runner.bind(start.executionID, session: "old")
+            let handoff = runner.handoff(first)
+            _ = try handoff.prepare(for: .antigravity)
+            try ledger.orchestrate { db in
+                if delivered { try db.submit(.init(verdict: .pass, summary: "已在原处完成"), for: first) }
+                try db.execute("UPDATE dispatches SET owner=2147483647 WHERE id=?", [start.id])
+            }
+            do {
+                try await CollaborationHost(runner, cli: cli).run(scope: root.scope)
+                preconditionFailure("未核实就重发了")
+            } catch let error as Problem { equal(error.localizedDescription.contains("核对"), true) }
+            equal(try runner.outbox.job(start.id)?.state, .uncertain)
+            equal(try ledger.history(for: task).last?.state, .blocked)
+            equal(try handoff.needsNewSession, true)
+            equal(profile.appending(path: "events").exists, false)
+            try runner.outbox.reconcile(start, delivered: delivered, evidence: delivered ? "原会话已结束" : "接收端查无该请求")
+            try await CollaborationHost(runner, cli: cli).run(scope: root.scope)
+            equal(try runner.execution(root.id).status, .completed)
+            equal(try ledger.history(for: task).last?.note, delivered ? "已在原处完成" : "新会话执行一次")
+            equal(try handoff.needsNewSession, !delivered)
+            equal(try runner.execution(first.id).sessionID == "old", delivered)
+        }
+        let logs = profile.appending(path: "events")
+        let records = try String(contentsOf: logs, encoding: .utf8).split(separator: "\n")
+        equal(records.count, 2)
+        equal(records[0].hasPrefix("session/new "), true)
+
+        let root = try launch("stop", step: Self.collab.steps[1], brief: "等待中断")
+        let host = CollaborationHost(runner, cli: cli)
+        let running = Task { try await host.run(scope: root.scope) }
+        let deadline = ContinuousClock.now + .seconds(4)
+        while try !String(contentsOf: logs, encoding: .utf8).contains("waiting") && .now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let child = try ledger.inspect { try $0.executions("parent_execution_id=?", [root.id]).first }!!
+        try runner.enqueue(child.id, .stop, key: "stop-once")
+        try await running.value
+        equal(try String(contentsOf: logs, encoding: .utf8).contains("stopped"), true)
+        equal(try runner.execution(root.id).status, .cancelled)
+        let task = WorkItem(try ledger.history(for: "stop"))
+        equal(task?.state, .paused)
+        equal(task?.steps.contains { $0.outcome == .active }, false)
+        print("PASS Host recovery · no speculative resend, confirm receipt, force fresh session, native stop during pending turn")
+    }
+}

@@ -26,6 +26,11 @@ package struct WorkStep: Identifiable, Sendable {
             var current: Int?
             for i in open {
                 let step = steps[i]
+                if step.executionID != nil, event.executionID == nil, event.state == .paused || event.state == .blocked {
+                    steps[i].outcome = .waiting
+                    steps[i].end = event.date
+                    continue
+                }
                 let same = event.executionID.map { $0 == step.executionID } ??
                     (step.executionID == nil && step.source.client == event.client &&
                      step.source.conversation == event.source.conversation)

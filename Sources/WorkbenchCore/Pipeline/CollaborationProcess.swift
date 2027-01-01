@@ -35,13 +35,34 @@ extension CollaborationRunner {
         try enqueue(id, .approval, key: call, payload: String(decoding: bytes, as: UTF8.self))
     }
 
-    func stop(_ root: Execution, error: Error, job: DispatchOutbox.Job? = nil, uncertain: Bool = false) throws {
+    func unconfirmed(_ root: Execution, reason: String) throws {
+        try ledger.orchestrate { db in
+            try db.execute("""
+                UPDATE dispatches SET state=CASE WHEN operation='advance' THEN 'pending' ELSE 'uncertain' END,owner=NULL
+                WHERE execution_id IN (\(FactoryConnection.tree)) AND state='claimed' AND owner=?
+                """, [root.id, String(getpid())])
+            try db.execute("UPDATE executions SET host_pid=NULL WHERE id=?", [root.id])
+            try db.execute("""
+                UPDATE executions SET status='queued' WHERE id IN (\(FactoryConnection.tree))
+                AND origin='app_owned' AND status='running'
+                """, [root.id])
+            let last = try db.history(for: root.taskID).last
+            guard last?.state != .done && last?.state != .blocked else { return }
+            var update = WorkUpdate()
+            update.id = root.taskID
+            update.state = .blocked
+            update.note = "未收到派发回执，请先核对接收端进度。" + Evidence.redact(reason)
+            try db.record(update)
+        }
+    }
+
+    func stop(_ root: Execution, error: Error, job: DispatchOutbox.Job? = nil) throws {
         try ledger.orchestrate { db in
             guard try db.execution(root.id).status.active else { return }
             let cancelled = error is CancellationError
             let cause = cancelled ? "已停止本次协作。" : Evidence.redact(error.localizedDescription)
             if let job {
-                try DispatchOutbox.finish(db, job, uncertain ? .uncertain : .failed, receipt: cause)
+                try DispatchOutbox.finish(db, job, .failed, receipt: cause)
             }
             let state: Execution.Status = cancelled ? .cancelled : .failed
             try db.execute("""

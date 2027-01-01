@@ -123,6 +123,11 @@ struct DispatchOutbox: Sendable {
                 """, [delivered ? "confirmed" : "pending", evidence, job.id]) else {
                 throw Problem("请先核实接收端的实际状态。")
             }
+            guard delivered, job.operation.lane == .turns, job.operation != .steer else { return }
+            let run = try db.execution(job.executionID)
+            try ResultDelivery.confirm(db, job)
+            try db.consumeHandoff(task: run.taskID, target: .init(run.client, run.sessionID))
+            if !run.parentID.isEmpty { try Self.enqueue(db, run, .advance, key: job.id) }
         }
     }
 }

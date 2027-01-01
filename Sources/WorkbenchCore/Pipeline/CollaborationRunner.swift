@@ -115,6 +115,12 @@ package struct CollaborationRunner: Sendable {
             let run = try db.execution(job.executionID)
             guard run.status.active else { return }
             if try ResultDelivery.outstanding(db, run.id) {
+                let native = try db.executions("parent_execution_id=? AND origin='provider_native'", [run.id])
+                if native.contains(where: { $0.status.active }) {
+                    try DispatchOutbox.enqueue(db, run, .continuation, key: job.id,
+                        payload: "请在本会话核对原生子任务的最新状态，等待其结束后汇总结论，不要重新派发。")
+                    return
+                }
                 try db.transition(run, to: .waitingForChildren)
                 try db.execute("""
                     UPDATE executions SET completion_wake='always'
