@@ -132,7 +132,9 @@ package struct RouterDispatcher: Sendable {
                 """, [target.client.rawValue, target.conversationId]).first
         }) ?? nil else { return nil }
         guard mode == "execute" else { throw Problem("托管会话暂不支持切换到计划模式，请选择执行模式追加指令。") }
-        guard owner.workspace == target.folderPath, target.meridianTaskId.isEmpty || target.meridianTaskId == owner.taskID
+        let ownerPath = URL(fileURLWithPath: owner.workspace).resolvingSymlinksInPath().path
+        let targetPath = URL(fileURLWithPath: target.folderPath).resolvingSymlinksInPath().path
+        guard ownerPath == targetPath, target.meridianTaskId.isEmpty || target.meridianTaskId == owner.taskID
         else { throw Problem("托管会话与当前任务或工作区不一致，请刷新后再试。") }
         let bytes = try JSONEncoder().encode(codexInput(text, attachments))
         try ledger.orchestrate { db in

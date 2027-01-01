@@ -36,8 +36,12 @@ extension RouterScope {
                 FROM latest JOIN events e USING(seq) JOIN events h ON h.task=e.task
                 WHERE e.state!='done' AND h.conversation!=''
                 GROUP BY h.task,2,h.conversation
-                """) { WorkspaceBinding(task: $0.text(0), client: .init(rawValue: $0.text(1)),
-                                       session: $0.text(2), path: $0.text(3)) }
+                """) { row -> WorkspaceBinding in
+                    let raw = row.text(3)
+                    let path = raw.hasPrefix("/") ? (raw as NSString).standardizingPath : raw
+                    return WorkspaceBinding(task: row.text(0), client: .init(rawValue: row.text(1)),
+                                            session: row.text(2), path: path)
+                }
         } ?? []
         var result = self
         result.bindings = active.filter { item in
