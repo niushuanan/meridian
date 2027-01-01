@@ -79,20 +79,39 @@ extension CollaborationRunner {
         return response
     }
 
-    // Check-ins from a managed provider inherit the session's execution, even with an ordinary CLI call.
+    // Resolve identity under the ledger writer. The user's Finish button calls FactoryLedger.finish directly.
     package func checkIn(_ update: WorkUpdate, closing: Bool) throws -> WorkEvent {
-        guard let id = update.id, let client = update.client, let session = update.conversation, !session.isEmpty else {
-            return try ledger.append(update, closing: closing)
-        }
-        return try ledger.transaction { db in
+        try ledger.transaction { db in
+            guard try db.hasExecutions else { return try db.record(update, closing: closing) }
             var input = update
-            if try db.hasExecutions, let run = try db.executions("""
-                task_id=? AND client=? AND session_id=? AND status IN ('running','waiting_for_children')
-                """, [id, client.rawValue, session]).last {
-                try run.requireControl()
-                input.executionID = run.id
+            let env = ProcessInfo.processInfo.environment
+            if env["MERIDIAN_CONTEXT"] == "collaboration" {
+                guard let scope = env["MERIDIAN_EXECUTION"],
+                      let owner = try db.executions("scope=? AND status='running'", [scope]).first,
+                      input.id == nil || owner.taskID == input.id else { throw Problem("当前协作会话无法更新这项任务。") }
+                input.id = owner.taskID
+                input.client = owner.client
+                input.conversation = owner.sessionID
             }
-            return try db.record(input, closing: closing)
+            return try db.record(input, closing: closing, resolve: { id, input in
+                let active = try db.executions("""
+                    task_id=? AND parent_execution_id IS NOT NULL AND status IN ('queued','running','waiting_for_children')
+                    """, [id])
+                if !active.isEmpty, closing || input.state == .done {
+                    throw Problem("协作仍在执行。请提交本步结论，手动结束整单可在交付流水线点击“标记收工”。")
+                }
+                let matches = active.filter {
+                    !$0.sessionID.isEmpty && (input.client == nil || input.client == $0.client) &&
+                        (input.conversation == nil || input.conversation == $0.sessionID)
+                }
+                guard matches.count <= 1 else { throw Problem("有多个执行正在进行，请指定客户端和会话。") }
+                if let run = matches.first {
+                    try run.requireControl()
+                    input.client = run.client
+                    input.conversation = run.sessionID
+                    input.executionID = run.id
+                }
+            })
         }
     }
 }

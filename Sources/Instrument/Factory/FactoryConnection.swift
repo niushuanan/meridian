@@ -155,7 +155,8 @@ package final class FactoryConnection {
 
     @discardableResult
     package func record(_ update: WorkUpdate, closing: Bool = false,
-                        skipIf: ((WorkEvent) -> Bool)? = nil) throws -> WorkEvent {
+                        skipIf: ((WorkEvent) -> Bool)? = nil,
+                        resolve: (String, inout WorkUpdate) throws -> Void = { _, _ in }) throws -> WorkEvent {
         let checkout = update.checkout(using: config)
         let history = try openTask(update, checkout: checkout).map { try self.history(for: $0) } ?? []
         if let skipIf, let existing = history.first(where: skipIf) {
@@ -173,6 +174,7 @@ package final class FactoryConnection {
         var entry = update
         let task = history.last?.taskID ?? entry.taskID
         entry.id = task
+        try resolve(task, &entry)
         entry.media = try archive.save(update, task: task, history: history)
         if closing && entry.note == nil { entry.note = "已标记收工" }
         var event = try entry.event(after: history, at: Date(), checkout: checkout, names: projectNames(), workflow: config.workflow)

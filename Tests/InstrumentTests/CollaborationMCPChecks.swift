@@ -62,6 +62,30 @@ extension Core {
             _ = try runner.checkIn(query, closing: true)
             preconditionFailure("子任务关闭了整单")
         } catch is Problem {}
+        let command = [binary, "work", "done", "--id", owner.taskID, "--json"]
+        let environment = ["MERIDIAN_TEST_HOME": root.path, "HOME": root.path, "PATH": "/usr/bin:/bin",
+                           "TMPDIR": root.path + "/", "MERIDIAN_EXECUTION": child.scope, "MERIDIAN_CONTEXT": "collaboration"]
+        do {
+            _ = try await LocalCommand.run(command, input: Data(), profile: root, directory: root, environment: environment)
+            throw Problem("省略身份参数后子执行关闭了整单")
+        } catch let error as Problem where error.localizedDescription.contains("退出码 1") {}
+        for (id, client, session) in [(owner.taskID, nil, nil), (owner.taskID, child.client, nil),
+                                      (nil, nil, child.sessionID)] as [(String?, WorkClient?, String?)] {
+            var closing = WorkUpdate()
+            closing.id = id
+            closing.client = client
+            closing.conversation = session
+            closing.state = .done
+            do {
+                _ = try runner.checkIn(closing, closing: true)
+                preconditionFailure("缺少部分参数仍不允许托管子执行收工")
+            } catch is Problem {}
+        }
+        query.id = nil
+        query.client = nil
+        query.state = nil
+        equal(try runner.checkIn(query, closing: false).executionID, child.id)
+        equal(try ledger.history(for: owner.taskID).last?.state, .working)
         let long = String(repeating: "需要复核\"订单\"\n", count: 350)
         let response = try await send("submit_result", ["verdict": "pass", "summary": long, "deliverables": ["汇总表"]], as: child.scope)
         equal(response["accepted"] as? Bool, true)
@@ -77,6 +101,9 @@ extension Core {
         equal(try ledger.inspect { try $0.execution(child.id).completionDelivery }, .acknowledged)
         _ = try await send("agents", as: child.scope, failure: true)
         _ = try await send("submit_result", ["verdict": "pass", "summary": "完成", "deliverables": []])
+        try await ledger.finish(owner.taskID)
+        equal(try ledger.history(for: owner.taskID).last?.state, .done)
+        print("PASS Managed check-ins · partial identities, isolated CLI close refused, manual completion preserved")
         print("PASS Collaboration MCP · 4 scoped tools, permission cap, retries, wait, closed scopes, paged receipt · max \(longest) bytes")
     }
 }
