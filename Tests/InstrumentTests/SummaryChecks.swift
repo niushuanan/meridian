@@ -184,7 +184,8 @@ extension Core {
             _ = try await writer.sync(backfill: true)
             throw Problem("全部失败时没有向页面返回错误。")
         } catch let error as Problem {
-            equal(error.localizedDescription, failure.firstError)
+            try require(error.localizedDescription == failure.firstError,
+                        "摘要重试未返回原始错误，实际收到 \(Evidence.redact(error.localizedDescription))")
         }
         try store.update { $0.workspaces[0].name = "盘点台" }
         equal(try await writer.sync(backfill: true), 1)
