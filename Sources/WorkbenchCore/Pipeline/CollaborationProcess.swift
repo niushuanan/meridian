@@ -55,7 +55,7 @@ extension CollaborationRunner {
         try ledger.orchestrate { db in
             let run = try db.execution(job.executionID)
             guard run.stepID.isEmpty, !run.parentID.isEmpty else { return nil }
-            try db.expireApprovals(run.id)
+            try db.expireApprovals(run.id, recursive: false)
             try DispatchOutbox.finish(db, job, .failed, receipt: cause)
             try db.transition(run, to: .failed)
             try db.execute("DELETE FROM execution_results WHERE execution_id=?", [run.id])

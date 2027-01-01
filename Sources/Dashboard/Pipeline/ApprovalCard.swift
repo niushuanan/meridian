@@ -51,7 +51,8 @@ private struct ApprovalCard: View {
                     Text(verbatim: title).ui(13, .semibold).lineLimit(1).help(title)
                     Spacer(minLength: 0)
                     if item.status.active {
-                        Text(item.status.label).ui(11.5, .medium, Theme.control).fixedSize()
+                        Text(item.statusText).ui(11.5, .medium, Theme.control).fixedSize()
+                            .help(item.writeIssue ?? item.statusText)
                     }
                 }
                 command

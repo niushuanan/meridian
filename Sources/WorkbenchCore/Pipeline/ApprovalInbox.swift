@@ -15,12 +15,12 @@ extension FactoryConnection {
                   String(request.host)]) { $0.number(0) }.isEmpty
     }
 
-    func expireApprovals(_ root: String) throws {
+    func expireApprovals(_ id: String, recursive: Bool = true) throws {
         try execute("""
             UPDATE dispatches SET state='failed',payload='',owner=NULL,updated_at=unixepoch()
             WHERE operation='approval' AND state IN ('awaiting','pending','claimed','uncertain')
-            AND execution_id IN (\(Self.tree))
-            """, [root])
+            AND execution_id IN (\(recursive ? Self.tree : "?"))
+            """, [id])
     }
 }
 
@@ -106,7 +106,7 @@ extension FactoryLedger {
                 guard !row.text(2).isEmpty,
                       let request = try? JSONDecoder().decode(ApprovalRequest.self, from: Data(row.text(2).utf8)),
                       request.id == id, request.execution == row.text(1), request.host == pid_t(row.number(5)),
-                      try db.owns(request) else {
+                      prior == nil || prior?.request == request, try db.owns(request) else {
                     prior?.status = .failed("原会话已断开或请求已失效，未收到确认")
                     return prior
                 }

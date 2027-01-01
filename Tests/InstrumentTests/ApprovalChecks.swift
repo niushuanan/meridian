@@ -170,10 +170,28 @@ extension Core {
                     equal(request.wire, center.items[0].request.wire)
                     equal(center.decide(center.items[0].id, .reject), false)
                 }
+                if !acp {
+                    try runner.ledger.orchestrate { db in
+                        try db.run("""
+                            CREATE TRIGGER refuse_write BEFORE UPDATE OF state ON dispatches
+                            WHEN OLD.operation='approval' AND NEW.state='pending'
+                            BEGIN SELECT RAISE(ABORT,'审批写入回滚'); END
+                            """)
+                    }
+                    equal(center.decide(request.id, .once), true)
+                    try await waitForApproval { center.items[index].status != .sending }
+                    try runner.ledger.orchestrate { try $0.run("DROP TRIGGER refuse_write") }
+                    try require(center.items[index].status == .pending, "审批写入回滚后仍无法重试")
+                    equal(center.items[index].statusText, "写入失败，请重试")
+                    equal(center.items[index].writeIssue?.contains("审批写入回滚"), true)
+                    equal(center.items[index].decision, nil)
+                    equal(try runner.outbox.job(request.id)?.state, .awaiting)
+                }
                 equal(center.decide(request.id, acp ? .once : .reject), true)
                 equal(center.decide(request.id, .once), false)
                 try await waitForApproval { !center.items[index].status.active }
                 equal(center.items[index].status, acp ? .approved : .rejected)
+                equal(center.items[index].writeIssue, nil)
             }
             _ = try await worker.value
             equal(try runner.execution(run.id).status, .completed)
@@ -181,7 +199,7 @@ extension Core {
             equal(try runner.ledger.approvals([]).isEmpty, true)
             center.clear(center.items)
         }
-        print("PASS Live approval worker · isolated CLI, ACP and Codex return path, ownership, reused request number, dead worker, no replay")
+        print("PASS Live approval worker · isolated CLI, ACP and Codex return path, ownership, reused request number, rollback and manual retry, dead worker, no replay")
     }
 
     private func checkOwnership(_ original: ApprovalRequest, ledger: FactoryLedger) throws {

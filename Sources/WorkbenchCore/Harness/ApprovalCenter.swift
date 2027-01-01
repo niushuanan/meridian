@@ -26,6 +26,8 @@ package struct ApprovalItem: Identifiable, Sendable {
     package let directory: ApprovalText?
     let command: String?
     package var status: Status
+    package var writeIssue: String?
+    package var statusText: String { status == .pending && writeIssue != nil ? "写入失败，请重试" : status.label }
     var decision: Approval?
     package var local: Bool { command != nil }
     package var call: HarnessCall { request.call }
@@ -102,8 +104,11 @@ package struct ApprovalItem: Identifiable, Sendable {
     private func merge(_ changes: [ApprovalItem]) {
         for item in changes {
             if let i = items.firstIndex(where: { $0.id == item.id }) {
-                if items[i].status.active && item.status != .pending && items[i].status != item.status {
+                // Only a fresh read after a failed write may reopen the buttons.
+                if items[i].status.active && items[i].status != item.status &&
+                    (item.status != .pending || items[i].writeIssue != nil) {
                     items[i].status = item.status
+                    if item.status != .pending { items[i].writeIssue = nil }
                 }
             } else { items.append(item) }
         }
@@ -153,7 +158,8 @@ package struct ApprovalItem: Identifiable, Sendable {
         guard let i = items.firstIndex(where: { $0.id == id && $0.status == .pending }) else { return false }
         let item = items[i]
         guard item.local || decision == .once || decision == .reject else { return false }
-        items[i].decision = decision
+        items[i].writeIssue = nil
+        if item.local { items[i].decision = decision }
         items[i].status = .sending
         Task {
             do {
@@ -164,8 +170,11 @@ package struct ApprovalItem: Identifiable, Sendable {
                     refresh()
                 } else { throw ApprovalRequest.expired }
             } catch {
-                if let i = items.firstIndex(where: { $0.id == id && $0.status.active }) {
-                    items[i].status = .failed("未送达 · " + error.localizedDescription)
+                guard let i = items.firstIndex(where: { $0.id == id && $0.status.active }) else { return }
+                if item.local { items[i].status = .failed("未送达 · " + error.localizedDescription) }
+                else {
+                    items[i].writeIssue = error.localizedDescription
+                    refresh()
                 }
             }
         }
