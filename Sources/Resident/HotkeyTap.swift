@@ -9,6 +9,7 @@ import Instrument
     private weak var link: WindowLink?
     private let defaults = UserDefaults(suiteName: "app.bigbrother.mac")
     private var gesture = WakeGesture(.standard)
+    private var captureKey = WakeKey.captureStandard
     private var recording = false
     private var retryAt = ContinuousClock.now
 
@@ -105,7 +106,10 @@ import Instrument
 
     func capture(_ active: Bool) {
         recording = active
-        if !active { gesture.binding = .load(defaults) }
+        if !active {
+            gesture.binding = .load(defaults)
+            captureKey = .loadCapture(defaults)
+        }
         synchronize()
         if !active { recover() }
     }
@@ -118,7 +122,7 @@ import Instrument
         }
         guard !recording, event.timestamp > gesture.syncedAt else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
-        if type == .keyDown && gesture.binding.matchesCapture(code: code, flags: event.flags, held: gesture.holding) {
+        if type == .keyDown && gesture.binding.matchesCapture(captureKey, code: code, flags: event.flags, held: gesture.holding) {
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { link?.captureWindow() }
             return true
         }

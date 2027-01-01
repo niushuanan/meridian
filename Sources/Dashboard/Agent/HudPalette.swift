@@ -121,7 +121,7 @@ struct VoicePulse: View {
             }.buttonStyle(.plain).focusEffectDisabled().controlID("agent-listening")
             ActionButton("", icon: state.windowCapture != nil ? "clock" : "camera",
                          tint: HudPalette.secondary, action: state.attachWindow)
-                .accessibilityLabel("截取窗口").help("截取窗口  ⌥⌘S")
+                .accessibilityLabel("截取窗口").help("截取窗口  \(state.recorder.captureBinding.label)")
                 .controlID("agent-voice-capture").disabled(state.windowCapture != nil)
             if !state.attachments.isEmpty {
                 Text(String(state.attachments.count)).ui(11, .medium, HudPalette.secondary)

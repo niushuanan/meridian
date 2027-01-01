@@ -78,7 +78,8 @@ struct PromptBody<Content: View>: View {
     private var footer: some View {
         HStack(spacing: 5) {
             PromptTool(symbol: "paperclip", label: "添加附件", action: state?.chooseFiles)
-            PromptTool(symbol: "camera", label: "截取窗口  ⌥⌘S", action: state?.attachWindow)
+            let captureLabel = state?.recorder.captureBinding.label ?? WakeKey.captureStandard.label
+            PromptTool(symbol: "camera", label: "截取窗口  \(captureLabel)", action: state?.attachWindow)
                 .disabled(state?.windowCapture != nil).controlID("agent-capture")
             if let state {
                 PresetTrigger(state: state)

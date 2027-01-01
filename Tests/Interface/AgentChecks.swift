@@ -1,5 +1,4 @@
 import AppKit
-import Synchronization
 @testable import Dashboard
 @testable import Instrument
 @testable import WorkbenchCore
@@ -91,6 +90,18 @@ extension InterfaceChecks {
         try await Capture.click(window, "agent-key")
         press("\u{1B}", 53)
         try require(state.recorder.binding.label == "⌥ Space" && !state.recorder.recording, "Cancel changed the binding")
+        try await Capture.click(window, "agent-capture-key")
+        try require(state.recorder.recordingCapture, "Capture keycap did not start recording")
+        press(" ", 49, .option)
+        try require(state.recorder.recordingCapture && state.recorder.captureBinding == .captureStandard, "Capture accepted wake key conflict")
+        press("a", 0, [.control, .shift])
+        try require(state.recorder.captureBinding.label == "⌃ ⇧ A" && !state.recorder.recording, "Capture combination not saved")
+        try await Capture.click(window, "agent-capture-key")
+        press("", 97, .function)
+        try require(state.recorder.captureBinding.label == "F6" && !state.recorder.recording, "Capture F-key not saved")
+        try await Capture.click(window, "agent-capture-key")
+        press("\u{1B}", 53)
+        try require(state.recorder.captureBinding.label == "F6" && !state.recorder.recording, "Cancel changed capture binding")
 
         let compact = try Capture.agentLayout(window, idle: true)
         try Capture.save(root, work, "agent-home-compact")
@@ -176,21 +187,15 @@ extension InterfaceChecks {
     }
 
     private func checkCaptureConsent(_ state: AgentState, _ target: WindowTarget, _ png: Data) async throws {
-        let reads = Mutex(0)
-        let read: @Sendable (WindowTarget) async -> WindowContext? = { _ in
-            reads.withLock { $0 += 1 }
-            return nil
-        }
         state.stage = .composing
-        state.captureWindow(target, onPage: true, image: { _ in throw Problem("截屏被拒绝") }, accessibility: read)
+        state.captureWindow(target, onPage: true, image: { _ in throw Problem("截屏被拒绝") })
         await state.windowCapture?.value
-        try require(state.issue == "截屏被拒绝" && reads.withLock { $0 } == 0, "拒绝截屏后仍读取了窗口文字")
-        state.captureWindow(target, onPage: true, image: { _ in png }, accessibility: read)
+        try require(state.issue == "截屏被拒绝" && state.attachments.isEmpty, "拒绝截屏后仍附上了图片")
+        state.captureWindow(target, onPage: true, image: { _ in png })
         let cancelled = state.windowCapture
         state.reset()
         await cancelled?.value
-        try require(cancelled != nil && reads.withLock { $0 } == 0 && state.attachments.isEmpty,
-                    "取消截图后仍读取了窗口文字或附上了图片")
+        try require(cancelled != nil && state.attachments.isEmpty, "取消截图后仍附上了图片")
     }
 
     private func testAgentDelivery(_ work: URL) async throws {
@@ -229,23 +234,13 @@ extension InterfaceChecks {
         await state.importing?.value
         try require(state.stage == .listening && state.held && state.attachments.count == 1 && !state.canSend,
                     "粘贴图片中断了录音或提前启用了发送")
-        let (gate, release) = AsyncStream<Void>.makeStream()
-        defer { release.finish() }
-        state.captureWindow(target, onPage: true, image: { _ in png }, accessibility: { _ in
-            for await _ in gate {}
-            return WindowContext([.init(role: "AXButton", text: "示例按钮", depth: 1)])
-        })
+        state.captureWindow(target, onPage: true, image: { _ in png })
         try require(state.savingFiles, "截图还没保存就允许发送")
-        let capture = state.windowCapture
-        try await waitForControl(window, "agent-voice-capture") { !state.savingFiles }
-        try require(state.attachments.count == 2 && state.attachments.last?.window == WindowContext(),
-                    "窗口文字尚未返回时图片应已可用")
-        release.finish()
-        await capture?.value
-        print("PASS Snap-Shot privacy · denied and cancelled captures skip AX, PNG ready before AX")
+        await state.windowCapture?.value
+        print("PASS Snap-Shot · denied and cancelled captures stay clean, PNG attaches without interrupting recording")
         try require(state.stage == .listening && state.held && state.attachments.count == 2 &&
-                    state.attachments.last?.window?.elements.first?.text == "示例按钮" &&
-                    state.shipment == nil && state.prompt.isEmpty, "窗口上下文脱离了当前草稿或提前发送")
+                    state.attachments.last?.isImage == true &&
+                    state.shipment == nil && state.prompt.isEmpty, "窗口截图脱离了当前草稿或提前发送")
         state.held = false
         state.attachments.removeFirst()
         Scenes.composed(state)

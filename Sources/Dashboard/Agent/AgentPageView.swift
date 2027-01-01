@@ -16,7 +16,7 @@ struct AgentPageView: View {
                 Spacer(minLength: 0)
                 if !state.floating && state.stage == .idle {
                     ActionButton("截取窗口", icon: "camera", height: 26, action: state.attachWindow)
-                        .controlID("agent-window").help("截取上一个窗口并附到草稿  ⌥⌘S")
+                        .controlID("agent-window").help("截取上一个窗口并附到草稿  \(state.recorder.captureBinding.label)")
                 }
                 let routing = state.routing
                 ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
@@ -32,9 +32,13 @@ struct AgentPageView: View {
                 }
                 .controlID("agent-scope")
                 let recorder = state.recorder
-                let tint: Color? = recorder.recording ? HudPalette.deep : recorder.saved ? Theme.done : nil
-                ActionButton(recorder.recording ? "按下新键" : recorder.binding.label,
-                             tint: tint, height: 26, action: recorder.begin)
+                let captureTint: Color? = recorder.recordingCapture ? HudPalette.deep : recorder.savedCapture ? Theme.done : nil
+                ActionButton(recorder.recordingCapture ? "按下组合键" : "截图 \(recorder.captureBinding.label)",
+                             tint: captureTint, height: 26) { recorder.begin(.capture) }
+                    .accessibilityLabel("修改截取窗口快捷键").help("点击修改截取窗口快捷键").controlID("agent-capture-key")
+                let tint: Color? = recorder.recordingWake ? HudPalette.deep : recorder.saved ? Theme.done : nil
+                ActionButton(recorder.recordingWake ? "按下新键" : recorder.binding.label,
+                             tint: tint, height: 26) { recorder.begin(.wake) }
                     .accessibilityLabel("修改全局唤醒快捷键").help("点击修改唤醒快捷键").controlID("agent-key")
             }
             GeometryReader { area in

@@ -3,57 +3,70 @@ import Observation
 import Instrument
 
 @MainActor @Observable final class WakeRecorder {
+    enum Target { case wake, capture }
     private let defaults: UserDefaults?
     private var single: Int?
     private var feedback: Task<Void, Never>?
     var notify: (Message) -> Void = { _ in }
     var binding: WakeKey
+    var captureBinding: WakeKey
     var available = true
-    var recording = false
-    var saved = false
+    private(set) var target: Target?
+    private(set) var savedTarget: Target?
+    var recording: Bool { target != nil }
+    var recordingWake: Bool { target == .wake }
+    var recordingCapture: Bool { target == .capture }
+    var saved: Bool { savedTarget == .wake }
+    var savedCapture: Bool { savedTarget == .capture }
 
     init(_ defaults: UserDefaults?) {
         self.defaults = defaults
         binding = .load(defaults)
+        captureBinding = .loadCapture(defaults)
     }
 
-    func begin() {
+    func begin(_ next: Target = .wake) {
         feedback?.cancel()
-        saved = false
-        recording = true
+        savedTarget = nil
+        let already = target != nil
+        target = next
         single = nil
-        notify(Message(.keyCapture))
+        if !already { notify(Message(.keyCapture)) }
     }
 
     func cancel() {
-        guard recording else { return }
-        recording = false
+        guard target != nil else { return }
+        target = nil
         single = nil
         notify(Message(.keyResume))
     }
 
     func consume(_ event: NSEvent) -> Bool {
-        guard recording else { return false }
+        guard let active = target else { return false }
         if event.type == .leftMouseDown { cancel(); return false }
         let code = Int(event.keyCode)
-        let flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)).intersection(WakeKey.mask)
-        if event.type == .flagsChanged, let flag = WakeKey.modifier(code) {
+        var flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)).intersection(WakeKey.mask)
+        if active == .wake, event.type == .flagsChanged, let flag = WakeKey.modifier(code) {
             if flags == flag {
                 single = code
             } else if flags.isEmpty, single == code {
                 let side = [60, 61, 54, 62].contains(code) ? "Right " : "Left "
                 let label = code == 63 ? "Fn" : side + symbols(flag)
-                save(WakeKey(code: code, flags: 0, label: label))
+                save(WakeKey(code: code, flags: 0, label: label), for: .wake)
             } else { single = nil }
         } else if event.type == .keyDown {
             single = nil
             if code == 53 { cancel(); return true }
-            if flags.isEmpty || event.isARepeat { return true }
+            if event.isARepeat { return true }
+            let fnKey = WakeKey.functionKeys[code]
+            if fnKey != nil { flags.remove(.maskSecondaryFn) }
+            if flags.isEmpty && (active == .wake || fnKey == nil) { return true }
             let names = [49: "Space", 36: "↩", 48: "Tab", 51: "⌫", 123: "←", 124: "→", 125: "↓", 126: "↑"]
-            let key = names[code] ?? event.charactersIgnoringModifiers?.uppercased() ?? ""
-            if !key.isEmpty {
-                save(WakeKey(code: code, flags: flags.rawValue, label: symbols(flags) + " " + key))
-            }
+            let key = fnKey ?? names[code] ?? event.charactersIgnoringModifiers?.uppercased() ?? ""
+            guard !key.isEmpty else { return true }
+            let prefix = symbols(flags)
+            let label = prefix.isEmpty ? key : prefix + " " + key
+            save(WakeKey(code: code, flags: flags.rawValue, label: label), for: active)
         }
         return true
     }
@@ -64,15 +77,22 @@ import Instrument
         return names.compactMap { flags.contains($0.0) ? $0.1 : nil }.joined(separator: " ")
     }
 
-    private func save(_ value: WakeKey) {
-        binding = value
-        value.save(defaults)
+    private func save(_ value: WakeKey, for active: Target) {
+        let other = active == .wake ? captureBinding : binding
+        guard value.code != other.code || value.flags != other.flags else { return }
+        if active == .wake {
+            binding = value
+            value.save(defaults)
+        } else {
+            captureBinding = value
+            value.saveCapture(defaults)
+        }
         defaults?.synchronize()
         cancel()
-        saved = true
+        savedTarget = active
         feedback = Task {
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
-            saved = false
+            savedTarget = nil
         }
     }
 }
