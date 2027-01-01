@@ -153,9 +153,12 @@ package struct WorkUpdate: Sendable {
         let stage = try workflow.next(self, state: state, previous: prior?.stage ?? last?.stage)
         let definition = workflow.definition(stage)
         let defaultProgress = definition?.progress ?? 0
-        let switched = workspace != nil && workspace != last?.workspace
-        let newBranch = switched && !checkout.branch.isEmpty ? checkout.branch : nil
-        let branch = branch ?? newBranch ?? history.last(where: { !$0.branch.isEmpty })?.branch ?? checkout.branch
+        // A parallel writer may have just checked in from another checkout.
+        let site = (executionID == nil ? nil : prior) ?? old ?? last
+        let location = workspace ?? site?.workspace ?? ""
+        let inherited = site?.workspace == location ? site : nil
+        let detected = inherited == nil && !checkout.branch.isEmpty ? checkout.branch : nil
+        let branch = branch ?? detected ?? site?.branch ?? checkout.branch
         let stepName = step ?? (prior?.stage == stage ? prior?.step : nil) ?? (stage == workflow.outside?.stage ? "开工" : definition?.name ?? stage.rawValue)
         let fallback = if let last, last.progress > 0 {
             last.stage == stage ? last.progress : max(last.progress, defaultProgress)
@@ -171,7 +174,7 @@ package struct WorkUpdate: Sendable {
                          title: name, project: project, source: source, date: date, state: state,
                          stage: stage, step: stepName, outcome: outcome, progress: progress, note: note,
                          ask: question, deliverable: deliverable ?? "", rework: rework || outcome == .rejected,
-                         workspace: workspace ?? last?.workspace ?? "", branch: branch,
-                         mr: mr ?? last?.mr ?? "", media: media, executionID: executionID)
+                         workspace: location, branch: branch, mr: mr ?? inherited?.mr ?? "",
+                         media: media, executionID: executionID)
     }
 }

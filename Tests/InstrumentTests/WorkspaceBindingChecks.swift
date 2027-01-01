@@ -30,7 +30,19 @@ extension Core {
         input.conversation = sample.codex
         input.workspace = tree.path
         let task = try ledger.append(input).taskID
+        let sibling = profile.appending(path: "store-wt/stock")
+        try git("worktree", "add", "-b", "stock", sibling.path)
+        var second = input
+        second.id = task
+        second.conversation = "inventory"
+        second.workspace = sibling.path
+        equal(try ledger.append(second).branch, "stock")
+        input.id = task
+        input.workspace = nil
+        let resumed = try ledger.append(input)
+        try require(resumed.workspace == tree.path && resumed.branch == "receipt", "再次打卡继承了并行会话的目录或分支")
         let scope = try probe.scope()
+        equal(scope.allows(.codex, sibling.path, conversation: "inventory", task: task), true)
         equal(scope.allows(.codex, tree.path, conversation: sample.codex, task: task), true)
         equal(scope.allows(.codex, tree.path, conversation: sample.codex, task: "other"), false)
         equal(scope.allows(.codex, tree.path, conversation: "another"), false)
