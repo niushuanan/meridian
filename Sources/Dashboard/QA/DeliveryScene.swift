@@ -160,7 +160,7 @@ extension Scenes {
              ask: media.isEmpty ? "飞书跨租户拦截的录屏已就位。你看可以走 CI 合入主干了吗？" : "切换看板、展开详情都录好了。你看可以合入主干了吗？")
 
         begin("Meridian", "Meridian V8 时间线与交付总览")
-        ping(130, .antigravity, "梳理设计", 10, "先把最需要你拍板的事放到眼前。", stage: .code)
+        ping(70, .antigravity, "梳理设计", 10, "先把最需要你拍板的事放到眼前。", stage: .code)
         update.media = Array(media.prefix(2))
         ping(4, .codex, "打磨动效", 65, "接力轨已经串起来啦，正在调进度条，让它走得更顺。")
 
