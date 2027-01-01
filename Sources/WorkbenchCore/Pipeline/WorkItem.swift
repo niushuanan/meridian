@@ -137,8 +137,8 @@ package struct WorkItem: Identifiable, Sendable {
             seen[client, default: [:]][window] = true
             sources.append(event.source)
         }
-        // Pin live shortcuts in step order. Keep the latest title and the history behind them.
-        for step in parallel.reversed() {
+        // Keep the latest joiner first. Progress updates refresh titles without moving shortcuts.
+        for step in parallel {
             if let index = sources.firstIndex(where: {
                 $0.client == step.source.client && $0.conversation == step.source.conversation
             }), index != 0 {
