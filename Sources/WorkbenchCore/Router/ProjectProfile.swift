@@ -104,7 +104,6 @@ struct ProjectProfile: Sendable {
         }
         persisted = false
         let readable = source.readable(in: profile)
-        let deadline = ContinuousClock.now + .milliseconds(2)
         var headline = ""
         if readable {
             for file in ProjectStamp.files where file.hasPrefix("README") || file == "PROJECT_CONTEXT.md" {
@@ -116,7 +115,7 @@ struct ProjectProfile: Sendable {
                 if !headline.isEmpty { break }
             }
         }
-        let paths = readable ? source.entries(depth: 3, limit: 80, until: deadline, outline: true) : []
+        let paths = readable ? source.entries(depth: 3, limit: 80, until: .now + .milliseconds(8), outline: true) : []
         let modules = paths.compactMap { path -> String? in
             guard let last = path.split(separator: "/").last, !ProjectStamp.files.contains(String(last)) else { return nil }
             return (String(last) as NSString).deletingPathExtension
