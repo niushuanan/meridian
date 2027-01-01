@@ -127,7 +127,13 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "等待引导" in text:
+            if "等待子任务期间" in text:
+                call("delegate",key="line",agentId="codex",instruction="核算明细C")
+                finish("等待子任务")
+            elif "子任务已结束" in text:
+                log("resumed "+sid)
+                answer(turn=dict(id=turn))
+            elif "等待引导" in text:
                 if "晚到" in text: submit(summary="追加前的结论")
                 log("steer-"+text.splitlines()[0]+" "+sid)
                 answer(turn=dict(id=turn))
@@ -192,7 +198,12 @@ extension Core {
             message=p["clientUserMessageId"]
             assert extra[1]["type"]=="localImage" and extra[1]["path"].endswith("proof.png")
             assert pathlib.Path(extra[1]["path"]).read_bytes()==bytes([1])
-            if "晚到" in extra[0]["text"]:
+            if "等待时追加" in extra[0]["text"]:
+                assert "子任务已结束" in text
+                submit(summary="已按追加要求合并")
+                answer(turnId=turn)
+                send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
+            elif "晚到" in extra[0]["text"]:
                 send(method="turn/completed",params=dict(threadId=sid,turn=dict(id=turn,status="completed")))
                 send(id=i,error=dict(code=-32600,message="no active turn"))
             else:

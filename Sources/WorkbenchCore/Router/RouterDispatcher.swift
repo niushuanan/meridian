@@ -31,6 +31,7 @@ package struct RouterDispatcher: Sendable {
     struct Delivery: Sendable {
         let conversation, project, method: String
         var queued = false
+        var managedTask: String?
     }
 
     package func send(_ target: RouterCandidate, prompt: String, attachments: [RouterAttachment],
@@ -55,20 +56,15 @@ package struct RouterDispatcher: Sendable {
         if pending != nil {
             delivery = try await desktop(target, text, attachments, subject, pending)
         } else if let agent, agent.enabled, agent.canDispatch {
-            if agent.adapter == .codex, mode == "execute",
-               let receipt = try steerManaged(target, text, attachments) {
-                feedback?.record(profile: profile, target: target, prompt: core)
-                return receipt
-            }
             if usesBridge {
                 delivery = try await desktop(target, text, attachments, subject, nil)
             } else {
                 delivery = try await deliver(agent, target, text, attachments, title: subject, mode: mode, preset: preset)
             }
         } else { throw Problem("该 Agent 已停用或未配置派发命令，请重新选择。") }
-        var task = target.meridianTaskId
+        var task = delivery.managedTask ?? target.meridianTaskId
         // The sidecar binds an existing card. Only open a new card after confirmed delivery.
-        if task.isEmpty || !usesBridge {
+        if delivery.managedTask == nil, task.isEmpty || !usesBridge {
             var update = WorkUpdate()
             update.id = task.isEmpty ? nil : task
             update.title = task.isEmpty ? subject : nil
@@ -105,6 +101,8 @@ package struct RouterDispatcher: Sendable {
 
     func deliver(_ agent: AgentProfile, _ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
                  title: String, mode: String, preset: RouterPreset? = nil) async throws -> Delivery {
+        if agent.adapter == .codex, !target.isNew,
+           let managed = try steerManaged(target, text, attachments, mode: mode) { return managed }
         if agent.dispatchCommand.isEmpty {
             guard agent.adapter == .codex else { throw Problem("请先设置派发命令。") }
             return try codex(target, text, attachments, mode, preset: preset)
@@ -124,30 +122,35 @@ package struct RouterDispatcher: Sendable {
                         method: "cli")
     }
 
-    // Only the live writer can steer a managed thread. A desktop thread keeps the original relay and receipt.
-    private func steerManaged(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment]) throws -> DispatchReceipt? {
-        let task = target.meridianTaskId
-        guard !target.isNew, !task.isEmpty else { return nil }
+    // A session remains owned between turns and while the parent waits for its children.
+    private func steerManaged(_ target: RouterCandidate, _ text: String, _ attachments: [RouterAttachment],
+                              mode: String) throws -> Delivery? {
         let ledger = FactoryLedger(root: root)
-        guard let run = try ledger.inspect({ db in
+        guard let owner = try ledger.inspect({ db in
             try db.executions("""
-                task_id=? AND client=? AND session_id=? AND workspace_path=? AND origin='app_owned' AND status='running'
-                """, [task, target.client.rawValue, target.conversationId, target.folderPath]).first
+                client=? AND session_id=? AND origin='app_owned' AND status IN ('queued','running','waiting_for_children')
+                """, [target.client.rawValue, target.conversationId]).first
         }) ?? nil else { return nil }
-        let input = codexInput(text, attachments)
-        let bytes = try JSONEncoder().encode(input)
+        guard mode == "execute" else { throw Problem("托管会话暂不支持切换到计划模式，请选择执行模式追加指令。") }
+        guard owner.workspace == target.folderPath, target.meridianTaskId.isEmpty || target.meridianTaskId == owner.taskID
+        else { throw Problem("托管会话与当前任务或工作区不一致，请刷新后再试。") }
+        let bytes = try JSONEncoder().encode(codexInput(text, attachments))
         try ledger.orchestrate { db in
-            guard let owner = try db.rows("""
-                SELECT owner FROM dispatches WHERE execution_id=? AND state='claimed'
-                  AND operation IN ('start','correction','wake','continuation') LIMIT 1
-                """, [run.id], { pid_t($0.number(0)) }).first, kill(owner, 0) == 0 else {
-                throw Problem("当前轮次已结束或断开，请刷新会话再追加。")
+            let run = try db.execution(owner.id)
+            guard run.sessionID == owner.sessionID, try db.hasLiveHost(run.id) else {
+                throw Problem("托管会话已断开，请先在看板恢复协作。")
             }
+            let active = try db.rows("""
+                SELECT 1 FROM dispatches WHERE execution_id=? AND state='claimed'
+                  AND operation IN ('start','correction','wake','continuation') LIMIT 1
+                """, [run.id]) { $0.number(0) }
+            guard run.status == .waitingForChildren || (run.status == .running && !active.isEmpty)
+            else { throw Problem("托管会话正在切换轮次，请刷新后再追加。") }
             try DispatchOutbox.enqueue(db, run, .steer, key: UUID().uuidString, payload: String(decoding: bytes, as: UTF8.self))
             try db.record(run.update("追加指令已排队。"))
         }
-        return DispatchReceipt(client: target.client, folderName: target.folderName, conversationID: target.conversationId,
-                               projectID: target.projectId, mode: "collaboration", taskID: task, queued: true)
+        return Delivery(conversation: owner.sessionID, project: target.projectId, method: "collaboration",
+                        queued: true, managedTask: owner.taskID)
     }
 
     private func codexInput(_ text: String, _ attachments: [RouterAttachment]) -> CodexSession.Direction {

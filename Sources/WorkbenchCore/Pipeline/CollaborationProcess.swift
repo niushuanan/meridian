@@ -4,7 +4,13 @@ import Instrument
 
 extension FactoryConnection {
     func hasLiveHost(_ id: String) throws -> Bool {
-        let pid = try rows("SELECT host_pid FROM executions WHERE id=?", [id]) { pid_t($0.number(0)) }[0]
+        let pid = try rows("""
+            WITH RECURSIVE owners(id) AS (
+                SELECT ? UNION ALL SELECT e.parent_execution_id FROM executions e JOIN owners USING(id)
+                WHERE e.parent_execution_id IS NOT NULL
+            )
+            SELECT host_pid FROM executions JOIN owners USING(id) WHERE parent_execution_id IS NULL
+            """, [id]) { pid_t($0.number(0)) }.first ?? 0
         return pid != 0 && (kill(pid, 0) == 0 || errno != ESRCH)
     }
 }

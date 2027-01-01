@@ -82,6 +82,37 @@ extension Core {
         }
         print("PASS Managed steer · live writer, original image on fallback, new result or correction, duplicate submission, handoff")
 
+        let waiting = try launch("idle", step: Self.collab.steps[1], brief: "等待子任务期间")
+        let handling = Task { try await CollaborationHost(runner, cli: cli).run(scope: waiting.scope) }
+        let owner = try ledger.inspect { try $0.executions("parent_execution_id=?", [waiting.id]).first }!!
+        let limit = ContinuousClock.now + .seconds(5)
+        while try (runner.execution(owner.id).status != .waitingForChildren || !profile.appending(path: "C").exists) && .now < limit {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let current = try runner.execution(owner.id)
+        equal(current.status, .waitingForChildren)
+        let candidate = RouterCandidate(client: .codex, folderPath: profile.path, conversationId: current.sessionID)
+        let config = ConfigStore(profile: profile)
+        let index = try config.load().agents.firstIndex { $0.client == .codex }!
+        try config.update { $0.agents[index].dispatchCommand = ["/usr/bin/false"] }
+        do {
+            _ = try await dispatcher.send(candidate, prompt: "只出计划", attachments: [], title: "", mode: "plan")
+            preconditionFailure("托管线程被桌面通道接管")
+        } catch let error as Problem {
+            try require(error.localizedDescription.contains("托管"), "计划模式绕开了会话归属检查")
+        }
+        let queued = try await dispatcher.send(candidate, prompt: "等待时追加", attachments: [preview], title: "", mode: "execute")
+        equal(queued.taskID, "idle")
+        equal(queued.mode, "collaboration")
+        equal(queued.queued, true)
+        equal(try runner.outbox.claim(.turns, taskID: "idle")?.id, nil)
+        try config.update { $0.agents[index].dispatchCommand = [] }
+        try Data().write(to: profile.appending(path: "release"))
+        try await handling.value
+        equal(try ledger.history(for: "idle").last?.note, "已按追加要求合并")
+        equal(try runner.execution(owner.id).sessionID, current.sessionID)
+        print("PASS Managed wait · no task hint, plan refused, deferred instruction on original writer, no desktop delivery")
+
         let root = try launch("stop", step: Self.collab.steps[1], brief: "等待中断")
         let host = CollaborationHost(runner, cli: cli)
         let running = Task { try await host.run(scope: root.scope) }

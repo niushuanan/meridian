@@ -58,10 +58,12 @@ struct DispatchOutbox: Sendable {
             guard let job = try Self.jobs(db, """
                 d.lane=? AND d.state='pending' AND e.task_id=? AND e.origin='app_owned'
                 AND (?='' OR e.id IN (\(FactoryConnection.tree)))
+                AND NOT (d.operation='steer' AND e.status='waiting_for_children')
                 AND NOT EXISTS (
                   SELECT 1 FROM dispatches older JOIN executions peer ON peer.id=older.execution_id
                   WHERE older.rowid<d.rowid AND older.lane=d.lane AND older.state IN ('pending','claimed','uncertain')
                     AND (peer.id=e.id OR (e.session_id!='' AND peer.client=e.client AND peer.session_id=e.session_id))
+                    AND NOT (d.operation='wake' AND older.execution_id=e.id AND older.operation='steer' AND older.state='pending')
                     AND NOT (d.operation='steer' AND e.status='running' AND older.execution_id=e.id
                       AND older.state='claimed' AND older.operation IN ('start','correction','wake','continuation'))
                 ) ORDER BY d.rowid LIMIT 1
