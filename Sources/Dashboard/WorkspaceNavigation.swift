@@ -45,7 +45,13 @@ extension Workspace {
             if id == "environments" { board.tool = .environments }
             if id.hasPrefix("pin:") { board.openPin(String(id.dropFirst(4))) }
         case .pipeline:
-            if id == "digest" { delivery.tab = .digest }
+            if id == "approval" || id.isEmpty && approvals.items.contains(where: { $0.status.active }) {
+                delivery.tab = .timeline
+                delivery.project = ""
+                delivery.filter = nil
+                delivery.compactPage = 0
+            }
+            else if id == "digest" { delivery.tab = .digest }
             else if id.hasPrefix("digest:") { delivery.openSummary(id) }
             else if id.hasPrefix("work:") { delivery.showTask(String(id.dropFirst(5))) }
             else if id.hasPrefix("conversation:"), let event = Int64(id.dropFirst("conversation:".count)) {
@@ -65,7 +71,10 @@ extension Workspace {
 
     func badge(for page: Page) -> String {
         if page == .board { return board.badgeText }
-        if page == .pipeline { return String(agent.flight.previousCount ?? delivery.activeCount) }
+        if page == .pipeline {
+            let pending = approvals.items.count { $0.status.active }
+            return pending > 0 ? "\(pending) 待审批" : String(agent.flight.previousCount ?? delivery.activeCount)
+        }
         if page == .memory, let used = memory.used {
             return String(format: "%.1fG", Double(used) / 1_073_741_824)
         }

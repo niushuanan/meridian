@@ -18,7 +18,7 @@ struct PipelineView: View {
                     }
                     if !state.notice.isEmpty {
                         Notice(title: state.notice)
-                    } else if state.data.tasks.isEmpty {
+                    } else if state.data.tasks.isEmpty && state.tab != .timeline {
                         if state.loading { Notice(title: "正在读打卡记录") }
                         else { FactoryEmpty(state: state) }
                     } else {
@@ -67,6 +67,7 @@ struct PipelineView: View {
 private struct FactoryToolbar: View {
     @Bindable var state: DeliveryState
     let compact: Bool
+    @Environment(Workspace.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -84,7 +85,10 @@ private struct FactoryToolbar: View {
                        state.data.projects.map { SelectOption($0, $0) }, maxWidth: compact ? 94 : 118) {
                 state.project = $0
             }.controlID("pipeline-project")
-            ActionButton("", icon: "arrow.clockwise", spinning: state.loading) { state.reload() }
+            ActionButton("", icon: "arrow.clockwise", spinning: state.loading) {
+                model.approvals.refresh()
+                state.reload()
+            }
                 .help("刷新打卡记录").controlLabel("刷新打卡记录")
         }
     }

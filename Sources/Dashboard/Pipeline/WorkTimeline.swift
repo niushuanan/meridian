@@ -39,11 +39,14 @@ struct WorkTimeline: View {
 private struct AttentionQueue: View {
     let state: DeliveryState
     let compact: Bool
+    @Environment(Workspace.self) private var model
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         let tasks = state.queue
+        let project = WorkProject.filter(state.project, rules: state.projects)
+        let approvals = model.approvals.items.filter { $0.local || project?.matches($0.project) != false }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -52,8 +55,11 @@ private struct AttentionQueue: View {
                     if state.filter != nil {
                         ActionButton("取消筛选") { state.filter = nil }
                     }
-                }.frame(height: 24).padding(.bottom, 20)
-                if tasks.isEmpty {
+                }.frame(height: 24).padding(.bottom, 16)
+                if (state.filter == nil || state.filter == .needsYou) &&
+                    (!approvals.isEmpty || !model.approvals.issue.isEmpty) {
+                    ApprovalList(center: model.approvals, entries: approvals).padding(.bottom, 15)
+                } else if tasks.isEmpty {
                     Notice(title: state.filter == nil ? "眼下没有进行中的任务" :
                            state.filter == .done ? "今天还没有收工的任务" : "这里暂时清空啦")
                         .padding(.vertical, 12).controlID("queue-idle")
