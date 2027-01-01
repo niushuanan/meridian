@@ -1,18 +1,11 @@
 import SwiftUI
 
 enum TourBrushMark: String, View {
-    case maximum = "MAX", ten = "×10", hundred = "×100"
+    case ten = "×10"
 
     // The letters occupy 80 units. Leave room for the rising baseline and the return stroke.
     private static let paperHeight: CGFloat = 132
-
-    private var span: CGFloat {
-        switch self {
-        case .maximum: 246
-        case .ten: 176
-        case .hundred: 240
-        }
-    }
+    private var span: CGFloat { 176 }
 
     var body: some View {
         Canvas { context, size in
@@ -36,18 +29,9 @@ enum TourBrushMark: String, View {
                 Theme.ink, HudPalette.deep, Theme.merged
             ]), startPoint: CGPoint(x: 0, y: 10), endPoint: CGPoint(x: span, y: 82))
             let dry = GraphicsContext.Shading.color(Theme.canvas.opacity(0.54))
-            if self == .maximum {
-                for stroke in Self.capitals { context.fill(stroke, with: ink) }
-                context.fill(Self.capitalGrain, with: dry)
-            } else {
-                for stroke in Self.numerals { context.fill(stroke, with: ink) }
-                context.fill(Self.zero, with: ink, style: FillStyle(eoFill: true))
-                context.fill(Self.grain, with: dry)
-                if self == .hundred {
-                    context.fill(Self.lastZero, with: ink, style: FillStyle(eoFill: true))
-                    context.fill(Self.lastGrain, with: dry)
-                }
-            }
+            for stroke in Self.numerals { context.fill(stroke, with: ink) }
+            context.fill(Self.zero, with: ink, style: FillStyle(eoFill: true))
+            context.fill(Self.grain, with: dry)
 
             brush.fill(Self.flourish, with: .linearGradient(Gradient(colors: [
                 HudPalette.accent, HudPalette.deep, Theme.merged
@@ -58,17 +42,6 @@ enum TourBrushMark: String, View {
         .allowsHitTesting(false)
         .accessibilityElement().accessibilityLabel(rawValue)
         .scrollTargetFrame("tour-mark-" + rawValue)
-    }
-
-    static var progression: some View {
-        HStack(spacing: 4) {
-            ten.frame(height: 88).padding(.top, 8)
-            Canvas { context, _ in
-                for stroke in arrow { context.fill(stroke, with: .color(HudPalette.accent)) }
-            }.frame(width: 62, height: 48)
-            hundred.frame(height: 106)
-        }
-        .accessibilityElement(children: .ignore).accessibilityLabel("从十倍到一百倍")
     }
 }
 
@@ -113,20 +86,6 @@ private extension TourBrushMark {
         (54, 89), (114, 88), (176, 90),
         (118, 90), (66, 91), (19, 99))
 
-    static let arrow = [
-        contour((1, 40),
-                (13, 39), (36, 23), (55, 5),
-                (58, 3), (61, 5), (58, 9),
-                (44, 25), (14, 46), (6, 45),
-                (3, 45), (1, 43), (1, 40)),
-        contour((26, 13),
-                (32, 8), (48, 4), (56, 2),
-                (61, 1), (62, 5), (60, 9),
-                (56, 18), (52, 28), (51, 35),
-                (47, 32), (49, 22), (53, 9),
-                (44, 10), (34, 15), (26, 13))
-    ]
-
     static let numerals = [
         // The short diagonal presses down. The long one lifts towards the 1.
         contour((9, 21),
@@ -164,7 +123,6 @@ private extension TourBrushMark {
             (164, 19), (163, 12), (157, 14)))
         return bowl
     }()
-    static let lastZero = zero.applying(CGAffineTransform(a: 1, b: 0, c: -0.04, d: 1.02, tx: 66, ty: -1))
 
     // Tapered gaps where the brush separates along a downstroke.
     static let grain: Path = {
@@ -176,51 +134,4 @@ private extension TourBrushMark {
                              (138, 13), (129, 28), (119, 42)))
         return gaps
     }()
-    static let lastGrain = contour(
-        (235, 34),
-        (232, 52), (212, 75), (201, 77),
-        (214, 70), (229, 51), (235, 34))
-    static let capitalGrain = contour(
-        (73, 55),
-        (77, 38), (85, 18), (89, 13),
-        (84, 25), (79, 43), (73, 55))
-
-    static let capitals = [
-        contour((0, 76),
-                (7, 53), (19, 25), (29, 6),
-                (32, 0), (45, 2), (45, 10),
-                (45, 22), (43, 38), (44, 48),
-                (55, 34), (72, 12), (83, 3),
-                (88, -1), (99, 3), (97, 11),
-                (91, 30), (79, 66), (78, 82),
-                (62, 82), (62, 74), (66, 58),
-                (68, 50), (71, 42), (75, 30),
-                (64, 43), (52, 59), (45, 70),
-                (40, 78), (31, 71), (30, 64),
-                (29, 56), (30, 40), (31, 31),
-                (23, 47), (16, 70), (11, 82),
-                (7, 84), (2, 81), (0, 76)),
-        contour((84, 78),
-                (95, 54), (119, 20), (136, 4),
-                (141, -1), (153, 2), (153, 10),
-                (151, 37), (151, 61), (158, 82),
-                (140, 83), (138, 74), (138, 61),
-                (137, 49), (138, 36), (139, 24),
-                (123, 42), (108, 65), (97, 81),
-                (94, 85), (87, 83), (84, 78)),
-        contour((94, 55),
-                (109, 49), (142, 45), (166, 47),
-                (151, 53), (119, 57), (101, 64),
-                (96, 65), (92, 59), (94, 55)),
-        contour((177, 7),
-                (182, 2), (191, 3), (194, 9),
-                (205, 34), (215, 61), (234, 82),
-                (214, 82), (202, 64), (194, 49),
-                (185, 33), (176, 16), (177, 7)),
-        contour((163, 73),
-                (179, 53), (211, 21), (236, 4),
-                (242, 0), (246, 6), (246, 10),
-                (220, 32), (193, 59), (174, 81),
-                (169, 85), (160, 80), (163, 73))
-    ]
 }
