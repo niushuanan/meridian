@@ -243,7 +243,7 @@ enum AgentFixture {
                 allowed=req["result"]["outcome"]["optionId"]=="yes"
                 if not os.path.exists("continue"):
                     import time
-                    until=time.monotonic()+3
+                    until=time.monotonic()+35
                     while not os.path.exists("continue") and time.monotonic()<until: time.sleep(.02)
                 update(sid,"tool_call_update",toolCallId=sid+"-"+slot,status="completed" if allowed else "failed")
                 sessions[sid]["left"] -= 1

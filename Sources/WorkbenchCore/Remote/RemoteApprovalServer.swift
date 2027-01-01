@@ -175,8 +175,8 @@ import Security
             guard let self, let client else { return }
             guard devices.contains(where: { $0.id == id }) else { client.reply(401); return }
             guard let item = center.items.first(where: { $0.id == key }) else { client.reply(409); return }
-            if item.status.active && !timeout { return }
-            client.reply(item.status.active ? 202 : 200, ["result": item.status.label])
+            if item.status == .sending && !timeout { return }
+            client.reply(item.status == .sending ? 202 : 200, ["result": item.statusText])
         }
         client.resume?(false)
     }
@@ -190,8 +190,13 @@ import Security
                 let tasks = try await Task.detached { [ledger = center.ledger] in try ledger?.active() ?? [] }.value
                 guard devices.contains(where: { $0.id == id }) else { client.reply(401); return }
                 let work = tasks.map { ["project": $0.project, "title": Evidence.redact($0.title), "state": $0.state.label] }
-                let approvals = center.items.filter { $0.status.active }.map(\.mobile)
-                client.reply(200, ["seq": seq, "tasks": work, "approvals": approvals])
+                // Only live requests carry commands. An open phone can settle its existing cards by ID.
+                var approvals = [[String: Any]](), receipts = [String: String]()
+                for item in center.items {
+                    if item.status.active { approvals.append(item.mobile) }
+                    else { receipts[item.id] = item.status.label }
+                }
+                client.reply(200, ["seq": seq, "tasks": work, "approvals": approvals, "receipts": receipts])
             } catch { client.reply(503) }
         }
     }
@@ -210,11 +215,11 @@ import Security
 }
 
 extension ApprovalItem {
-    var mobile: [String: String] {
+    var mobile: [String: Any] {
         let detail = [directory, text].compactMap { $0 }
         let preview = detail.map(\.preview).joined(separator: "\n")
         return ["id": id, "source": source, "project": local ? "⌘K" : project,
-                "title": call.title, "preview": preview, "status": status.label,
+                "title": call.title, "preview": preview, "status": statusText, "pending": status == .pending,
                 "full": detail.contains(where: \.clipped) ? detail.map(\.full).joined(separator: "\n") : "",
                 "warning": detail.map(\.warning).filter { !$0.isEmpty }.joined(separator: " · ")]
     }

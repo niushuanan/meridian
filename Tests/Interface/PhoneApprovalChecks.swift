@@ -52,8 +52,8 @@ extension InterfaceChecks {
         page.customUserAgent = "Mozilla/5.0 (iPhone)"
         defer { page.stopLoading() }
         page.load(URLRequest(url: URL(string: "http://127.0.0.1:\(server.port)/")!))
-        func wait(_ condition: String) async throws {
-            let until = ContinuousClock.now + .seconds(8)
+        func wait(_ condition: String, seconds: Int = 8) async throws {
+            let until = ContinuousClock.now + .seconds(seconds)
             while try await page.evaluateJavaScript(condition) as? Bool != true {
                 try require(ContinuousClock.now < until, "手机页面状态未就绪 · " + condition)
                 try await Task.sleep(for: .milliseconds(40))
@@ -89,13 +89,37 @@ extension InterfaceChecks {
         try await save("wave3-mobile-approvals")
         _ = try await page.evaluateJavaScript("document.querySelector('summary').click()")
         try await save("wave3-mobile-full")
-        _ = try await page.evaluateJavaScript("document.querySelector('article button').click()")
+        _ = try await page.evaluateJavaScript("document.querySelector('summary').click()")
+        let second = "document.querySelector('article:nth-child(2) button:last-child')"
+        func buttonFrame() async throws -> [Double] {
+            let js = "(()=>{let r=\(second).getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()"
+            guard let rect = try await page.evaluateJavaScript(js) as? [Double] else { throw Problem("没有找到下一条拒绝按钮") }
+            return rect
+        }
+        let before = try await buttonFrame()
+        _ = try await page.evaluateJavaScript("""
+            const originalFetch=window.fetch.bind(window)
+            window.fetch=async (...args)=>{
+                let response=await originalFetch(...args)
+                if(args[0]=='/decision') window.replyStatus=response.status
+                return response
+            }
+            document.querySelector('article button').click()
+            """)
         try await wait("document.querySelector('article button')?.disabled===true")
         try await waitForControl(window, "phone-enable") { center.items[0].status == .sending }
+        try await wait("window.replyStatus===202", seconds: 28)
+        try await wait("document.querySelector('article').innerText.includes('等待进程确认')")
+        try require(try await buttonFrame() == before, "手机等待回执时，下一条按钮发生位移")
+        try await save("wave3-mobile-sending")
         try Data().write(to: client.workspace.appending(path: "continue"))
-        try await wait("document.querySelectorAll('article').length===1 && document.querySelector('output').textContent.startsWith('已批准')")
-        _ = try await page.evaluateJavaScript("document.querySelector('article button:last-child').click()")
-        try await wait("document.querySelectorAll('article').length===0 && document.querySelector('output').textContent.startsWith('已拒绝')")
+        try await wait("document.querySelector('article')?.innerText.includes('已批准') && document.querySelector('#count').innerText=='待审批 1'")
+        let after = try await buttonFrame()
+        try require(before == after, "手机连续审批按钮发生位移 \(before) → \(after)")
+        try await wait("!document.querySelector('article:first-child button') && !document.body.innerText.includes('等待进程确认')")
+        try await save("wave3-mobile-next")
+        _ = try await page.evaluateJavaScript(second + ".click()")
+        try await wait("!document.querySelector('article button') && ['已批准','已拒绝','待审批 0'].every(t=>document.body.innerText.includes(t))")
         try await run.value
         try require(center.items.map(\.status) == [.approved, .rejected], "手机裁决未回到同一中心")
         try await save("wave3-mobile-receipt")
@@ -104,6 +128,6 @@ extension InterfaceChecks {
         try await Capture.click(window, "phone-enable")
         try require(!server.enabled && server.devices.isEmpty, "关闭没有断开手机")
         await client.shutdown()
-        print("PASS Mobile · 2× WebKit loopback HTML, Mac controls, paired phone approval, rejection and revoke")
+        print("PASS Mobile · 2× WebKit loopback, Mac consent, HTTP 202 then confirmed, next button \(after), rejection and revoke")
     }
 }

@@ -10,8 +10,10 @@ button,input{appearance:none;font:inherit;border:0;border-radius:10px;background
 button:first-child,form button{background:#5045d7;color:white}button:disabled{opacity:.6}
 input{width:100%;background:#f6f6f9;letter-spacing:2px;font-size:18px}
 div,section{display:flex;gap:10px;margin-top:14px;align-items:center}section{justify-content:space-between;margin-top:4px}
+article div{height:46px}article small{width:8em;text-align:right}
+.done div,.receipt{color:#545969;font-size:14px}.receipt{background:#f7f7fa;padding:12px}
 pre{font:14px/1.55 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#f7f7fa;border:1px solid #e5e6eb;border-radius:9px;padding:10px;margin:13px 0 6px}
-pre span{display:inline-block;max-width:100%}em,summary{color:#5548c2;font-size:13px;font-style:normal}summary{cursor:pointer}small{flex:none}aside{padding:13px 0;border-top:1px solid #e7e7ed}
+pre span,.receipt span{display:inline-block;max-width:100%}em,summary{color:#5548c2;font-size:13px;font-style:normal}summary{cursor:pointer}small{flex:none}aside{padding:13px 0;border-top:1px solid #e7e7ed}
 output{display:block;margin-top:8px;color:#545969}#count{float:right;background:#f3f2fd;border-radius:16px;padding:6px 12px;color:#4e45be;font-size:14px}
 </style>
 <span id="count" hidden></span><h1>Meridian</h1><p id="status">手机审批</p>
@@ -30,7 +32,7 @@ function login(msg){
 async function api(url,body){
  let r=await fetch(url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(key||'')},body:JSON.stringify(body)})
  if(r.status==401){login(body?.code?'配对码无效或已过期':'连接已撤销，请重新配对');return}
- if(r.status==409)return {result:'此请求已结束'}
+ if(r.status==409){note.textContent='此请求已结束';return}
  if(!r.ok)throw Error()
  return r.json()
 }
@@ -44,10 +46,8 @@ form.onsubmit=async e=>{
 async function decide(card,id,decision){
  let buttons=card.querySelectorAll('button')
  buttons.forEach(b=>b.disabled=true);card.querySelector('small').textContent='等待进程确认'
- try{
-  let d=await api('/decision',{id,decision})
-  if(d)note.textContent=d.result+' · '+card.querySelector('span').textContent
- }catch{note.textContent='未收到回执，请核对 Mac 上的审批状态';buttons.forEach(b=>b.disabled=false)}
+ try{await api('/decision',{id,decision})}
+ catch{note.textContent='未收到回执，请核对 Mac 上的审批状态';buttons.forEach(b=>b.disabled=false)}
 }
 function command(pre,text){
  pre.replaceChildren()
@@ -58,14 +58,23 @@ function command(pre,text){
 }
 function show(d){
  tip.textContent='手机审批 · 已连接 Mac'
- count.hidden=false;count.textContent='待审批 '+d.approvals.length
- for(let card of Array.from(cards.children))if(!d.approvals.some(a=>a.id==card.id))card.remove()
+ cards.hidden=count.hidden=false;count.textContent='待审批 '+d.approvals.length;note.textContent=''
+ for(let card of Array.from(cards.children)){
+  let result=d.receipts[card.id]
+  if(!result){if(!d.approvals.some(a=>a.id==card.id))card.remove();continue}
+  if(card.className=='receipt')continue
+  if(d.approvals.length){
+   card.className='done';card.querySelector('small').textContent='';card.querySelector('div').textContent=result
+  }else{
+   card.className='receipt';command(card,result+' · '+card.querySelector('pre').textContent.replace('\n',' · '))
+  }
+ }
  for(let a of d.approvals){
   let card=document.getElementById(a.id)||$('template').content.firstElementChild.cloneNode(true),find=s=>card.querySelector(s)
   card.id=a.id;find('b').textContent='权限审批 · '+a.source;find('span').textContent=a.project+' · '+a.title
   find('small').textContent=a.status;command(find('pre'),a.preview);find('em').textContent=a.warning
   find('details').hidden=!a.full;command(find('details pre'),a.full)
-  card.querySelectorAll('button').forEach((b,i)=>{b.disabled=a.status!='待审批';b.onclick=()=>decide(card,a.id,i?'deny':'allow')})
+  card.querySelectorAll('button').forEach((b,i)=>{b.disabled=!a.pending;b.onclick=()=>decide(card,a.id,i?'deny':'allow')})
   if(!card.isConnected)cards.append(card)
  }
  tasks.replaceChildren()
@@ -84,7 +93,7 @@ async function sync(){
    if(d.name)tip.textContent=d.name+' · 请在 Mac 上允许该设备'
    else show(d)
   }catch{
-   seq=0;cards.replaceChildren();tasks.replaceChildren();count.hidden=true
+   seq=0;cards.hidden=count.hidden=true;tasks.replaceChildren()
    tip.textContent='与 Mac 连接中断，正在重连';await new Promise(r=>setTimeout(r,2500))
   }
  }

@@ -58,7 +58,7 @@ extension Core {
         _ = try await send("/pair", ["code": code], expect: 401)
         let waiting = try await send("/state", token: token, expect: 202)
         equal(waiting.text("name"), server.devices.first?.name)
-        equal(waiting["tasks"] == nil && waiting["approvals"] == nil, true)
+        equal(waiting["tasks"] == nil && waiting["approvals"] == nil && waiting["receipts"] == nil, true)
         _ = try await send("/decision", ["id": "none", "decision": "deny"], token: token, expect: 401)
         let phone = server.devices[0].id
         server.allow(phone)
@@ -82,19 +82,22 @@ extension Core {
         try await waitForApproval { center.items.count == 2 }
         equal(try await poll.value > seq, true)
         let list = try await send("/state", token: token)
-        let approvals = list["approvals"] as! [[String: String]]
+        let approvals = list["approvals"] as! [[String: Any]]
         equal(approvals.count, 2)
         let item = approvals[0]
-        equal(item["warning"], "U+200B 隐藏字符")
-        equal(item["preview"]?.hasSuffix("--force-with-lease --delete"), true)
-        equal(item["full"]?.contains("⟦U+200B⟧"), true)
+        equal(item.text("warning"), "U+200B 隐藏字符")
+        equal(item.text("preview").hasSuffix("--force-with-lease --delete"), true)
+        equal(item.text("full").contains("⟦U+200B⟧"), true)
+        equal(item["pending"] as? Bool, true)
         equal(item["wire"] == nil && item["session"] == nil, true)
-        let first = ["decision": "allow", "id": item["id"]!]
+        let first = ["decision": "allow", "id": item.text("id")]
         let tap = Task { @MainActor in try await send("/decision", first, token: token).text("result") }
         try await waitForApproval { center.items[0].status == .sending }
-        equal(center.decide(item["id"]!, .reject), false)
+        equal(center.decide(item.text("id"), .reject), false)
         let mid = try await send("/state", token: token)
-        equal((mid["approvals"] as? [[String: String]])?.first?["status"], "等待进程确认")
+        let sending = (mid["approvals"] as! [[String: Any]])[0]
+        equal(sending.text("status"), "等待进程确认")
+        equal(sending["pending"] as? Bool, false)
         try Data().write(to: client.workspace.appending(path: "continue"))
         equal(try await tap.value, "已批准")
         try await waitForApproval { center.items[0].status == .approved }
@@ -103,9 +106,23 @@ extension Core {
         equal(center.items[1].status, .pending)
         let remaining = try await send("/state", token: token)
         equal((remaining["approvals"] as? [Any])?.count, 1)
-        equal(center.decide(approvals[1]["id"]!, .reject), true)
+        equal(remaining["receipts"] as? [String: String], [item.text("id"): "已批准"])
+        let second = approvals[1].text("id")
+        equal(center.decide(second, .reject), true)
         try await run.value
         equal(center.items.map(\.status), [.approved, .rejected])
+        let settled = try await send("/state", token: token)
+        equal(settled["receipts"] as? [String: String], [item.text("id"): "已批准", second: "已拒绝"])
+        center.clear(center.items)
+        let lost = Task { try await center.prompt(active.id, "投递失败", source: "Antigravity", access: .confirm) { _ in } }
+        try await waitForApproval { center.items.first?.status == .pending }
+        let key = center.items[0].id
+        let failure = try await send("/decision", ["id": key, "decision": "allow"], token: token)
+        guard case .failure = await lost.result, case .failed(let reason) = center.items[0].status else {
+            throw Problem("进程中断后返回成功")
+        }
+        equal(failure.text("result"), reason)
+        equal(try await send("/state", token: token)["receipts"] as? [String: String], [key: reason])
         await client.shutdown()
         center.clear(center.items)
         let runner = try managedFixture(profile)
@@ -113,10 +130,11 @@ extension Core {
         defer { worker.cancel() }
         try await waitForApproval { center.items.first?.status == .pending }
         let host = try await send("/state", token: token)
-        let prompt = (host["approvals"] as! [[String: String]])[0]
-        equal(prompt["source"], "Codex 长连接")
-        equal(prompt["preview"]?.hasSuffix("echo codex"), true)
-        let result = try await send("/decision", ["id": prompt["id"]!, "decision": "deny"], token: token)
+        equal(host["receipts"] as? [String: String], [:])
+        let prompt = (host["approvals"] as! [[String: Any]])[0]
+        equal(prompt.text("source"), "Codex 长连接")
+        equal(prompt.text("preview").hasSuffix("echo codex"), true)
+        let result = try await send("/decision", ["id": prompt.text("id"), "decision": "deny"], token: token)
         equal(result.text("result"), "已拒绝")
         _ = try await worker.value
         equal(try runner.execution(job.id).status, .completed)
