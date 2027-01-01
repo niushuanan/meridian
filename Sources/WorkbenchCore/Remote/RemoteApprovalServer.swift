@@ -12,7 +12,7 @@ import Security
     }
 
     package internal(set) var port: UInt16 = 47837
-    package var codexDesktop: (any CodexDesktopBridge)?
+    var codexDesktop: (any CodexDesktopBridge)?
     package private(set) var devices = [Device]()
     package private(set) var code = ""
     package private(set) var issue = ""

@@ -2,24 +2,24 @@ import Foundation
 import Instrument
 
 // Short-lived official `codex app-server --stdio` and `codex queue` protocol driver.
-package struct CodexProtocol: Sendable {
-    package let profile: URL
-    package var codexHome: URL { profile.appending(path: ".codex") }
+struct CodexProtocol: Sendable {
+    let profile: URL
+    var codexHome: URL { profile.appending(path: ".codex") }
 
-    package init(profile: URL) { self.profile = profile }
+    init(profile: URL) { self.profile = profile }
 
-    package struct CreatedThread: Sendable {
-        package let threadID, model, effort, turnID: String
+    struct CreatedThread: Sendable {
+        let threadID, model, effort, turnID: String
     }
 
-    package func environment() -> [String: String] {
+    func environment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["CODEX_HOME"] = codexHome.path
         if profile != home { env["HOME"] = profile.path }
         return env
     }
 
-    package func createDesktopThread(
+    func createDesktopThread(
         binary: URL, cwd: String, model: String, effort: String, speedTier: String,
         title: String, images: [String]
     ) throws -> CreatedThread {
@@ -53,7 +53,7 @@ package struct CodexProtocol: Sendable {
         }
     }
 
-    package func attachImagesOnIdle(binary: URL, thread: String, images: [String]) -> String {
+    func attachImagesOnIdle(binary: URL, thread: String, images: [String]) -> String {
         guard !images.isEmpty else { return "" }
         return (try? withAppServer(binary: binary, args: ["app-server", "--stdio"]) { rpc in
             let res = try rpc.request(3, "thread/resume", ["threadId": thread, "excludeTurns": true], timeout: 15)
@@ -66,31 +66,18 @@ package struct CodexProtocol: Sendable {
         }) ?? ""
     }
 
-    package func queueMessage(
+    func queueMessage(
         binary: URL, cwd: String, thread: String, message: String, resume: Bool = true
     ) -> (ok: Bool, stdout: String, stderr: String) {
         var args = ["queue"]
         if !cwd.isEmpty && FileManager.default.fileExists(atPath: cwd) { args += ["-C", cwd] }
         args += ["--thread", thread, "--message", message]
         if resume { args.append("--resume") }
-        let proc = Process(), out = Pipe(), err = Pipe()
-        proc.executableURL = binary
-        proc.arguments = args
-        proc.environment = environment()
-        if !cwd.isEmpty && FileManager.default.fileExists(atPath: cwd) {
-            proc.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true)
-        }
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = out
-        proc.standardError = err
-        do { try proc.run() } catch { return (false, "", error.localizedDescription) }
-        let killer = DispatchWorkItem { if proc.isRunning { proc.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 45, execute: killer)
-        let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        proc.waitUntilExit()
-        killer.cancel()
-        return (proc.terminationStatus == 0, stdout, stderr)
+        do {
+            let r = try ControlUtil.run(binary, args: args, cwd: cwd, env: environment(), timeout: 45)
+            let out = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (r.status == 0, out, r.err)
+        } catch { return (false, "", error.localizedDescription) }
     }
 
     private func configEdits(model: String, effort: String, tier: String) -> [[String: Any]] {

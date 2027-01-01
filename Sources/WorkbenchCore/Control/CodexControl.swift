@@ -2,20 +2,20 @@ import Foundation
 import Instrument
 
 // Scheme A Codex Desktop controller: official protocol when idle/new + native Swift AX when running.
-package struct CodexControl: Sendable {
-    package let profile: URL
+struct CodexControl: Sendable {
+    let profile: URL
     let state: CodexState
     let proto: CodexProtocol
     let desktop: any CodexDesktopBridge
 
-    package init(profile: URL, desktop: (any CodexDesktopBridge)? = nil) {
+    init(profile: URL, desktop: (any CodexDesktopBridge)? = nil) {
         self.profile = profile
         self.state = CodexState(profile: profile)
         self.proto = CodexProtocol(profile: profile)
         self.desktop = desktop ?? MacCodexDesktop(profile: profile)
     }
 
-    package func sessions(project: String, limit: Int) throws -> [[String: Any]] {
+    func sessions(project: String, limit: Int) throws -> [[String: Any]] {
         try state.listThreads(project: project, limit: limit).map { item in
             let live = state.liveState(for: item.logPath)
             let queued = state.queuedItems(thread: item.id).count
@@ -28,7 +28,7 @@ package struct CodexControl: Sendable {
         }
     }
 
-    package func status(session: String, inspectUI: Bool = true) throws -> [String: Any] {
+    func status(session: String, inspectUI: Bool = true) throws -> [String: Any] {
         let meta = try state.resolveThread(session)
         let live = state.liveState(for: meta.logPath)
         let queued = state.queuedItems(thread: meta.id)
@@ -47,7 +47,7 @@ package struct CodexControl: Sendable {
         return out
     }
 
-    package func read(session: String, limit: Int, all: Bool) throws -> [String: Any] {
+    func read(session: String, limit: Int, all: Bool) throws -> [String: Any] {
         let meta = try state.resolveThread(session)
         var result = try EvidenceArchive(profile: profile).conversation(meta.id, allMessages: all)
         if !all, let msgs = result["messages"] as? [[String: String]], msgs.count > limit {
@@ -58,10 +58,10 @@ package struct CodexControl: Sendable {
         return result
     }
 
-    package func new(_ req: ControlRequest) throws -> sending [String: Any] {
+    func new(_ req: ControlRequest) throws -> sending [String: Any] {
         guard let bin = state.binary() else { throw Problem("未找到本机 codex 可执行文件，请先安装或打开 Codex。") }
         let cwd = resolveWorkspace(req.workspace)
-        let body = preparePrompt(req.message, mode: req.mode, images: [])
+        let body = ControlUtil.formatPrompt(req.message, mode: req.mode, images: [])
         guard !body.isEmpty else { throw Problem("请提供要发送的消息内容。") }
         desktop.ensureRunning(binary: bin, cwd: cwd)
         let created = try proto.createDesktopThread(
@@ -81,13 +81,13 @@ package struct CodexControl: Sendable {
         ]
     }
 
-    package func send(_ req: ControlRequest, requireIdle: Bool = false) throws -> sending [String: Any] {
+    func send(_ req: ControlRequest, requireIdle: Bool = false) throws -> sending [String: Any] {
         guard let bin = state.binary() else { throw Problem("未找到本机 codex 可执行文件，请先安装或打开 Codex。") }
         let meta = try state.resolveThread(req.session)
         guard meta.isDesktop else {
             throw Problem("NON_DESKTOP_THREAD 对话 \(meta.id.prefix(8)) 不是 Codex 桌面端会话。")
         }
-        let body = preparePrompt(req.message, mode: req.mode, images: [])
+        let body = ControlUtil.formatPrompt(req.message, mode: req.mode, images: [])
         guard !body.isEmpty else { throw Problem("请提供要发送的消息内容。") }
         let live = state.liveState(for: meta.logPath)
         if requireIdle && live.status == "running" {
@@ -96,7 +96,7 @@ package struct CodexControl: Sendable {
         if live.status != "running" {
             let prompt: String
             if !req.images.isEmpty && proto.attachImagesOnIdle(binary: bin, thread: meta.id, images: req.images).isEmpty {
-                prompt = appendImagePaths(body, images: req.images)
+                prompt = ControlUtil.appendImages(body, images: req.images)
             } else {
                 prompt = body
             }
@@ -111,7 +111,7 @@ package struct CodexControl: Sendable {
             ]
         }
 
-        let prompt = appendImagePaths(body, images: req.images)
+        let prompt = ControlUtil.appendImages(body, images: req.images)
         if req.delivery == .queue {
             let queued = state.queuedItems(thread: meta.id)
             if req.dedup, let dup = state.findQueued(queued, matching: prompt, exact: !req.images.isEmpty) {
@@ -173,7 +173,7 @@ package struct CodexControl: Sendable {
         return out
     }
 
-    package func steer(_ req: ControlRequest) throws -> sending [String: Any] {
+    func steer(_ req: ControlRequest) throws -> sending [String: Any] {
         if !req.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             var copy = req
             copy.delivery = .steer
@@ -198,7 +198,7 @@ package struct CodexControl: Sendable {
         ]
     }
 
-    package func questions(session: String, project: String) throws -> [String: Any] {
+    func questions(session: String, project: String) throws -> [String: Any] {
         let targets = session.isEmpty ? try state.listThreads(project: project, limit: 25) : [try state.resolveThread(session)]
         var items = [[String: Any]](), total = 0
         for meta in targets {
@@ -215,7 +215,7 @@ package struct CodexControl: Sendable {
         return ["client": "codex", "totalPendingQuestions": total, "threads": items]
     }
 
-    package func answer(_ req: ControlRequest) throws -> [String: Any] {
+    func answer(_ req: ControlRequest) throws -> [String: Any] {
         let meta = try state.resolveThread(req.session)
         let answerText = req.message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answerText.isEmpty else { throw Problem("请通过 --message 或 --stdin 提供自定义回答文案。") }
@@ -284,19 +284,5 @@ package struct CodexControl: Sendable {
             return ConfigDetect.expand(ws.path, profile: profile)
         }
         return expanded
-    }
-
-    private func preparePrompt(_ text: String, mode: ControlMode, images: [String]) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        let prefixed = mode == .plan ? "[仅规划模式 · 只读不修改代码]\n\n" + trimmed : trimmed
-        return appendImagePaths(prefixed, images: images)
-    }
-
-    private func appendImagePaths(_ text: String, images: [String]) -> String {
-        guard !images.isEmpty else { return text }
-        let missing = images.filter { !text.contains($0) }
-        guard !missing.isEmpty else { return text }
-        return text + "\n\n附带图片：\n" + missing.map { "- \($0)" }.joined(separator: "\n")
     }
 }

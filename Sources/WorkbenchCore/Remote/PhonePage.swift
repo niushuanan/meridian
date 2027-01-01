@@ -195,7 +195,7 @@ async function loadQuestions(){
     let btn=document.createElement('button');btn.className='pri';btn.textContent='提交回复'
     btn.onclick=async()=>{
      if(!inp.value.trim())return;btn.disabled=true;cout.textContent='正在提交提问回复...'
-     try{let r=await api('/agent/answer',{client:'codex',session:t.session,questionId:q.itemId,message:inp.value.trim()});cout.textContent='提问已提交（'+(r.via||'ok')+'）';loadQuestions()}
+     try{let r=await api('/agent/answer',{client:'codex',session:t.session,questionId:q.questionItemId||'',message:inp.value.trim()});cout.textContent='提问已提交（'+(r.via||'ok')+'）';loadQuestions()}
      catch(e){cout.textContent=e.message;btn.disabled=false}
     }
     row.append(inp,btn);c.append(h,p,row);box.append(c)

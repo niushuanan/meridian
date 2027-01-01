@@ -23,8 +23,11 @@ package struct RouterDispatcher: Sendable {
     let receiptTimeout: Duration
     let codexDesktop: (any CodexDesktopBridge)?
 
-    package init(profile: URL, root: URL, receiptTimeout: Duration = .seconds(10),
-                 codexDesktop: (any CodexDesktopBridge)? = nil) {
+    package init(profile: URL, root: URL, receiptTimeout: Duration = .seconds(10)) {
+        self.init(profile: profile, root: root, receiptTimeout: receiptTimeout, codexDesktop: nil)
+    }
+
+    init(profile: URL, root: URL, receiptTimeout: Duration = .seconds(10), codexDesktop: (any CodexDesktopBridge)?) {
         self.profile = profile
         self.root = root
         self.receiptTimeout = receiptTimeout
