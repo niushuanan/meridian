@@ -45,6 +45,7 @@ import Foundation
         try await suite.testWorkspaceBinding()
         try suite.testHandoff()
         try await suite.testCodexSession()
+        try await suite.testCollaboration()
         try await suite.testAccounts()
         try await suite.testAntigravityQuota()
         try await withThrowingTaskGroup(of: Void.self) { group in

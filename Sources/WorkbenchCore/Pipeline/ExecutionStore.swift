@@ -83,7 +83,7 @@ extension FactoryConnection {
         get throws { try !rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='executions'") { $0.number(0) }.isEmpty }
     }
 
-    func insert(_ run: Execution, loop: CollabLoop? = nil) throws {
+    func insert(_ run: Execution, policy: CollaborationPolicy? = nil) throws {
         if !run.parentID.isEmpty {
             let parent = try execution(run.parentID)
             guard parent.taskID == run.taskID else { throw Problem("执行与上级不属于同一任务。") }
@@ -95,7 +95,7 @@ extension FactoryConnection {
                 }
             }
         }
-        let plan = try loop.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
+        let plan = try policy.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? ""
         try execute("""
             INSERT INTO executions(id,task_id,parent_execution_id,client,session_id,workspace_path,origin,status,
               completion_wake,completion_delivery,privilege_cap,created_at,updated_at,step_id,request_key,loop_json,scope)
