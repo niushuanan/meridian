@@ -5,10 +5,13 @@ import WorkbenchCore
 @MainActor final class MCPServer {
     let app: Meridian
     let router: Bool
+    let scope: String?
 
     init(_ app: Meridian, router: Bool) {
         self.app = app
         self.router = router
+        let env = ProcessInfo.processInfo.environment
+        scope = !router && env["MERIDIAN_CONTEXT"] == "collaboration" ? env["MERIDIAN_EXECUTION"] ?? "" : nil
     }
 
     func run() async throws {
@@ -16,6 +19,12 @@ import WorkbenchCore
             let response = await handle(line)
             guard let response else { continue }
             var data = try JSONSerialization.data(withJSONObject: response, options: [.withoutEscapingSlashes])
+            if scope != nil && data.count >= 7_999 {
+                let issue: Record = ["jsonrpc": "2.0", "id": response["id"] ?? NSNull(),
+                                     "error": ["code": -32603, "message": "协作响应过长，请分段读取。"] as Record]
+                data = try JSONSerialization.data(withJSONObject: issue)
+                if data.count >= 7_999 { throw Failure.usage }
+            }
             data.append(10)
             try FileHandle.standardOutput.write(contentsOf: data)
         }
@@ -44,7 +53,7 @@ import WorkbenchCore
         case "tools/list", "tools/call":
             do { WorkbenchConfig.present(try app.configStore.load()) }
             catch _ { return error(-32603, "请先检查工作台配置。") }
-            let tools = MCPTools.catalog(router: router)
+            let tools = MCPTools.catalog(router: router, collaboration: scope != nil)
             if method == "tools/list" { result = ["tools": tools]; break }
             let name = params.text("name")
             guard tools.contains(where: { $0.text("name") == name }) else { return error(-32602, "Unknown tool") }
@@ -65,6 +74,21 @@ import WorkbenchCore
     }
 
     private func call(_ name: String, _ args: Record) async throws -> Record {
+        if let scope {
+            let data = try await CollaborationRunner(profile: app.profile).tool(name, arguments: args, scope: scope)
+            // MCP carries both structured and escaped text. Page the same stable JSON in both copies.
+            let bytes = try JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .withoutEscapingSlashes])
+            if bytes.count <= 2_500 { return data }
+            let offset = max(0, args.number("offset") ?? 0)
+            let text = String(decoding: bytes, as: UTF8.self).dropFirst(offset)
+            let page = text.prefix(600)
+            var part: Record = ["chunk": String(page), "offset": offset, "encoding": "json"]
+            if let id = data["id"] { part["id"] = id }
+            if let item = data["itemId"] { part["itemId"] = item }
+            if let state = data["status"] { part["status"] = state }
+            if page.endIndex != text.endIndex { part["nextOffset"] = offset + page.count }
+            return part
+        }
         let id = args.text("id")
         switch name {
         case "meridian_work_list", "meridian_work_inspect", "meridian_digest":

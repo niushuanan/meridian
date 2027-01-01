@@ -79,7 +79,7 @@ struct Execution: Sendable {
 }
 
 extension FactoryConnection {
-    fileprivate var hasExecutions: Bool {
+    var hasExecutions: Bool {
         get throws { try !rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='executions'") { $0.number(0) }.isEmpty }
     }
 

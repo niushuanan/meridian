@@ -1,0 +1,82 @@
+import Foundation
+@testable import Instrument
+@testable import WorkbenchCore
+
+extension Core {
+    @MainActor func testCollaborationMCP() async throws {
+        typealias Row = [String: Any]
+        let root = Self.scratch.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["agy", "codex"] { _ = try Self.fixtureProgram(name, "#!/bin/sh\nexit 1", at: root) }
+        let runner = try setupRunner(root), ledger = runner.ledger
+        var input = WorkUpdate()
+        input.id = "scope"
+        input.project = "门店"
+        input.title = "核对订单"
+        input.workspace = root.path
+        let parent = try runner.launch(input, loop: Self.collab, brief: "核对订单", key: "demo", access: .verify)
+        let job = try runner.outbox.claim(.turns, taskID: "scope")!
+        let owner = try runner.bind(job.executionID, session: "reviewer")
+        let binary = ProcessInfo.processInfo.environment["MERIDIAN_TEST_BINARY"]!
+        var longest = 0
+        @MainActor func send(_ tool: String, _ arguments: Row = [:], as scope: String? = nil, failure: Bool = false) async throws -> Row {
+            let env = ["MERIDIAN_TEST_HOME": root.path, "MERIDIAN_CONTEXT": "collaboration",
+                       "MERIDIAN_EXECUTION": scope ?? owner.scope, "HOME": root.path, "TMPDIR": root.path + "/",
+                       "PATH": "/usr/bin:/bin"]
+            let frame: Row = ["jsonrpc": "2.0", "id": 1, "method": tool.isEmpty ? "tools/list" : "tools/call",
+                              "params": ["name": "meridian_" + tool, "arguments": arguments] as Row]
+            let data = try await LocalCommand.run([binary, "mcp"], input: JSONSerialization.data(withJSONObject: frame) + Data([10]),
+                                                  profile: root, directory: root, environment: env, timeout: .seconds(5))
+            longest = max(longest, data.count)
+            equal(data.count < 8_000 && !String(decoding: data, as: UTF8.self).contains(owner.scope), true)
+            guard let result = object(data)?["result"] as? Row else { throw Problem("协作工具没有返回有效响应。") }
+            if tool.isEmpty { return result }
+            equal(result["isError"] as? Bool ?? false, failure)
+            return result["structuredContent"] as? Row ?? [:]
+        }
+        let tools = try await send("")["tools"] as? [Row]
+        equal(tools?.map { $0.text("name") }, ["meridian_agents", "meridian_delegate", "meridian_run_status", "meridian_submit_result"])
+        equal(try await (send("agents")["agents"] as? [Row])?.count, 2)
+        _ = try await send("run_status", ["id": parent.id], failure: true)
+        _ = try await send("agents", as: owner.taskID, failure: true)
+        _ = try await send("submit_result", ["verdict": "reject", "summary": "需要修改"], failure: true)
+        let details: Row = ["agentId": "codex", "instruction": "只核对金额", "key": "budget", "mode": "wait", "timeoutMs": 5]
+        var invalid = details
+        invalid["access"] = "full"
+        _ = try await send("delegate", invalid, failure: true)
+        let start = try await send("delegate", details)
+        equal(start["timedOut"] as? Bool, true)
+        let id = start.text("id")
+        equal(try await send("delegate", details).text("id"), id)
+        let childJob = try runner.outbox.claim(.turns, taskID: "scope")!
+        let child = try runner.bind(id, session: "check")
+        var query = child.update("询问父执行")
+        query.executionID = nil
+        query.state = nil
+        query.ask = "请再给一个样本"
+        let event = try runner.checkIn(query, closing: false)
+        equal(event.executionID, child.id)
+        equal(event.state, .working)
+        query.state = .done
+        do {
+            _ = try runner.checkIn(query, closing: true)
+            preconditionFailure("子任务关闭了整单")
+        } catch is Problem {}
+        let long = String(repeating: "需要复核\"订单\"\n", count: 350)
+        let response = try await send("submit_result", ["verdict": "pass", "summary": long, "deliverables": ["汇总表"]], as: child.scope)
+        equal(response["accepted"] as? Bool, true)
+        try runner.turnEnded(childJob)
+        try runner.advance(runner.outbox.claim(.turns, taskID: "scope")!)
+        var chunks = "", offset = 0
+        repeat {
+            let page = try await send("run_status", ["id": child.id, "offset": offset])
+            chunks += page.text("chunk")
+            offset = page.number("nextOffset") ?? 0
+        } while offset > 0
+        equal((object(Data(chunks.utf8))?["result"] as? Row)?.text("summary"), long)
+        equal(try ledger.inspect { try $0.execution(child.id).completionDelivery }, .acknowledged)
+        _ = try await send("agents", as: child.scope, failure: true)
+        _ = try await send("submit_result", ["verdict": "pass", "summary": "完成", "deliverables": []])
+        print("PASS Collaboration MCP · 4 scoped tools, permission cap, retries, wait, closed scopes, paged receipt · max \(longest) bytes")
+    }
+}
