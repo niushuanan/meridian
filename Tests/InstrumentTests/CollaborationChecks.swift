@@ -36,7 +36,8 @@ extension Core {
             return try runner.launch(input, loop: Self.collab, brief: "保留订单", key: "once", access: .confirm)
         }
         let pass = ExecutionResult(verdict: .pass, summary: "有驳回字样，实际通过", deliverables: ["订单清单"])
-        let reject = ExecutionResult(verdict: .reject, summary: "需调整", rejectionReason: "金额不对")
+        let reject = ExecutionResult(verdict: .reject, summary: String(repeating: "核对明细。", count: 1_001) + "报告结尾",
+                                     deliverables: [root.appending(path: "检查结果.csv").path], rejectionReason: "金额不对")
         let task = "rework"
         let parent = try start(task)
         equal(try start(task).id, parent.id)
@@ -80,9 +81,13 @@ extension Core {
             try finish(check, reject)
             if i == 1 {
                 let redo = try take(.start)
-                equal(redo.payload.contains("金额不对"), true)
                 equal(try ledger.inspect { try $0.execution(redo.executionID).sessionID }, "make")
-                _ = try runner.bind(redo.executionID, session: "make")
+                let receiver = try runner.bind(redo.executionID, session: "make")
+                let delivery = runner.handoff(receiver)
+                let handoff = try delivery.prepare(for: .antigravity, suppliedResult: receiver.requestKey)
+                let text = handoff.text + redo.payload
+                try require(["reject", "金额不对", "检查结果.csv", "报告结尾"].allSatisfy(text.contains), "长报告漏掉了裁决、原因、路径或正文尾部")
+                try ledger.orchestrate(delivery.confirm)
                 try finish(redo, pass)
             }
         }

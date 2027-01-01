@@ -150,13 +150,12 @@ import Instrument
         var text = job.payload
         if job.operation == .start, !run.stepID.isEmpty,
            let plan = try runner.ledger.inspect({ try $0.plan(run.parentID) }) ?? nil {
+            let delivery = runner.handoff(run)
+            let fresh = plan.loop.steps.first { $0.id == run.stepID }?.freshSession == true
+            let history = try delivery.prepare(for: agent.adapter, suppliedResult: run.requestKey, freshSession: fresh)
+            if !history.text.isEmpty { text = history.text + "\n\n" + text }
             if opening { text = plan.brief + "\n" + text }
-            if plan.loop.steps.first(where: { $0.id == run.stepID })?.freshSession == false {
-                let delivery = runner.handoff(run)
-                let history = try delivery.prepare(for: agent.adapter, suppliedResult: run.requestKey)
-                if !history.text.isEmpty { text = history.text + "\n\n" + text }
-                handoff = delivery
-            }
+            handoff = delivery
         }
         evidence[run.id] = HandoffEvidence()
         sending()

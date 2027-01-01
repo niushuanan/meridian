@@ -34,7 +34,7 @@ package struct CollaborationRunner: Sendable {
     }
 
     private func schedule(_ db: FactoryConnection, parent: Execution, policy: CollaborationPolicy,
-                          step: CollabStep, key: String, previous: ExecutionResult? = nil) throws {
+                          step: CollabStep, key: String) throws {
         guard let agent = db.config.agent(step.agentID), agent.enabled else { throw Problem("协作步骤的接收方未启用。") }
         let access: AgentAccess = step.onRejectStepID == nil ? parent.privilegeCap : .verify
         var child = Execution(taskID: parent.taskID, parentID: parent.id, client: agent.client, workspace: parent.workspace,
@@ -47,10 +47,7 @@ package struct CollaborationRunner: Sendable {
                 policy.loop.steps.contains { $0.id == run.stepID && !$0.freshSession }
             }?.sessionID ?? ""
         }
-        let evidence = previous.map {
-            "上一步结论与成果，仅供参考\n" + HandoffContext.quote(Evidence.redact(String($0.report.prefix(4_000))), for: agent.adapter) + "\n"
-        } ?? ""
-        let prompt = evidence + "本步只做以下工作\n" + step.action + "\n" + CollaborationPolicy.contract
+        let prompt = "本步只做以下工作\n" + step.action + "\n" + CollaborationPolicy.contract
         try db.insert(child)
         try DispatchOutbox.enqueue(db, child, .start, key: key, payload: prompt)
     }
@@ -174,7 +171,7 @@ package struct CollaborationRunner: Sendable {
             """, [parent.id, run.stepID]) { Int($0.number(0)) }
         switch try plan.next(after: run.stepID, result: result, rejections: rejected[0]) {
         case .step(let step):
-            try schedule(db, parent: parent, policy: plan, step: step, key: run.id, previous: result)
+            try schedule(db, parent: parent, policy: plan, step: step, key: run.id)
         case .complete:
             try db.transition(parent, to: .completed)
             var closing = run.update(result.summary)

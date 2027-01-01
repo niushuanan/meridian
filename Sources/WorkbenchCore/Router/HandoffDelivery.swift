@@ -39,7 +39,8 @@ struct HandoffDelivery: Sendable {
     func omitted(_ id: String) throws -> String? { try watermark().progress.omitted[id] }
 
     // Never hold the SQLite writer while opening another provider's transcript or awaiting its reply.
-    func prepare(for adapter: AgentProfile.Adapter, tokens: Int = 16_000, suppliedResult: String = "") throws -> HandoffContext {
+    func prepare(for adapter: AgentProfile.Adapter, tokens: Int = 16_000, suppliedResult: String = "",
+                 freshSession: Bool = false) throws -> HandoffContext {
         var mark = try watermark()
         guard !mark.pending, !target.conversation.isEmpty else { throw Uncertain() }
         let events = try ledger.history(for: task)
@@ -47,12 +48,12 @@ struct HandoffDelivery: Sendable {
         var items = [HandoffContext.Item]()
         var sources = [String: Bool]()
         var scope: RouterScope?
-        for record in events {
+        let result = try previousResult(suppliedResult)
+        for record in events where !freshSession {
             let event = record.activity
             let source = event.source
             if source.client == target.client && source.conversation == target.conversation { continue }
-            // A step already carries its predecessor's structured result, including any rejection reason.
-            if event.executionID == suppliedResult, event.outcome == .done || event.outcome == .rejected { continue }
+            if !result.isEmpty, event.executionID == suppliedResult, event.outcome == .done || event.outcome == .rejected { continue }
             if event.id > mark.sequence {
                 let id = "e\(event.id)"
                 let kind: HandoffContext.Kind = !event.ask.isEmpty || event.outcome == .rejected ? .comment :
@@ -82,8 +83,10 @@ struct HandoffDelivery: Sendable {
             } while cursor.pending
             mark.progress.transcripts[key] = cursor
         }
-        items += try activity(after: &mark.progress.turn)
-        let context = HandoffContext(items, for: adapter, tokens: tokens)
+        if !freshSession { items += try activity(after: &mark.progress.turn) }
+        // Appending last also reserves the first omission pointers for the predecessor.
+        items += result
+        let context = HandoffContext(items, for: adapter, tokens: tokens, freshSession: freshSession)
         if !items.isEmpty { mark.progress.omitted = context.omitted }
         let payload = String(decoding: try JSONEncoder().encode(mark.progress), as: UTF8.self)
         let through = events.last?.id ?? mark.sequence

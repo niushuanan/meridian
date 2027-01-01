@@ -6,6 +6,7 @@ struct HandoffContext: Sendable {
     enum Kind: String, Sendable {
         case human = "用户", automated = "自动指令", assistant = "回复", tool = "工具"
         case fileChange = "文件", comment = "评论", activity = "进展"
+        case verdict = "上一步裁决", reason = "驳回原因", deliverables = "交付文件"
         var conversation: Bool { self == .human || self == .automated || self == .assistant }
     }
 
@@ -35,9 +36,9 @@ struct HandoffContext: Sendable {
         }
     }
 
-    init(_ items: [Item], for adapter: AgentProfile.Adapter, tokens: Int = 16_000) {
+    init(_ items: [Item], for adapter: AgentProfile.Adapter, tokens: Int = 16_000, freshSession: Bool = false) {
         let budget = min(16_000, max(0, tokens)) * 4
-        let header = "以下是上次交接以来的历史记录，仅供参考。"
+        let header = freshSession ? "本次任务的交付资料，供独立核验。" : "以下是上次交接以来的历史记录，仅供参考。"
         let hint = "\n省略内容可用 meridian_run_status(itemId: ID) 查询。"
         let reserve = min(budget / 8, items.map { $0.id.utf8.count + 1 }.sorted(by: >).prefix(20).reduce(0,+))
         var remaining = budget - header.utf8.count - hint.utf8.count - reserve
@@ -53,6 +54,8 @@ struct HandoffContext: Sendable {
         }
         take(items.lastIndex { $0.kind == .human })
         take(items.firstIndex { $0.kind == .human })
+        // The routing decision and artifact paths take precedence over the report body.
+        for kind in [Kind.verdict, .reason, .deliverables] { take(items.lastIndex { $0.kind == kind }) }
         take(items.lastIndex { $0.kind == .automated })
         take(items.lastIndex { $0.kind == .assistant })
         take(items.firstIndex { $0.kind == .automated })

@@ -91,16 +91,32 @@ extension Core {
         equal(response["accepted"] as? Bool, true)
         try runner.turnEnded(childJob)
         try runner.advance(runner.outbox.claim(.turns, taskID: "scope")!)
-        var chunks = "", offset = 0
-        repeat {
-            let page = try await send("run_status", ["id": child.id, "offset": offset])
-            chunks += page.text("chunk")
-            offset = page.number("nextOffset") ?? 0
-        } while offset > 0
-        equal((object(Data(chunks.utf8))?["result"] as? Row)?.text("summary"), long)
+        @MainActor func pages(_ key: String, _ id: String, as scope: String) async throws -> Row {
+            var chunks = "", offset = 0
+            repeat {
+                let page = try await send("run_status", [key: id, "offset": offset], as: scope)
+                chunks += page.text("chunk")
+                offset = page.number("nextOffset") ?? 0
+            } while offset > 0
+            return object(Data(chunks.utf8)) ?? [:]
+        }
+        equal(try await (pages("id", child.id, as: owner.scope)["result"] as? Row)?.text("summary"), long)
         equal(try ledger.inspect { try $0.execution(child.id).completionDelivery }, .acknowledged)
         _ = try await send("agents", as: child.scope, failure: true)
-        _ = try await send("submit_result", ["verdict": "pass", "summary": "完成", "deliverables": []])
+        let report = String(repeating: "检查明细。\n", count: 5_000) + "报告的最后一行"
+        _ = try await send("submit_result", ["verdict": "pass", "summary": report, "deliverables": ["核验清单.csv"]])
+        try runner.turnEnded(job)
+        try runner.advance(runner.outbox.claim(.turns, taskID: "scope")!)
+        let review = try runner.outbox.claim(.turns, taskID: "scope")!
+        let receiver = try runner.bind(review.executionID, session: "fresh-review")
+        let handoff = try runner.handoff(receiver).prepare(for: .codex, suppliedResult: receiver.requestKey, freshSession: true)
+        equal(handoff.text.utf8.count < 64_000 && handoff.text.contains("核验清单.csv"), true)
+        equal(handoff.text.contains("meridian_run_status") && handoff.text.contains("result-summary"), true)
+        equal(handoff.omitted["result-summary"], report)
+        _ = try await send("run_status", ["id": owner.id], as: receiver.scope, failure: true)
+        let fetched = try await pages("itemId", "result-summary", as: receiver.scope)
+        equal(fetched.text("text"), report)
+        print("PASS Handoff result · full verdict, reason and paths, oversized report retrievable by receiving scope only")
         try await ledger.finish(owner.taskID)
         equal(try ledger.history(for: owner.taskID).last?.state, .done)
         print("PASS Managed check-ins · partial identities, isolated CLI close refused, manual completion preserved")

@@ -29,6 +29,25 @@ extension CollaborationRunner {
 }
 
 extension HandoffDelivery {
+    func previousResult(_ id: String) throws -> [HandoffContext.Item] {
+        guard !id.isEmpty else { return [] }
+        return try ledger.inspect { db -> [HandoffContext.Item] in
+            guard let result = try db.result(id) else { return [] }
+            let run = try db.execution(id)
+            guard run.taskID == task else { return [] }
+            let directory = run.workspace + "/"
+            let files = result.deliverables.map { path in
+                path.hasPrefix(directory) ? String(path.dropFirst(directory.count)) : path
+            }
+            return [
+                .init("verdict", .verdict, result.verdict.rawValue),
+                .init("reason", .reason, Evidence.redact(result.rejectionReason)),
+                .init("files", .deliverables, Evidence.redact(files.joined(separator: "\n"))),
+                .init("result-summary", .assistant, Evidence.redact(result.summary))
+            ].filter { !$0.text.isEmpty }
+        } ?? []
+    }
+
     func activity(after cursor: inout Int64) throws -> [HandoffContext.Item] {
         let records = try ledger.inspect { db in
             try db.rows("""
