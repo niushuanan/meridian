@@ -6,6 +6,7 @@ import Foundation
 extension Core {
     @MainActor func testRouter() async throws {
         testWake()
+        testWakeRecovery()
         let root = Self.scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let stub = try AgentFixture.install(at: root)
         defer { try? FileManager.default.removeItem(at: root) }

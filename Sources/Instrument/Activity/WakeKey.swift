@@ -26,6 +26,23 @@ package struct WakeKey: Sendable, Equatable {
         }
     }
 
+    package var isModifier: Bool { flags == 0 && Self.modifier(code) != nil }
+
+    // Device bits from IOLLEvent.h distinguish the two sides of a modifier.
+    func matches(_ state: CGEventFlags) -> Bool {
+        let sides: (UInt64, UInt64)
+        switch code {
+        case 56, 60: sides = (0x02, 0x04)
+        case 55, 54: sides = (0x08, 0x10)
+        case 58, 61: sides = (0x20, 0x40)
+        case 59, 62: sides = (0x01, 0x2000)
+        case 63: return state.contains(.maskSecondaryFn)
+        default: return false
+        }
+        let expected = [60, 54, 61, 62].contains(code) ? sides.1 : sides.0
+        return state.rawValue & (sides.0 | sides.1) == expected
+    }
+
     package static func load(_ defaults: UserDefaults?) -> WakeKey {
         guard let value = defaults?.dictionary(forKey: key), let code = value["code"] as? Int,
               let flags = value["flags"] as? NSNumber, let label = value["label"] as? String else { return .standard }
@@ -41,10 +58,48 @@ package struct WakeKey: Sendable, Equatable {
 package struct WakeGesture {
     package var binding: WakeKey
     package private(set) var pressed = false
-    private var holding = false
+    package private(set) var holding = false
+    package private(set) var syncedAt: UInt64 = 0
+    private var waitingForRelease = false
+    private var activity: UInt32 = 0
     package init(_ binding: WakeKey) { self.binding = binding }
 
-    package mutating func handle(_ type: CGEventType, code: Int, flags: CGEventFlags) -> Message.Action? {
+    package mutating func synchronize(at timestamp: UInt64, flags: CGEventFlags, activity: UInt32) -> Message.Action? {
+        syncedAt = timestamp
+        self.activity = activity
+        waitingForRelease = !flags.intersection(WakeKey.mask).isEmpty
+        return interrupt()
+    }
+
+    package mutating func poll(flags: CGEventFlags, activity: UInt32) -> Message.Action? {
+        guard binding.isModifier else { return nil }
+        let changed = self.activity != activity
+        self.activity = activity
+        let modifiers = flags.intersection(WakeKey.mask)
+        if modifiers.isEmpty {
+            waitingForRelease = false
+            return changed && !holding ? interrupt() : release()
+        }
+        guard !waitingForRelease else { return nil }
+        if holding && binding.matches(flags) && flags.contains(.maskCommand) { return nil }
+        guard !changed, modifiers == WakeKey.modifier(binding.code), binding.matches(flags) else {
+            waitingForRelease = true
+            return interrupt()
+        }
+        return pressed ? nil : arm()
+    }
+
+    package mutating func handle(_ type: CGEventType, code: Int, flags: CGEventFlags,
+                                 timestamp: UInt64 = .max) -> Message.Action? {
+        guard timestamp > syncedAt else { return nil }
+        if waitingForRelease {
+            if flags.intersection(WakeKey.mask).isEmpty { waitingForRelease = false }
+            return nil
+        }
+        if holding {
+            if type == .leftMouseDown || (type == .keyDown && code == 9 && flags.contains(.maskCommand)) { return nil }
+            if binding.isModifier && type == .flagsChanged && code != binding.code { return nil }
+        }
         if type == .keyUp && code != binding.code { return nil }
         let modifiers = flags.intersection(WakeKey.mask)
         if type == .flagsChanged, pressed, binding.flags != 0,
