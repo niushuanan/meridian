@@ -35,16 +35,17 @@ struct ResultDelivery: Sendable {
     static func outstanding(_ db: FactoryConnection, _ id: String, activeOnly: Bool = false,
                             receiving: Bool = false) throws -> Bool {
         let delivery = activeOnly ? "" : """
-            OR (origin='app_owned' AND (completion_delivery='pending'
-                OR (completion_delivery='claimed' AND \(receiving ? "parent_execution_id!=?1" : "1"))))
+            OR (p.status!='failed' AND e.origin='app_owned' AND (e.completion_delivery='pending'
+                OR (e.completion_delivery='claimed' AND \(receiving ? "e.parent_execution_id!=?1" : "1"))))
             """
         return try !db.rows("""
             WITH RECURSIVE tree(id) AS (
                 SELECT id FROM executions WHERE parent_execution_id=?1
                 UNION ALL SELECT e.id FROM executions e JOIN tree t ON e.parent_execution_id=t.id
             )
-            SELECT 1 FROM executions JOIN tree USING(id)
-            WHERE status IN ('queued','running','waiting_for_children') \(delivery) LIMIT 1
+            SELECT 1 FROM executions e JOIN tree USING(id) JOIN executions p ON p.id=e.parent_execution_id
+            WHERE (e.status IN ('queued','running','waiting_for_children') AND (e.origin='app_owned' OR p.status!='failed'))
+            \(delivery) LIMIT 1
             """, [id]) { $0.number(0) }.isEmpty
     }
 
@@ -104,6 +105,10 @@ struct ResultDelivery: Sendable {
 
     // Wait until the parent is idle and the last sibling has settled. One write claims all the results.
     static func wake(_ db: FactoryConnection, parent: Execution) throws {
+        // An intermediate failure leaves no receiver for its children's receipts.
+        if parent.status == .failed, !parent.parentID.isEmpty {
+            return try wake(db, parent: db.execution(parent.parentID))
+        }
         guard parent.status == .waitingForChildren, parent.origin == .appOwned,
               try !outstanding(db, parent.id, activeOnly: true), let batch = try Cohort(db, parent: parent) else { return }
         let id = try DispatchOutbox.enqueue(db, parent, .wake, key: batch.children[0].id, payload: batch.message)
