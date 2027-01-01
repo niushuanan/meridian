@@ -14,14 +14,35 @@ extension BoardDispatcher {
         update.stage = config.workflow.entry
         update.media = pin.media
         update.note = note.isEmpty ? "从监控看板发起协作" : note
-        let rootRun = try runner.launch(update, loop: loop, brief: brief, key: "board:" + pin.id, access: .confirm)
-        let first = try await runner.startWorker(rootRun)
+        // Reserve the task before starting a provider. A second click cannot allocate a second task.
+        let board = BoardLedger(root: root)
+        try board.update(pin.id) { current in
+            guard current.status == .unread, !current.awaitingReceipt,
+                  current.linkedTaskID.isEmpty || current.linkedTaskID == task else {
+                throw Problem("这条发现已经派发，请刷新看板查看进度。")
+            }
+            current.linkedTaskID = task
+        }
+        let rootRun: Execution, first: Execution
+        do {
+            rootRun = try runner.launch(update, loop: loop, brief: brief, key: "board:" + pin.id, access: .confirm)
+            first = try await runner.startWorker(rootRun)
+        } catch {
+            if try runner.ledger.latest(for: [task]).first?.state != .working {
+                try board.update(pin.id) { current in
+                    if current.status == .unread && current.linkedTaskID == task { current.linkedTaskID = "" }
+                }
+            }
+            throw error
+        }
         var plan = target.plan
         plan.conversationTitle = title
         plan.conversationID = first.sessionID
         let receipt = BoardDispatchReceipt(mode: "collaboration", title: title, taskID: rootRun.taskID, runID: rootRun.id,
                                            route: plan, action: target.action, fellBackToNew: false)
-        try BoardLedger(root: root).update(pin.id) { receipt.link(&$0, note: note) }
+        try board.update(pin.id) { current in
+            if current.status == .unread && current.linkedTaskID == task { receipt.link(&current, note: note) }
+        }
         return receipt
     }
 }
@@ -30,6 +51,15 @@ extension CollaborationRunner {
     // Both the Dashboard and a short-lived board command can hand off to the installed CLI.
     // Pass the capability through stdin, never through command-line arguments or a provider's environment.
     func startWorker(_ root: Execution) async throws -> Execution {
+        func firstStep() throws -> Execution {
+            guard let first = try ledger.inspect({ try $0.executions("parent_execution_id=?", [root.id]).first }) ?? nil
+            else { throw Problem("协作流程没有可执行的步骤。") }
+            return first
+        }
+        let prior = try firstStep()
+        if !prior.sessionID.isEmpty { return prior }
+        let busy = Problem("协作正在启动，请稍后刷新看板。")
+        if try ledger.inspect({ try $0.hasLiveHost(root.id) }) == true { throw busy }
         let process = Process(), input = Pipe()
         process.executableURL = HarnessInstallation(profile).cli
         process.arguments = ["--collaboration-worker"]
@@ -47,12 +77,13 @@ extension CollaborationRunner {
         }
         // A child PID alone is not a receipt. Wait for an actual provider session.
         repeat {
-            guard let first = try ledger.inspect({ db in try db.executions("parent_execution_id=?", [root.id]).first }) ?? nil
-            else { throw Problem("协作流程没有可执行的步骤。") }
+            let first = try firstStep()
             if !first.sessionID.isEmpty { return first }
             if !process.isRunning {
-                let last = try ledger.latest(for: [root.taskID]).first
-                let error = Problem(last?.state == .blocked ? last!.note : "协作进程未启动，请检查执行器。")
+                if let last = try ledger.latest(for: [root.taskID]).first, last.state == .blocked { throw Problem(last.note) }
+                // Another caller may already own the run. Never stop that worker on a duplicate launch.
+                if try ledger.inspect({ try $0.hasLiveHost(root.id) }) == true { throw busy }
+                let error = Problem("协作进程未启动，请检查执行器。")
                 try stop(root, error: error)
                 throw error
             }

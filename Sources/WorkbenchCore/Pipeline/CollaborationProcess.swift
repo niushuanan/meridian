@@ -2,6 +2,13 @@ import Darwin
 import Foundation
 import Instrument
 
+extension FactoryConnection {
+    func hasLiveHost(_ id: String) throws -> Bool {
+        let pid = try rows("SELECT host_pid FROM executions WHERE id=?", [id]) { pid_t($0.number(0)) }[0]
+        return pid != 0 && (kill(pid, 0) == 0 || errno != ESRCH)
+    }
+}
+
 extension CollaborationRunner {
     func execution(_ id: String) throws -> Execution {
         guard let run = try ledger.inspect({ try $0.execution(id) }) else { throw Problem("找不到这次执行。") }
@@ -13,8 +20,7 @@ extension CollaborationRunner {
         try ledger.orchestrate { db in
             guard let root = try db.executions("scope=? AND parent_execution_id IS NULL", [scope]).first,
                   root.status.active, try db.plan(root.id) != nil else { throw Problem("没有等待执行的协作流程。") }
-            let pid = try db.rows("SELECT host_pid FROM executions WHERE id=?", [root.id]) { pid_t($0.number(0)) }[0]
-            guard pid == 0 || (kill(pid, 0) != 0 && errno == ESRCH) else { throw Problem("该协作流程正在执行。") }
+            guard try !db.hasLiveHost(root.id) else { throw Problem("该协作流程正在执行。") }
             try db.execute("UPDATE executions SET host_pid=? WHERE id=?", [String(getpid()), root.id])
             return root
         }
