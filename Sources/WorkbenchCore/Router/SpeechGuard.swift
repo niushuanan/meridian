@@ -10,9 +10,12 @@ package enum SpeechGuard {
         #"[a-zA-Z_][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9_-]+)+"#,
         #"(?<![a-zA-Z0-9_-])--?[a-zA-Z][a-zA-Z0-9_-]*(?:=[^\s，。！？、,]+)?"#
     ].joined(separator: "|")
+    private static let chineseNumber = #"[零〇一二两三四五六七八九十百千万亿]+"#
     private static let protected = try! NSRegularExpression(pattern: [
         literal,
-        #"禁止|严禁|不要|不能|不得|不许|不准|不再|没有|别|勿|不|没|无|莫"#,
+        #"禁止|严禁|禁用|拒绝|不要|不能|不得|不许|不准|不再|没有|别|勿|不|没|无|莫|未"#,
+        #"第\s*"# + chineseNumber,
+        chineseNumber + #"(?=\s*(?:小时|[个台条次项批组步轮份件套张段行页章版名位人天年月周日时分秒点]))"#,
         #"(?i)(?<![a-z])(?:[a-z]+n['’]t|cannot|no|not|never|none|nothing|nobody|neither|nor|without|uh-uh)(?![a-z])"#,
         #"[+-]?\d+(?:[.,:]\d+)*%?"#
     ].joined(separator: "|"))

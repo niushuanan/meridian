@@ -31,6 +31,13 @@ extension Core {
             equal(SpeechGuard.preserves(word + " push", "push"), false)
         }
         equal(SpeechGuard.preserves("不要发，不要删", "不要发，删"), false)
+        for (spoken, changed) in [("未批准发布", "批准发布"), ("尚未合入", "已经合入"),
+                                 ("只重启两台", "只重启一台"), ("把它排在第二", "把它排在第一"),
+                                 ("先跑三次再跑十一次", "先跑十一次再跑三次")] {
+            equal(SpeechGuard.clean(spoken, snapshot: snapshot, polished: changed), spoken)
+        }
+        equal(SpeechGuard.preserves("两台各两次", "两台"), false)
+        equal(SpeechGuard.preserves("嗯，一起看一下第二组的两台", "看下第二组的两台。"), true)
         equal(SpeechGuard.preserves("别动 3.2", "别动 3.3"), false)
         equal(SpeechGuard.preserves("不要改 main.swift", "不要改它"), false)
         equal(SpeechGuard.clean("不要改", snapshot: snapshot, polished: "不要改。"), "不要改。")
