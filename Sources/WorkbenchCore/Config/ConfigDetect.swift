@@ -11,9 +11,15 @@ package struct ConfigDetect: Sendable {
 
     func executable(_ name: String) -> URL? {
         let path = Self.expand(name, profile: profile)
-        var directories = [profile.appending(path: ".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        var directories = [profile.appending(path: ".local/bin").path,
+                           profile.appending(path: ".local/npm-global/bin").path,
+                           "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
         if profile == home, name == "codex" {
-            directories.append("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS")
+            directories += [
+                "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
+                "/Applications/Codex.app/Contents/Resources/codex-cli/bin",
+                "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"
+            ]
         }
         let paths = path.hasPrefix("/") ? [path] : directories.map { $0 + "/" + path }
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }

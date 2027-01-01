@@ -26,7 +26,7 @@ package struct SkillInstallation: Sendable {
         return base.lastPathComponent == "meridian" ? base : base.appending(path: "meridian")
     }
 
-    private let files = ["SKILL.md", "references/account-switching.md", "references/monitor-board.md", "references/configure.md"]
+    private let files = ["SKILL.md", "references/account-switching.md", "references/monitor-board.md", "references/configure.md", "references/client-control.md"]
     private let retired = ["meridian_quota_recover.py"]
 
     private func template(_ name: String) throws -> Data {

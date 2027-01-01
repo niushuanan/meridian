@@ -15,7 +15,10 @@ extension Core {
         let document = try store.save(Data([3]), name: "brief.pdf")
         let mode = try files.attributesOfItem(atPath: image.url.path)[.posixPermissions] as? NSNumber
         equal(mode?.intValue, 0o600)
-        let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100))
+        let desktop = StubCodexDesktop(
+            steer: CodexAXOutcome(ok: false, code: "ACCESSIBILITY_DENIED", error: "需要授权")
+        )
+        let dispatcher = RouterDispatcher(profile: root, root: root, receiptTimeout: .milliseconds(100), codexDesktop: desktop)
         let config = try legacyConfig(root)
         let blocked = RouterScope(folders: [.init(.antigravity, path: fresh.folderPath, enabled: false)])
         try blocked.save(profile: root)
@@ -62,42 +65,36 @@ extension Core {
             precondition(!sent.taskID.isEmpty && !path.exists)
         }
         let thread = UUID().uuidString.lowercased()
-        let script = root.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
-        try files.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let stub = #"""
-        import json, sys
-        args = sys.argv[1:]
-        route = ["new","--project","/sample","--method","app-server","--no-wait"] if args[0]=="new" else ["steer","--thread","\#(thread)"]
-        if args[0] == "new": route += ["--speed-tier", "fast", "--persistent"]
-        assert args == route + ["--image","\#(image.url.path)","--mode","execute","--message","-","--json"]
-        assert sys.stdin.read() == "投递测试\n\nFast+persistent 模式。Codex 完成大部分工作。\n\n附带本地文件\n\#(document.url.path)"
-        payload = {"ok":True, "thread_id":"\#(thread)", "via":"desktop_queue"}
-        if args[0] == "new":
-            payload.update(turn_id="turn", turn_status="inProgress")
-        else:
-            payload.update(delivered="queued_fallback", queued_in_ui=True, verified_in_rollout=False)
-        print(json.dumps(payload))
-        """#
-        try stub.write(to: script, atomically: true, encoding: .utf8)
+        let codexBin = try CodexControlFixture.installCodexCLI(in: root, newThreadID: thread)
+        let log = try CodexControlFixture.seedThread(in: root, id: thread, cwd: "/sample", title: "同步文件", running: true)
         for id in ["", thread] {
             let candidate = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: id)
             let sent = try await dispatcher.send(candidate, prompt: "投递测试", attachments: [image, document],
                                                  title: "同步文件", mode: "execute", preset: turbo)
             equal(sent.conversationID, thread)
-            equal(sent.mode, "desktop_queue")
+            equal(sent.mode, id.isEmpty ? "codex_app_server_then_queue" : "desktop_queue_then_ax_steer")
             equal(sent.queued, !id.isEmpty)
             precondition(!sent.taskID.isEmpty)
         }
+        let calls = try String(contentsOf: codexBin.deletingLastPathComponent().appending(path: "codex.calls"), encoding: .utf8)
+        precondition(calls.contains("service_tier=\\\"fast\\\"") && calls.contains("model_reasoning_effort=\\\"persistent\\\""))
+        precondition(calls.contains(document.url.path))
         let ledger = FactoryLedger(root: root)
         equal(try ledger.active().count, 3)
         equal(try ledger.active().filter { $0.note.contains("排队") }.count, 1)
-        try await testUncertainDelivery(dispatcher, fresh: fresh, receipts: receipts, relay: script, thread: thread)
+        try await testUncertainDelivery(
+            dispatcher, root: root, fresh: fresh, receipts: receipts,
+            codexBin: codexBin, desktop: desktop, log: log, thread: thread
+        )
         equal(try ledger.active().count, 3)
     }
 
-    private func testUncertainDelivery(_ dispatcher: RouterDispatcher, fresh: RouterCandidate, receipts: URL,
-                                       relay: URL, thread: String) async throws {
+    private func testUncertainDelivery(
+        _ dispatcher: RouterDispatcher, root: URL, fresh: RouterCandidate, receipts: URL,
+        codexBin: URL, desktop: StubCodexDesktop, log: URL, thread: String
+    ) async throws {
         let queue = receipts.deletingLastPathComponent().appending(path: "queue")
+        let binDir = codexBin.deletingLastPathComponent()
         func send(_ candidate: RouterCandidate, _ pending: DeliveryPending? = nil) async throws {
             _ = try await dispatcher.send(candidate, prompt: "只发送一次", attachments: [], title: "", mode: "execute", pending: pending)
             throw Problem("Unverified delivery counted as success")
@@ -113,47 +110,52 @@ extension Core {
         }
         equal(try FileManager.default.contentsOfDirectory(atPath: queue.path).count, 0)
         let follow = RouterCandidate(client: .codex, folderPath: "/sample", conversationId: thread)
-        let new = RouterCandidate(client: .codex, folderPath: "/sample")
-        let script = #"""
-        import json, sys
-        from pathlib import Path
-        sys.stdin.read()
-        with Path(__file__).with_name('attempts').open('a') as f:
-            f.write('1')
-        print(json.dumps(dict(thread_id="\#(thread)", **RESULT)))
-        """#
-        let unconfirmed = [
-            (follow, "dict(ok=True, delivered='unverified_gui_submit')"),
-            (follow, "dict(ok=True, delivered='queued_fallback', queued_in_ui=False, code='QUEUED_MATCH_NOT_FOUND')"),
-            (follow, "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=False)"),
-            (follow, "dict(ok=True, delivered='steered', verified_in_rollout=False)"),
-            (follow, "dict(ok=False, delivered='failed', stderr='Command timed out after 60 seconds')"),
-            (follow, "dict(ok=False, code='STEER_FAILED', queue_cli_error='Command timed out after 60 seconds')"),
-            (follow, "dict(ok=False, code='STEER_FAILED', error='Command timed out after 15 seconds')"),
-            (new, "dict(ok=False, code='MODEL_OR_EFFORT_MISMATCH', turn_id='original')"),
-            (new, "dict(ok=True)")
+        let uncertainOutcomes: [(CodexAXOutcome, Bool)] = [
+            (CodexAXOutcome(ok: false, code: "QUEUED_MATCH_NOT_FOUND", error: "未匹配"), false),
+            (CodexAXOutcome(ok: true, clickedLabel: "引导", clickedCount: 1, remainingQueued: 0), false),
+            (CodexAXOutcome(ok: false, code: "NO_QUEUED_MESSAGES", error: "已消费"), true)
         ]
-        for (candidate, reply) in unconfirmed {
-            try script.replacingOccurrences(of: "RESULT", with: reply).write(to: relay, atomically: true, encoding: .utf8)
-            do { try await send(candidate) }
+        let noQueueMarker = binDir.appending(path: "codex.noqueue")
+        for (outcome, dropQueue) in uncertainOutcomes {
+            desktop.steerOutcome = outcome
+            desktop.onSteer = nil
+            if dropQueue {
+                try? FileManager.default.removeItem(at: root.appending(path: ".codex/queue_1.sqlite"))
+                try Data().write(to: noQueueMarker)
+            } else {
+                try? FileManager.default.removeItem(at: noQueueMarker)
+            }
+            do { try await send(follow) }
             catch let pending as DeliveryPending {
                 equal(pending.reference.contains(thread), true)
                 equal(pending.canCheck, false)
-                if reply.contains("original") { equal(pending.reference.contains("original"), true) }
-                do { try await send(candidate, pending) } catch DeliveryPending.unknown { }
+                do { try await send(follow, pending) } catch DeliveryPending.unknown { }
             }
         }
-        equal(try Data(contentsOf: relay.deletingLastPathComponent().appending(path: "attempts")).count, unconfirmed.count)
-        for (key, reason) in [("code", "NON_DESKTOP_THREAD"), ("error", "未找到对应的 Codex 对话: sample"), ("code", "STEER_FAILED")] {
-            try script.replacingOccurrences(of: "RESULT", with: "dict(ok=False, \(key)='\(reason)')")
-                .write(to: relay, atomically: true, encoding: .utf8)
-            do { try await send(follow) }
-            catch let error as Problem { equal(error.localizedDescription.contains(reason), true) }
-        }
-        let queued = "dict(ok=True, delivered='steered_unconfirmed', queued_in_ui=True, verified_in_rollout=False)"
-        try script.replacingOccurrences(of: "RESULT", with: queued)
-            .write(to: relay, atomically: true, encoding: .utf8)
-        let delivery = try await dispatcher.send(follow, prompt: "仍在排队", attachments: [], title: "", mode: "execute")
-        equal(delivery.queued, true)
+        try? FileManager.default.removeItem(at: noQueueMarker)
+        let cliThread = UUID().uuidString.lowercased()
+        _ = try CodexControlFixture.seedThread(in: root, id: cliThread, cwd: "/sample", title: "命令行", source: "cli", running: true)
+        do { try await send(RouterCandidate(client: .codex, folderPath: "/sample", conversationId: cliThread)) }
+        catch let error as Problem { equal(error.localizedDescription.contains("NON_DESKTOP_THREAD"), true) }
+
+        let missingThread = UUID().uuidString.lowercased()
+        do { try await send(RouterCandidate(client: .codex, folderPath: "/sample", conversationId: missingThread)) }
+        catch let error as Problem { equal(error.localizedDescription.contains("未找到对应的 Codex 对话"), true) }
+
+        let failMarker = binDir.appending(path: "codex.fail")
+        try? FileManager.default.removeItem(at: root.appending(path: ".codex/queue_1.sqlite"))
+        try Data().write(to: failMarker)
+        do { try await send(follow) }
+        catch let error as Problem { equal(error.localizedDescription.contains("Codex 入队失败"), true) }
+        try? FileManager.default.removeItem(at: failMarker)
+
+        desktop.steerOutcome = CodexAXOutcome(ok: false, code: "APP_OR_WINDOW_NOT_FOUND", error: "未找到窗口")
+        let queuedDelivery = try await dispatcher.send(follow, prompt: "仍在排队", attachments: [], title: "", mode: "execute")
+        equal(queuedDelivery.queued, true)
+
+        desktop.steerOutcome = CodexAXOutcome(ok: true, clickedLabel: "引导", clickedCount: 1, remainingQueued: 0)
+        desktop.onSteer = { _, _ in try? CodexControlFixture.appendUserMessage(to: log, text: "立即引导成功") }
+        let steeredDelivery = try await dispatcher.send(follow, prompt: "立即引导成功", attachments: [], title: "", mode: "execute")
+        equal(steeredDelivery.queued, false)
     }
 }

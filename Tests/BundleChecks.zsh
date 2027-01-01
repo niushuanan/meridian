@@ -23,7 +23,7 @@ cmp -s Packaging/Router/presets.json "$bundle/Contents/Resources/Router/presets.
 templates=("$bundle"/Contents/Resources/Skills/**/SKILL.md)
 (( $#templates == 1 ))
 /usr/bin/cmp -s Packaging/Skills/meridian/SKILL.md "$templates[1]"
-for ref in account-switching monitor-board configure; do
+for ref in account-switching monitor-board configure client-control; do
     /usr/bin/cmp -s "Packaging/Skills/meridian/references/$ref.md" "$bundle/Contents/Resources/Skills/meridian/references/$ref.md"
 done
 /usr/bin/cmp -s Packaging/Skills/AGENTS_SNIPPET.md "$bundle/Contents/Resources/Skills/AGENTS_SNIPPET.md"

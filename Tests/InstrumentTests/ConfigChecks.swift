@@ -188,24 +188,18 @@ extension Core {
             $0.monitor.dispatchAgentID = "audit"
             $0.workspaces[0].agentAliases["audit"] = "复核"
         }
-        let script = store.profile.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
-        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let thread = UUID().uuidString
-        try Data("""
-        import json, sys
-        args = sys.argv[1:]
-        assert args[0] == "new" and args[args.index("--mode")+1] == "execute"
-        assert "复核笔记" in sys.stdin.read()
-        print(json.dumps({"ok":True, "thread_id":"\(thread)", "verified_in_rollout":True, "via":"app-server"}))
-        """.utf8).write(to: script)
+        let thread = UUID().uuidString.lowercased()
+        let codexBin = try CodexControlFixture.installCodexCLI(in: store.profile, newThreadID: thread)
         input.title = "复核笔记"
         input.route = try BoardRouting(profile: store.profile).options().first?.plan ?? BoardRoutePlan()
         let audit = try board.add(input)
         let receipt = try await BoardDispatcher(profile: store.profile).dispatchExecuteVerified(pin: audit)
         equal(receipt.route.agentID, "audit")
-        equal(receipt.mode, "app-server")
+        equal(receipt.mode, "codex_app_server_then_queue")
         equal(receipt.conversationID, thread)
         equal(try FactoryLedger(root: store.root).latest(for: [receipt.taskID]).first?.client.rawValue, "audit")
+        let calls = try String(contentsOf: codexBin.deletingLastPathComponent().appending(path: "codex.calls"), encoding: .utf8)
+        precondition(calls.contains("\"app-server\"") && calls.contains("复核笔记"))
     }
 
     private func checkCLIArguments(_ store: ConfigStore) async throws {

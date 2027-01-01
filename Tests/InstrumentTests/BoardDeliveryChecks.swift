@@ -225,17 +225,13 @@ extension Core {
         try store.update {
             for i in $0.agents.indices { $0.agents[i].enabled = true }
         }
-        let script = sample.profile.appending(path: ".gemini/config/skills/codex-relay/scripts/codex_relay.py")
-        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("""
-        import json, sys
-        with open(__file__ + ".calls", "a") as log:
-            log.write(sys.stdin.read().splitlines()[0] + "\\n")
-        print(json.dumps({"ok":True, "thread_id":"\(sample.codex)", "queued_in_ui":True, "delivered":True, "via":"desktop_queue"}))
-        """.utf8).write(to: script)
+        let codexBin = try CodexControlFixture.installCodexCLI(in: sample.profile, newThreadID: sample.codex)
+        let codexLog = sample.profile.appending(path: ".codex/rollout-\(sample.codex).jsonl")
+        try Data((#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"t-1"}}"# + "\n").utf8).write(to: codexLog)
+        try sample.database(".codex/state_5.sqlite", "UPDATE threads SET rollout_path='\(codexLog.path)' WHERE id='\(sample.codex)';")
         var input = BoardPinInput()
         input.title = "只派一次"
-        input.route = solo
+        input.route = BoardRoutePlan(workspace: folder, conversationID: sample.codex, collab: .agSolo, agentID: "codex")
         let pin = try board.add(input)
         let pending: BoardPendingDispatch
         do {
@@ -259,7 +255,7 @@ extension Core {
         equal([result.taskID, result.conversationID], [pending.taskID, sample.codex])
         equal(try board.pin(id: pin.id)?.userNote, "保留意见")
         equal(try board.pin(id: pin.id)?.status, .active)
-        let calls = try String(contentsOf: script.appendingPathExtension("calls"), encoding: .utf8)
+        let calls = try String(contentsOf: codexBin.deletingLastPathComponent().appending(path: "codex.calls"), encoding: .utf8)
         equal(calls.split(separator: "\n").count, 1)
     }
 }
