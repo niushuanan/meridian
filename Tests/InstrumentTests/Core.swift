@@ -48,6 +48,7 @@ import Foundation
         try await suite.testCollaboration()
         try await suite.testCollaborationMCP()
         try await suite.testCollaborationHost()
+        try await suite.testApprovals()
         try await suite.testBoardCollaboration()
         try await suite.testCollaborationRecovery()
         try await suite.testAccounts()

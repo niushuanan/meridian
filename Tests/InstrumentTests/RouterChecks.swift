@@ -17,9 +17,9 @@ extension Core {
         var statuses = [String]()
         let answer = try await bridge.prompt(command.id, "check") { event in
             switch event {
-            case .permission(let call):
-                precondition(call.name == "meridian_codex_relay" && call.copyText == "确认测试")
-                Task { await bridge.answer(command.id, call: call.id, .once) }
+                case .permission(let request):
+                    precondition(request.call.name == "meridian_codex_relay" && request.call.copyText == "确认测试")
+                    Task { try await bridge.answer(command.id, request, .once) }
             case .tool(let call): statuses.append(call.status)
             default: break
             }
@@ -123,7 +123,7 @@ extension Core {
             let previous = Task {
                 try await bridge.prompt(old.id, "same question") { event in
                     switch event {
-                    case .permission(let call): permissions.append(call.copyText)
+                    case .permission(let request): permissions.append(request.call.copyText)
                     case .text(let chunk): stale += chunk
                     default: break
                     }

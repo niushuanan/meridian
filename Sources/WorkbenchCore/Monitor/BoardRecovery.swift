@@ -27,7 +27,6 @@ package struct BoardRecovery: Sendable, Equatable, LocalizedError {
         action = switch job?.operation {
         case .steer: "追加指令"
         case .wake: "子任务结果"
-        case .approval: "审批回复"
         case .stop, .interrupt: "停止指令"
         case .correction: "补交要求"
         default: "上次派发"

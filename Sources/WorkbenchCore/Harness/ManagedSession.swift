@@ -28,7 +28,7 @@ enum ManagedSession: Sendable {
         case .codex(let client): return try await client.prompt(run.sessionID, text, message: message)
         case .acp(let driver):
             if await !driver.isOpen(run.sessionID) { _ = try await driver.open(resuming: run.sessionID) }
-            return try await driver.prompt(run.sessionID, text, access: run.privilegeCap, receive: receive)
+            return try await driver.prompt(run.sessionID, text, access: run.privilegeCap, message: message, receive: receive)
         }
     }
 
@@ -39,10 +39,10 @@ enum ManagedSession: Sendable {
         }
     }
 
-    func answer(_ id: String, call: String, allow: Bool) async throws {
+    func answer(_ request: ApprovalRequest, allow: Bool) async throws {
         switch self {
-        case .codex(let client): try await client.answer(id, call, allow: allow)
-        case .acp(let driver): await driver.answer(id, call: call, allow ? .once : .reject)
+        case .codex(let client): try await client.answer(request, allow: allow)
+        case .acp(let driver): try await driver.answer(request, allow ? .once : .reject)
         }
     }
 

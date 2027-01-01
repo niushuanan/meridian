@@ -18,15 +18,22 @@ extension CodexSession {
             if let key = frame["id"] { try unsupported(key) }
             return
         }
-        if !turnID.isEmpty && turn.id.isEmpty { bind(id, turn, turnID: turnID) }
+        if method == "turn/started", !turnID.isEmpty, turn.id.isEmpty { bind(id, turn, turnID: turnID) }
         if let key = frame["id"] {
-            guard method.hasSuffix("/requestApproval") else { try unsupported(key); return }
+            guard method.hasSuffix("/requestApproval"), !turnID.isEmpty, turnID == turn.id,
+                  let child, !turn.cancelled else { try unsupported(key); return }
             let callID = [params.text("approvalId"), params.text("itemId")].first { !$0.isEmpty } ?? String(describing: key)
-            turn.approvals[callID] = (key, params["permissions"] as? [String: Any])
+            if thread.access != .confirm {
+                try reply(key, permissions: params["permissions"] as? [String: Any], allow: thread.access == .full)
+                return
+            }
             let name = method.split(separator: "/").dropLast().last.map(String.init) ?? "approval"
-            let request = Self.call(callID, name, fields: params)
+            // Codex can send the command or patch only in item/started.
+            let started = turn.tools[params.text("itemId")] ?? [:]
+            let detail = started.merging(params) { old, new in new is NSNull ? old : new }
+            let call = Self.call(callID, name, fields: detail)
+            let request = turn.approvals.add(call, session: id, wire: key, process: child, install: installation, fields: params)
             await thread.receive(.permission(request))
-            if thread.access != .confirm { try answer(id, callID, allow: thread.access == .full) }
             return
         }
         switch method {
@@ -39,6 +46,12 @@ extension CodexSession {
         case "item/started", "item/completed":
             guard let item = params["item"] as? [String: Any] else { return }
             let type = item.text("type"), key = item.text("id")
+            if method == "item/completed" {
+                turn.tools[key] = nil
+                for receipt in turn.approvals.receipts(item: key) { await thread.receive(receipt) }
+            } else if thread.access == .confirm && (type == "commandExecution" || type == "fileChange") {
+                turn.tools[key] = item
+            }
             if type == "agentMessage" {
                 if method == "item/completed", key != turn.messageID, !item.text("text").isEmpty {
                     turn.text += item.text("text")
@@ -50,12 +63,13 @@ extension CodexSession {
                 await thread.receive(.tool(call))
             }
         case "serverRequest/resolved":
-            let requestID = String(describing: params["requestId"] ?? "")
-            turn.approvals = turn.approvals.filter { String(describing: $0.value.id) != requestID }
+            guard let request = params["requestId"] else { return }
+            for event in turn.approvals.receipts(wire: ApprovalRequest.key(request)) { await thread.receive(event) }
         case "turn/completed":
             if turn.cancelled || info?.text("status") == "interrupted" {
                 finish(id, turn, with: .failure(CancellationError()))
             } else if info?.text("status") == "completed" {
+                for event in turn.approvals.receipts() { await thread.receive(event) }
                 finish(id, turn, with: .success(turn.text))
             } else if info?.text("status") == "failed" {
                 let message = (info?["error"] as? [String: Any])?.text("message") ?? ""
@@ -71,8 +85,15 @@ extension CodexSession {
         var name = type, args = fields
         switch type {
         case "commandExecution":
+            guard !fields.text("command").isEmpty else {
+                name = "未提供命令原文"
+                break
+            }
             name = "run_command"
             args = ["Cwd": fields.text("cwd"), "CommandLine": fields.text("command")]
+        case "permissions":
+            name = "申请工具权限"
+            args = fields["permissions"] as? [String: Any] ?? fields
         case "fileChange":
             name = "write_file"
             let files = fields["changes"] as? [[String: Any]] ?? []
@@ -88,13 +109,20 @@ extension CodexSession {
                            output: fields.text("aggregatedOutput"))
     }
 
-    func answer(_ id: String, _ callID: String, allow: Bool) throws {
-        guard let turn = pendingRootTurns[id], let request = turn.approvals.removeValue(forKey: callID) else { return }
-        let accept = allow && (threads[id]?.access == .confirm || threads[id]?.access == .full) && !turn.cancelled
-        if let permissions = request.permissions {
-            try send(["id": request.id, "result": ["permissions": accept ? permissions : [:], "scope": "turn"] as [String: Any]])
+    func answer(_ request: ApprovalRequest, allow: Bool) throws {
+        guard let turn = pendingRootTurns[request.session], !turn.cancelled, threads[request.session]?.access == .confirm
+        else { throw ApprovalRequest.expired }
+        try turn.approvals.send(request, to: child) { entry in
+            do { try reply(entry.id, permissions: entry.permissions, allow: allow) }
+            catch { disconnect(error); throw error }
+        }
+    }
+
+    private func reply(_ id: Any, permissions: [String: Any]?, allow: Bool) throws {
+        if let permissions {
+            try send(["id": id, "result": ["permissions": allow ? permissions : [:], "scope": "turn"] as [String: Any]])
         } else {
-            try send(["id": request.id, "result": ["decision": accept ? "accept" : "decline"]])
+            try send(["id": id, "result": ["decision": allow ? "accept" : "decline"]])
         }
     }
 

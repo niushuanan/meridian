@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import Instrument
 import WorkbenchCore
 
@@ -67,8 +68,26 @@ import WorkbenchCore
         retire = Task { [weak self, weak model] in
             do { try await Task.sleep(for: delay, tolerance: .milliseconds(100)) } catch { return }
             guard let self, let model, controller == nil, model.agent.stage == .idle else { return }
-            receive(nil, model: model)
+            finishWhenIdle(model)
         }
+    }
+
+    private func finishWhenIdle(_ model: Workspace) {
+        guard controller == nil, !exiting else { return }
+        if model.agent.panel != nil {
+            model.agent.idle = { [weak self, weak model] in
+                if let model { self?.finishWhenIdle(model) }
+            }
+            return
+        }
+        let held = withObservationTracking {
+            model.commands.busy
+        } onChange: { [weak self, weak model] in
+            Task { @MainActor in
+                if let model { self?.finishWhenIdle(model) }
+            }
+        }
+        if !held { finish(model) }
     }
 
     private func attach(_ model: Workspace) -> DashboardWindow {
@@ -83,12 +102,7 @@ import WorkbenchCore
         controller.closed = { [weak self] in
             guard let self else { return }
             self.controller = nil
-            guard model.agent.panel != nil else { finish(model); return }
-            // Keep the existing pipe, microphone and delivery alive until the panel closes.
-            model.agent.idle = { [weak self, weak model] in
-                guard let self, let model, self.controller == nil else { return }
-                self.finish(model)
-            }
+            finishWhenIdle(model)
         }
         if channel != nil {
             controller.requestQuit = { [weak self] in self?.channel?.send(Message(.quit)) }
@@ -98,8 +112,8 @@ import WorkbenchCore
 
     private func receive(_ message: Message?, model: Workspace) {
         guard let message, message.action != .close else {
-            if message != nil, let controller { controller.window.performClose(nil) }
-            else { finish(model) }
+            if message != nil { controller?.window.performClose(nil) }
+            finish(model)
             return
         }
         if message.action == .quit { channel?.send(Message(.quit)); return }

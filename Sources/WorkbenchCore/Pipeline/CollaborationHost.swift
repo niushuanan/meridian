@@ -70,20 +70,24 @@ import Instrument
             case .advance:
                 try runner.advance(job)
                 if try !runner.execution(run.id).status.active { await release(run, after: job) }
-            case .interrupt, .stop, .approval:
+            case .approval:
+                do {
+                    guard let session = sessions[run.id] else { throw ApprovalRequest.expired }
+                    let (request, allow) = try runner.ledger.claimedApproval(job)
+                    try await session.answer(request, allow: allow)
+                    // Only the provider's receipt may finish this dispatch.
+                } catch {
+                    try runner.ledger.acknowledge(job.id, execution: run.id, delivered: false)
+                }
+            case .interrupt, .stop:
                 guard let session = sessions[run.id] else { throw Problem("原执行进程已断开，请先核对会话。") }
                 sent = true
-                if job.operation == .approval {
-                    let answer = try JSONDecoder().decode(CollaborationRunner.Answer.self, from: Data(job.payload.utf8))
-                    try await session.answer(run.sessionID, call: answer.call, allow: answer.allow)
-                } else {
-                    stopping = true
-                    try await session.interrupt(run.sessionID)
-                }
+                stopping = true
+                try await session.interrupt(run.sessionID)
                 try runner.ledger.orchestrate { try DispatchOutbox.finish($0, job) }
-                if job.operation != .approval { try runner.stop(root, error: CancellationError()) }
+                try runner.stop(root, error: CancellationError())
             default:
-                try await turn(job, run: run) { sent = true }
+                try await turn(job, run: run, root: root) { sent = true }
             }
         } catch {
             if failure != nil || (stopping && job.operation.lane == .turns) { return }
@@ -112,13 +116,13 @@ import Instrument
         releasing[run.sessionKey] = nil
     }
 
-    private func turn(_ job: Job, run: Execution, sending: () -> Void) async throws {
+    private func turn(_ job: Job, run: Execution, root: Execution, sending: () -> Void) async throws {
         let config = try ConfigStore(profile: runner.profile).load()
         guard let agent = config.agent(run.client.rawValue), let runtime = CollaborationPolicy.runtime(agent, in: config)
         else { throw Problem("找不到已启用的协作执行器。") }
         var run = run
-        let listener: HarnessBridge.Listener = { [weak self, id = run.id, access = run.privilegeCap] event in
-            self?.observe(event, id: id, access: access)
+        let listener: HarnessBridge.Listener = { [weak self, id = run.id] event in
+            self?.observe(event, id: id, root: root)
         }
         var opening = false
         let session: ManagedSession
@@ -126,7 +130,7 @@ import Instrument
         else {
             let workspace = URL(fileURLWithPath: run.workspace, isDirectory: true)
             guard workspace.exists else { throw Problem("工作区已移动，请重新选择。") }
-            let install = HarnessInstallation(runner.profile, cli: cli, workspace: workspace, scope: run.scope)
+            let install = HarnessInstallation(runner.profile, cli: cli, workspace: workspace, scope: run.scope, execution: run.id)
             session = ManagedSession(runtime, install: install)
             sessions[run.id] = session
             if !run.sessionID.isEmpty, try runner.handoff(run).needsNewSession { run.sessionID = "" }
@@ -167,18 +171,25 @@ import Instrument
         try runner.turnEnded(job, handoff: handoff, receipt: receipt)
     }
 
-    private func observe(_ event: ProviderEvent, id: String, access: AgentAccess) {
-        receive?(id, event)
+    private func observe(_ event: ProviderEvent, id: String, root: Execution) {
+        guard failure == nil else { return }
         do {
             switch event {
             case .tool(let call):
                 if call.name == "collabAgentToolCall" { try runner.project(call, parent: runner.execution(id)) }
                 else if call.finished { evidence[id]?.include(call) }
-            case .permission(let call) where receive == nil && access == .confirm:
-                // A headless worker cannot grant a human approval.
-                try runner.answer(id, call: call.id, allow: false)
+            case .permission(let request):
+                guard request.execution == id else { throw ApprovalRequest.expired }
+                try runner.ledger.publish(request)
+            case .receipt(let key, let delivered):
+                try runner.ledger.acknowledge(key, execution: id, delivered: delivered)
             default: break
             }
-        } catch { failure = error }
+            receive?(id, event)
+        } catch {
+            failure = error
+            do { try runner.unconfirmed(root, reason: error.localizedDescription) }
+            catch { failure = error }
+        }
     }
 }

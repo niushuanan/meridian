@@ -20,6 +20,7 @@ import WorkbenchCore
     let board: BoardState
     let delivery: DeliveryState
     let memory: MemoryState
+    let approvals: ApprovalCenter
     let commands: CommandState
     let agent: AgentState
     private(set) var page = Page.token
@@ -63,7 +64,8 @@ import WorkbenchCore
             codex.map { AccountStore(codexHome: $0, vault: directory.appending(path: "Accounts")) }
         }
         accounts = AccountState(store: store, online: codex?.appending(path: "auth.json"), now: now, preferences: preferences)
-        commands = CommandState(profile: profile)
+        approvals = ApprovalCenter(profile: profile, root: root)
+        commands = CommandState(center: approvals)
         agent = AgentState(profile: profile, root: root, client: commands.client, preferences: self.preferences)
         board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
@@ -104,6 +106,7 @@ import WorkbenchCore
         guard !sample, !running else { return }
         running = true
         config.start()
+        approvals.start()
         delivery.start()
         if !delivery.windowVisible { accounts.pending = await accounts.coordinator?.pending ?? "" }
         accounts.reservationChanged = { [weak self] in self?.scheduleClock() }
@@ -202,6 +205,7 @@ import WorkbenchCore
     func stop() {
         running = false
         config.stop()
+        approvals.stop()
         clock?.cancel()
         accountRead?.cancel()
         token.setVisible(false)

@@ -26,22 +26,10 @@ package struct HarnessSession: Sendable {
     var revision = 0
 }
 
-struct HarnessPermission {
-    let id: Any
-    let options: [[String: Any]]
-
-    func response(allow: Bool) -> [String: Any] {
-        let kind = allow ? "allow_once" : "reject_once"
-        let option = options.first { $0.text("kind") == kind }?.text("optionId") ?? ""
-        let outcome = option.isEmpty ? ["outcome": "cancelled"] : ["outcome": "selected", "optionId": option]
-        return ["id": id, "result": ["outcome": outcome]]
-    }
-}
-
 final class HarnessTurn {
     let receive: HarnessBridge.Listener
     var calls = [String: HarnessCall]()
-    var approvals = [String: HarnessPermission]()
+    let approvals: TurnApprovals
     var cancellation: Error?
     var cancelled: Bool { cancellation != nil }
     var cancelDeadline: Task<Void, Never>?
@@ -51,7 +39,10 @@ final class HarnessTurn {
     var checking = false
     var text = ""
     var declined = ""
-    init(receive: @escaping HarnessBridge.Listener) { self.receive = receive }
+    init(message: String, receive: @escaping HarnessBridge.Listener) {
+        self.receive = receive
+        approvals = TurnApprovals(message)
+    }
 
     func event(_ update: [String: Any]) -> ProviderEvent? {
         let key = update.text("toolCallId")
@@ -76,7 +67,7 @@ final class HarnessTurn {
     }
 }
 
-package struct HarnessCall: Identifiable, Sendable, Equatable {
+package struct HarnessCall: Identifiable, Sendable, Equatable, Codable {
     package let id, name, input: String
     package var status: String
     package var output: String
@@ -140,7 +131,8 @@ package struct HarnessCall: Identifiable, Sendable, Equatable {
 }
 
 package enum ProviderEvent: Sendable {
-    case thought(String), text(String), tool(HarnessCall), permission(HarnessCall), configuration(HarnessSession)
+    case thought(String), text(String), tool(HarnessCall), configuration(HarnessSession)
+    case permission(ApprovalRequest), receipt(String, Bool)
 }
 
 package enum AgentAccess: String, Sendable {
