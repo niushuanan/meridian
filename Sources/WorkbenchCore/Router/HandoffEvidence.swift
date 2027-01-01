@@ -48,16 +48,17 @@ extension HandoffDelivery {
         } ?? []
     }
 
-    func activity(after cursor: inout Int64) throws -> [HandoffContext.Item] {
+    func activity(after cursor: inout Int64, instructionsOnly: Bool) throws -> [HandoffContext.Item] {
         let records = try ledger.inspect { db in
             try db.rows("""
                 SELECT d.rowid,e.client,e.session_id,d.receipt,
                        CASE WHEN d.operation='steer' THEN json_extract(d.payload,'$.text') END
                 FROM dispatches d JOIN executions e ON d.execution_id=e.id
-                WHERE e.task_id=? AND d.rowid>? AND e.step_id!='' AND d.state='confirmed'
-                  AND d.operation IN ('start','wake','correction','continuation','steer') AND d.receipt!=''
+                WHERE e.task_id=? AND d.rowid>? AND d.state='confirmed' AND d.receipt!=''
+                  AND (d.operation='steer' OR (?='all' AND e.step_id!=''
+                       AND d.operation IN ('start','wake','correction','continuation')))
                 ORDER BY d.rowid
-                """, [task, String(cursor)]) { ($0.number(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4)) }
+                """, [task, String(cursor), instructionsOnly ? "instructions" : "all"]) { ($0.number(0), $0.text(1), $0.text(2), $0.text(3), $0.text(4)) }
         } ?? []
         var values = [HandoffContext.Item]()
         for (seq, client, session, bytes, instruction) in records {

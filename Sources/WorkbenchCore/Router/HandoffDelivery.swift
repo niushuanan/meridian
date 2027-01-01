@@ -83,7 +83,7 @@ struct HandoffDelivery: Sendable {
             } while cursor.pending
             mark.progress.transcripts[key] = cursor
         }
-        if !freshSession { items += try activity(after: &mark.progress.turn) }
+        items += try activity(after: &mark.progress.turn, instructionsOnly: freshSession)
         // Appending last also reserves the first omission pointers for the predecessor.
         items += result
         let context = HandoffContext(items, for: adapter, tokens: tokens, freshSession: freshSession)

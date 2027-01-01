@@ -14,7 +14,11 @@ extension Core {
             input.project = "收银"
             input.workspace = profile.path
             input.title = "核对订单"
-            return try runner.launch(input, loop: .init(id: "once", name: "核对", steps: [step]), brief: brief,
+            var steps = [step]
+            if task == "late" {
+                steps.append(.init(id: "fresh", agentID: "codex", stageID: "check", action: "独立检查补充要求", freshSession: true))
+            }
+            return try runner.launch(input, loop: .init(id: "once", name: "核对", steps: steps), brief: brief,
                                      key: "once", access: .verify)
         }
         for delivered in [true, false] {
@@ -61,13 +65,24 @@ extension Core {
                 try await Task.sleep(for: .milliseconds(20))
             }
             let latest = try ledger.history(for: key).last!
+            if key == "late" {
+                try ledger.orchestrate { db in
+                    let job = try DispatchOutbox.enqueue(db, db.execution(latest.executionID!), .steer, key: "missing",
+                                                         payload: #"{"text":"未送达的要求","images":[]}"#)
+                    try db.execute("UPDATE dispatches SET state='failed' WHERE id=?", [job])
+                }
+            }
             let target = RouterCandidate(client: .codex, folderPath: profile.path,
                                          conversationId: latest.source.conversation, meridianTaskId: key)
             let receipt = try await dispatcher.send(target, prompt: "补充" + label, attachments: [preview], title: "", mode: "execute")
             equal(receipt.queued, true)
             equal(receipt.mode, "collaboration")
             try await processing.value
-            equal(try ledger.history(for: key).last?.note, label + "消息已处理")
+            let end = try ledger.history(for: key).last!
+            if key == "late" {
+                equal(end.note, "已按补充要求独立核验")
+                equal(end.source.conversation != latest.source.conversation, true)
+            } else { equal(end.note, label + "消息已处理") }
             equal(try ledger.inspect { try $0.result(latest.executionID!)?.summary } ?? nil, label + "消息已处理")
             equal(try ledger.inspect { db in
                 try db.rows("SELECT count(*) FROM dispatches WHERE execution_id=? AND operation='correction'",
@@ -80,6 +95,7 @@ extension Core {
             let next = HandoffDelivery(ledger: ledger, profile: profile, task: key, target: .init(.antigravity, "other"))
             equal(try next.prepare(for: .antigravity).text.contains("补充" + label), true)
         }
+        print("PASS Fresh review · confirmed addenda and result only, separate session, no tools or undelivered messages")
         print("PASS Managed steer · live writer, original image on fallback, new result or correction, duplicate submission, handoff")
 
         let waiting = try launch("idle", step: Self.collab.steps[1], brief: "等待子任务期间")

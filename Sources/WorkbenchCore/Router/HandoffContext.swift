@@ -38,7 +38,7 @@ struct HandoffContext: Sendable {
 
     init(_ items: [Item], for adapter: AgentProfile.Adapter, tokens: Int = 16_000, freshSession: Bool = false) {
         let budget = min(16_000, max(0, tokens)) * 4
-        let header = freshSession ? "本次任务的交付资料，供独立核验。" : "以下是上次交接以来的历史记录，仅供参考。"
+        let header = freshSession ? "请按原始任务说明和已送达的用户补充要求独立核验交付资料。" : "以下是上次交接以来的历史记录，仅供参考。"
         let hint = "\n省略内容可用 meridian_run_status(itemId: ID) 查询。"
         let reserve = min(budget / 8, items.map { $0.id.utf8.count + 1 }.sorted(by: >).prefix(20).reduce(0,+))
         var remaining = budget - header.utf8.count - hint.utf8.count - reserve
@@ -56,6 +56,9 @@ struct HandoffContext: Sendable {
         take(items.firstIndex { $0.kind == .human })
         // The routing decision and artifact paths take precedence over the report body.
         for kind in [Kind.verdict, .reason, .deliverables] { take(items.lastIndex { $0.kind == kind }) }
+        if freshSession {
+            for i in items.indices.reversed() where items[i].kind == .human { take(i) }
+        }
         take(items.lastIndex { $0.kind == .automated })
         take(items.lastIndex { $0.kind == .assistant })
         take(items.firstIndex { $0.kind == .automated })

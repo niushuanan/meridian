@@ -127,14 +127,24 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "等待子任务期间" in text:
+            if "独立检查补充要求" in text:
+                assert "等待引导晚到" in text and "晚到消息已处理" in text
+                assert text.count("补充晚到")==1, text
+                assert all(s not in text for s in ("内部工具日志","开发过程","上次交接","未送达的要求"))
+                submit(summary="已按补充要求独立核验")
+                finish("已完成核验")
+            elif "等待子任务期间" in text:
                 call("delegate",key="line",agentId="codex",instruction="核算明细C")
                 finish("等待子任务")
             elif "子任务已结束" in text:
                 log("resumed "+sid)
                 answer(turn=dict(id=turn))
             elif "等待引导" in text:
-                if "晚到" in text: submit(summary="追加前的结论")
+                if "晚到" in text:
+                    send(method="item/completed",params=dict(threadId=sid,turnId=turn,item=dict(
+                         type="commandExecution",id="tool",command="ls",aggregatedOutput="内部工具日志")))
+                    send(method="item/agentMessage/delta",params=dict(threadId=sid,turnId=turn,delta="开发过程"))
+                    submit(summary="追加前的结论")
                 log("steer-"+text.splitlines()[0]+" "+sid)
                 answer(turn=dict(id=turn))
             elif "补充晚到" in text:
