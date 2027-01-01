@@ -83,9 +83,13 @@ package struct FactoryLedger: Sendable {
         let db = try FactoryConnection(file, writing: false)
         let names = try db.projectNames()
         var rows = [WorkEvent]()
+        var entered = [String: Int64]()
         try db.events("""
             WITH bounds AS (SELECT min(seq) AS firstSeq, max(seq) AS lastSeq FROM events GROUP BY task)
-            SELECT e.seq, e.body, first.project FROM bounds
+            SELECT e.seq, e.body, first.project,
+                   (SELECT min(seq) FROM events WHERE task=latest.task AND seq > COALESCE(
+                     (SELECT max(seq) FROM events WHERE task=latest.task AND state != latest.state), 0))
+            FROM bounds
             JOIN events first ON first.seq = bounds.firstSeq
             JOIN events latest ON latest.seq = bounds.lastSeq
             JOIN events e ON e.task = latest.task
@@ -95,10 +99,14 @@ package struct FactoryLedger: Sendable {
             """) { event, row in
             var event = event
             event.project = names.displayName(for: row.text(2))
+            entered[event.taskID] = row.number(3)
             if rows.last?.taskID == event.taskID { rows.removeLast() }
             rows.append(event)
         }
-        return rows.sorted(by: WorkEvent.attention)
+        return rows.sorted {
+            if $0.state != $1.state { return $0.state.priority < $1.state.priority }
+            return entered[$0.taskID]! > entered[$1.taskID]!
+        }
     }
 
     // SQLite may wait for a writer. Keep both windows responsive during the transaction.

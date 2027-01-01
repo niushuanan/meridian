@@ -59,7 +59,7 @@ package struct WorkProject: Sendable {
     }
 
     // Keep the original spellings in memory only. Each distinct spelling is parsed once.
-    package struct Names {
+    package struct Names: Sendable {
         private var groups = [(aliases: [String], best: WorkProject)]()
         private let rules: [ProjectRule]
         package init(rules: [ProjectRule] = WorkbenchConfig.current.projects) { self.rules = rules }

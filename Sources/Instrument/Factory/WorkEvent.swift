@@ -54,6 +54,7 @@ package struct WorkEvent: Codable, Equatable, Sendable, Identifiable {
     package let rework: Bool
     package let workspace, branch, mr: String
     package let media: [WorkMedia]
+    package var executionID: String?
 
     package var headline: String { ask.isEmpty ? note : ask }
     package var client: WorkClient { source.client }
@@ -103,12 +104,14 @@ extension WorkEvent: DecodableWithConfiguration {
         workspace = try row.decode(String.self, forKey: .workspace)
         branch = try row.decode(String.self, forKey: .branch)
         mr = try row.decode(String.self, forKey: .mr)
+        executionID = try row.decodeIfPresent(String.self, forKey: .executionID)
         media = try row.decodeIfPresent([WorkMedia].self, forKey: .media) ?? []
     }
 }
 
 package struct WorkUpdate: Sendable {
     package var id, title, project, conversation, conversationTitle: String?
+    package var executionID: String?
     package var client: WorkClient?
     package var state: WorkState?
     package var stage: WorkStage?
@@ -140,14 +143,16 @@ package struct WorkUpdate: Sendable {
         let source = WorkSource(client, conversation ?? old?.source.conversation ?? "",
                                 title: conversationTitle ?? old?.source.title ?? "")
         let name = WorkTitle.preferred(rawTitle, conversationTitle: source.title, previous: last?.title)
-        let state = state ?? (ask == nil ? last?.state ?? .working : .needsYou)
-        let stage = try workflow.next(self, state: state, previous: last?.stage)
+        if executionID != nil && state == .done { throw Problem("请提交本次执行的结果，由主任务决定何时收工。") }
+        let state = state ?? (executionID != nil ? .working : ask == nil ? last?.state ?? .working : .needsYou)
+        let prior = executionID.map { key in history.last { $0.executionID == key } } ?? last
+        let stage = try workflow.next(self, state: state, previous: prior?.stage ?? last?.stage)
         let definition = workflow.definition(stage)
         let defaultProgress = definition?.progress ?? 0
         let switched = workspace != nil && workspace != last?.workspace
         let newBranch = switched && !checkout.branch.isEmpty ? checkout.branch : nil
         let branch = branch ?? newBranch ?? history.last(where: { !$0.branch.isEmpty })?.branch ?? checkout.branch
-        let stepName = step ?? (last?.stage == stage ? last?.step : nil) ?? (stage == workflow.outside?.stage ? "开工" : definition?.name ?? stage.rawValue)
+        let stepName = step ?? (prior?.stage == stage ? prior?.step : nil) ?? (stage == workflow.outside?.stage ? "开工" : definition?.name ?? stage.rawValue)
         let fallback = if let last, last.progress > 0 {
             last.stage == stage ? last.progress : max(last.progress, defaultProgress)
         } else {
@@ -163,6 +168,6 @@ package struct WorkUpdate: Sendable {
                          stage: stage, step: stepName, outcome: outcome, progress: progress, note: note,
                          ask: question, deliverable: deliverable ?? "", rework: rework || outcome == .rejected,
                          workspace: workspace ?? last?.workspace ?? "", branch: branch,
-                         mr: mr ?? last?.mr ?? "", media: media)
+                         mr: mr ?? last?.mr ?? "", media: media, executionID: executionID)
     }
 }
