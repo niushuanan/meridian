@@ -110,10 +110,7 @@ package struct WorkItem: Identifiable, Sendable {
     package var project: String { events[0].project }
     package let started: Date
     let entered: WorkEvent
-    package var parallel: [WorkStep] {
-        let active = steps.filter { $0.outcome == .active }
-        return active.count > 1 ? active : []
-    }
+    package let parallel: [WorkStep]
     package var deliverable: String { events.last { !$0.deliverable.isEmpty }?.deliverable ?? "" }
     package var reworked: Bool { events.contains(where: \.rework) }
     package var elapsed: TimeInterval { max(0, latest.date.timeIntervalSince(started)) }
@@ -128,6 +125,8 @@ package struct WorkItem: Identifiable, Sendable {
         let change = events.lastIndex { $0.state != latest.state }
         entered = events[(change ?? -1) + 1]
         self.steps = WorkStep.track(events)
+        let active = steps.filter { $0.outcome == .active }
+        parallel = active.count > 1 ? active : []
         self.media = events.reduce(into: [WorkMedia]()) { $0.include($1.media) }
         self.visits = StageVisit.group(events)
         var sources = [WorkSource]()
@@ -137,6 +136,15 @@ package struct WorkItem: Identifiable, Sendable {
             guard seen[client]?[window] == nil else { continue }
             seen[client, default: [:]][window] = true
             sources.append(event.source)
+        }
+        // Pin live shortcuts in step order. Keep the latest title and the history behind them.
+        for step in parallel.reversed() {
+            if let index = sources.firstIndex(where: {
+                $0.client == step.source.client && $0.conversation == step.source.conversation
+            }), index != 0 {
+                let source = sources.remove(at: index)
+                sources.insert(source, at: 0)
+            }
         }
         self.sources = sources
     }

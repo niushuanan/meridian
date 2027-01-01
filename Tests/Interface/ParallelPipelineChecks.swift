@@ -22,7 +22,9 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         let order = state.queue.map(\.id)
         let row = "queue-" + pair.id
-        guard let before = Capture.frame(window, row), pair.parallel.count == 2,
+        let shortcut = row + "-codex"
+        guard let before = Capture.frame(window, row), let button = Capture.frame(window, shortcut),
+              pair.parallel.count == 2,
               Capture.frame(window, "parallel-" + pair.id) != nil else { throw Problem("时间线未展示两个并行步骤") }
         try Capture.save(root, output, "wave2-timeline-before")
         var progress = WorkUpdate()
@@ -37,6 +39,9 @@ extension InterfaceChecks {
         try require(order == state.queue.map(\.id) && state.data.feed.first?.id == event.id &&
                     Capture.frame(window, row)?.minY == before.minY && Capture.frame(window, "feed-500") != nil,
                     "进展更新后卡片换位或最新播报缺失")
+        try require(Capture.frame(window, shortcut)?.minX == button.minX &&
+                    state.queue.first(where: { $0.id == pair.id })?.sources == pair.sources,
+                    "并行打卡后会话按钮换位")
         try Capture.save(root, output, "wave2-timeline")
         try await Capture.click(window, "交付总览")
         try await Capture.settle(window)
@@ -47,6 +52,6 @@ extension InterfaceChecks {
         try require(state.inspected?.parallel.map(\.name) == pair.parallel.map(\.name) &&
                     Capture.frame(window, "decision-drawer") != nil, "抽屉漏了正在执行的步骤")
         try Capture.save(root, output, "wave2-drawer")
-        print("PASS Parallel UI · stable card position, latest broadcast, two active steps in timeline, board and drawer")
+        print("PASS Parallel UI · stable card and shortcuts, latest broadcast, two active steps in timeline, board and drawer")
     }
 }
