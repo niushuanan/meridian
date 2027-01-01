@@ -41,6 +41,7 @@ import Foundation
         try await suite.testFactory()
         try suite.testFactoryDelta()
         try suite.testParallelWork()
+        try await suite.testExecutionStore()
         try await suite.testAccounts()
         try await suite.testAntigravityQuota()
         try await withThrowingTaskGroup(of: Void.self) { group in

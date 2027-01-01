@@ -2,14 +2,17 @@ import Foundation
 import SQLite3
 import Darwin
 
-final class FactoryConnection {
+package final class FactoryConnection {
+    private var archive: MediaArchive
+    private(set) var inserted = false
     let handle: OpaquePointer
-    let config: WorkbenchConfig
+    package let config: WorkbenchConfig
     private let decoding: WorkEvent.DecodingConfiguration
     private let decoder = JSONDecoder()
     private var issue: Problem { Problem("打卡记录读写失败 · " + String(cString: sqlite3_errmsg(handle))) }
 
     init(_ file: URL, writing: Bool) throws {
+        archive = MediaArchive(directory: file.deletingLastPathComponent())
         let root = file.deletingLastPathComponent().deletingLastPathComponent()
         let stored = try ConfigFile(root: root).read()
         config = stored ?? WorkbenchConfig()
@@ -31,7 +34,7 @@ final class FactoryConnection {
 
     deinit { sqlite3_close(handle) }
 
-    private func run(_ sql: String) throws {
+    package func run(_ sql: String) throws {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw issue }
     }
 
@@ -63,7 +66,7 @@ final class FactoryConnection {
         }
     }
 
-    func history(for taskID: String) throws -> [WorkEvent] {
+    package func history(for taskID: String) throws -> [WorkEvent] {
         var rows = [WorkEvent]()
         try events("SELECT seq, body FROM events WHERE task=? ORDER BY seq", [taskID]) { event, _ in rows.append(event) }
         return rows
@@ -116,9 +119,19 @@ final class FactoryConnection {
         return candidates.first
     }
 
-    func record(_ update: WorkUpdate, closing: Bool, directory: URL, skipIf: ((WorkEvent) -> Bool)?,
-                beforeCommit: (String) throws -> Void) throws -> (event: WorkEvent, inserted: Bool) {
-        let checkout = update.checkout(using: config)
+    package func rows<T>(_ sql: String, _ values: [String] = [], _ decode: (Database.Row) throws -> T) throws -> [T] {
+        var result = [T]()
+        try query(sql, values) { row, _ in result.append(try decode(row)) }
+        return result
+    }
+
+    @discardableResult
+    package func execute(_ sql: String, _ values: [String] = []) throws -> Bool {
+        try query(sql, values) { _, _ in }
+        return sqlite3_changes(handle) > 0
+    }
+
+    func transaction<T>(_ edit: (FactoryConnection) throws -> T) throws -> T {
         try run("""
             CREATE TABLE IF NOT EXISTS events(
                 seq INTEGER PRIMARY KEY, task TEXT NOT NULL, project TEXT NOT NULL,
@@ -128,24 +141,25 @@ final class FactoryConnection {
             CREATE INDEX IF NOT EXISTS conversation_history ON events(conversation, seq);
             """)
         // Serialize lookup and insertion across independent Codex and Antigravity processes.
-        try run("BEGIN IMMEDIATE")
-        var committed = false
-        var archive = MediaArchive(directory: directory)
-        defer {
-            if !committed {
-                for copy in archive.copies { try? FileManager.default.removeItem(at: copy) }
-                sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
-            }
-        }
-        func commit(_ event: WorkEvent, inserted: Bool) throws -> (WorkEvent, Bool) {
-            try beforeCommit(event.taskID)
+        try run("PRAGMA foreign_keys=ON; BEGIN IMMEDIATE")
+        do {
+            let value = try edit(self)
             try run("COMMIT")
-            committed = true
-            return (event, inserted)
+            return value
+        } catch {
+            sqlite3_exec(handle, "ROLLBACK", nil, nil, nil)
+            for copy in archive.copies { try? FileManager.default.removeItem(at: copy) }
+            throw error
         }
+    }
+
+    @discardableResult
+    package func record(_ update: WorkUpdate, closing: Bool = false,
+                        skipIf: ((WorkEvent) -> Bool)? = nil) throws -> WorkEvent {
+        let checkout = update.checkout(using: config)
         let history = try openTask(update, checkout: checkout).map { try self.history(for: $0) } ?? []
         if let skipIf, let existing = history.first(where: skipIf) {
-            return try commit(existing, inserted: false)
+            return existing
         }
         if closing && history.isEmpty { throw Problem("没有这项任务，请用 work list 看一下任务 ID。") }
         if var last = history.last, last.state == .done {
@@ -154,7 +168,7 @@ final class FactoryConnection {
                 throw Problem("这项任务已收工，新增附件或成果未写入。")
             }
             last.project = try projectNames().displayName(for: history[0].project)
-            return (last, false)
+            return last
         }
         var entry = update
         let task = history.last?.taskID ?? entry.taskID
@@ -166,6 +180,7 @@ final class FactoryConnection {
         try query("INSERT INTO events (task,project,conversation,state,body) VALUES (?,?,?,?,?)",
                   [event.taskID, event.project, event.source.conversation, event.state.rawValue, body]) { _, _ in }
         event.id = sqlite3_last_insert_rowid(handle)
-        return try commit(event, inserted: true)
+        inserted = true
+        return event
     }
 }

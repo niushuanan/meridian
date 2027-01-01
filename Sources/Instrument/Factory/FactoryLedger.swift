@@ -120,14 +120,27 @@ package struct FactoryLedger: Sendable {
     @discardableResult
     package func append(_ update: WorkUpdate, closing: Bool = false, skipIf: ((WorkEvent) -> Bool)? = nil,
                         beforeCommit: (String) throws -> Void = { _ in }) throws -> WorkEvent {
+        try transaction { db in
+            let event = try db.record(update, closing: closing, skipIf: skipIf)
+            try beforeCommit(event.taskID)
+            return event
+        }
+    }
+
+    package func read<T>(_ query: (FactoryConnection) throws -> T) throws -> T? {
+        guard hasLedger else { return nil }
+        return try query(FactoryConnection(file, writing: false))
+    }
+
+    package func transaction<T>(_ edit: (FactoryConnection) throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let db = try FactoryConnection(file, writing: true)
-        let result = try db.record(update, closing: closing, directory: directory, skipIf: skipIf, beforeCommit: beforeCommit)
-        if result.inserted {
+        let result = try db.transaction(edit)
+        if db.inserted {
             DistributedNotificationCenter.default().postNotificationName(Self.changed, object: channel,
                                                                           userInfo: nil, deliverImmediately: true)
         }
-        return result.event
+        return result
     }
 }
