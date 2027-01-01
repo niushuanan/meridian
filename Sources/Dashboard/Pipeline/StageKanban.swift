@@ -137,6 +137,7 @@ struct StageCard: View {
                     }.padding(.trailing, 30).frame(minHeight: 24)
                     Text(item.title).ui(13, .semibold).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true).help(item.title)
+                    ParallelSteps(item: item)
                     Text(event.headline).ui(12, question ? .medium : .regular, question ? item.state.ink : Theme.control)
                         .lineLimit(2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(question ? 7 : 0)

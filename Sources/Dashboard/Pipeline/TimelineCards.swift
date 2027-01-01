@@ -80,6 +80,7 @@ struct WorkRow: View {
                     ClientLine(sources: item.sources, agents: state.agents, live: item.state == .working, aligned: true)
                     VStack(alignment: .leading, spacing: 6) {
                         WorkListTitle(item: item).frame(minHeight: 20)
+                        ParallelSteps(item: item)
                         Text(event.note).ui(12, .regular, Theme.control).lineLimit(2).lineSpacing(2).help(event.note)
                             .fixedSize(horizontal: false, vertical: true)
                         WorkMeter(event: event).frame(maxWidth: 320).padding(.top, 1)

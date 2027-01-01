@@ -31,6 +31,19 @@ extension WorkStep {
     }
 }
 
+struct ParallelSteps: View {
+    let item: WorkItem
+
+    var body: some View {
+        let active = item.parallel
+        if !active.isEmpty {
+            let names = active.map(\.name).joined(separator: "、")
+            Text("\(active.count) 项并行 · \(names)").ui(11.5, .medium, Theme.ink2)
+                .lineLimit(1).help(names).controlID("parallel-" + item.id)
+        }
+    }
+}
+
 struct RelayTrack: View {
     let state: DeliveryState
     let item: WorkItem
