@@ -38,8 +38,10 @@ package struct AgentAttribution: Equatable, Sendable {
             links[client, default: [:]][key, default: []].append(task)
         }
 
-        func resolve(_ nodes: [pid_t: ProcessTree.Node],
+        func resolve(_ nodes: [pid_t: ProcessTree.Node], owners: [String: ProcessTree.Owner],
                      conversation: (pid_t, WorkClient) -> String? = ProcessConversation.read) -> [pid_t: AgentAttribution] {
+            var desktops = [pid_t: WorkClient]()
+            for app in owners.values where app.id == CodexClient.identifier { desktops[app.pid] = .codex }
             var children = [pid_t: [ProcessTree.Node]]()
             var pending = [ProcessTree.Node]()
             for node in nodes.values {
@@ -51,7 +53,7 @@ package struct AgentAttribution: Equatable, Sendable {
             while let node = pending.popLast() {
                 pending.append(contentsOf: children[node.pid] ?? [])
                 let inherited = nodes[node.parent].flatMap { $0.startMicros <= node.startMicros ? identities[$0.pid] : nil }
-                guard let client = Self.agent(node.executable) ?? inherited?.client else { continue }
+                guard let client = desktops[node.pid] ?? Self.agent(node.executable) ?? inherited?.client else { continue }
                 var task = inherited?.client == client ? inherited?.task : nil
                 if let entries = links[client.rawValue], let id = conversation(node.pid, client) {
                     let matches = entries[id] ?? []

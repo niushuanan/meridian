@@ -28,7 +28,8 @@ extension Core {
             .init(pid: 21, parent: 20, executable: "/usr/bin/cc", bytes: 15, startMicros: 12)
         ]
         let tree = Dictionary(uniqueKeysWithValues: nodes.map { ($0.pid, $0) })
-        let owners = index.resolve(tree) { pid, _ in [11: "C-1", 20: "A-1"][pid] }
+        func conversation(_ pid: pid_t, _: WorkClient) -> String? { [11: "C-1", 20: "A-1"][pid] }
+        let owners = index.resolve(tree, owners: [:], conversation: conversation)
         equal(owners[12]?.task?.id, id)
         equal(owners[13], nil)
         equal(owners[21]?.client, .antigravity)
@@ -46,6 +47,16 @@ extension Core {
         equal(tasks[0].id, "task:" + id)
         equal(tasks[1].id, "shared:codex")
         equal(tasks[0].canQuit, false)
+
+        var desktop = tree
+        let path = "/Applications/ChatGPT.app"
+        desktop[10] = .init(pid: 10, parent: 1, executable: path + "/Contents/MacOS/ChatGPT", bytes: 100, startMicros: 10)
+        func desktopOwners(_ identifier: String) -> [pid_t: AgentAttribution] {
+            let app = ProcessTree.Owner(pid: 10, name: "ChatGPT", id: identifier, regular: true, canQuit: true, score: 110)
+            return index.resolve(desktop, owners: [path: app], conversation: conversation)
+        }
+        equal(desktopOwners(CodexClient.identifier), owners)
+        equal(desktopOwners("example.chat")[10], nil)
 
         func read(_ raw: String, _ client: WorkClient, count: Int32) -> String? {
             var argc = count
@@ -68,6 +79,6 @@ extension Core {
         pressure.update(1)
         pressure.update(4)
         equal(pressure.visible, true)
-        print("PASS Attribution · task contributors, shared processes, PID reuse, no double count and pressure recovery")
+        print("PASS Attribution · Codex desktop ID, task inheritance, shared processes, PID reuse, totals and pressure")
     }
 }

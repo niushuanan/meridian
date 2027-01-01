@@ -24,7 +24,8 @@ package struct MemorySample: Sendable {
         }
         let (owners, paths) = await ProcessTree.runningApps()
         let nodes = try ProcessTree.processes()
-        let groups = ProcessTree.group(nodes, owners: owners, paths: paths, identities: index.resolve(nodes))
+        let identities = index.resolve(nodes, owners: owners)
+        let groups = ProcessTree.group(nodes, owners: owners, paths: paths, identities: identities)
         var result = Self(system: try PhysicalMemory.read(), apps: groups)
         result.index = index
         result.taskIssue = issue
