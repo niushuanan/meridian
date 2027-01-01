@@ -238,9 +238,29 @@ extension InterfaceChecks {
         command.query = "append detail"
         model.submit()
         while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
-        await command.client?.shutdown()
         try require(command.answer == "started appended" && command.issue.isEmpty, "追加指令中断了命令栏回复")
-        print("PASS Command bar · Escape isolates text and approvals, immediate retry and steering keep the session")
+
+        // Hold the reply at a permission request until the user has begun a follow-up.
+        let page = model.page
+        command.query = "recommend a task"
+        command.ask(page: page, task: "")
+        while command.approvals.isEmpty && command.busy && ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard command.canSteer, let call = command.approvals.first else { throw Problem("未收到追问测试的授权请求") }
+        command.query = "打开内存"
+        command.approve(.once, call: call)
+        while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
+        try require(!command.busy && command.recommendation == "work:previous" && command.query == "打开内存" &&
+                    model.choices.map(\.action) == [.ask], "回答刚结束时回车仍会执行旧推荐")
+        command.query += "看板"
+        model.submit()
+        while command.busy && ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
+        await command.client?.shutdown()
+        try require(model.page == page && command.visible && command.answer == "追问已收到。" &&
+                    command.query == "打开内存看板" && model.choices.first?.action == .task("current"),
+                    "追问被当成导航命令、丢失原会话或遮住了新推荐")
+        print("PASS Command bar · Escape, immediate retry, steering, pending follow-up before recommendations")
     }
 
     func testAccountFlow(_ work: URL) async throws {

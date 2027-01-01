@@ -108,6 +108,16 @@ enum AgentFixture {
             if text.endswith("start steer"):
                 chunk(sid, "started ")
                 continue
+            if role == "command" and text.endswith("recommend a task"):
+                sessions[sid]["recommended"] = True
+                chunk(sid, "查看上次任务。[[work:previous]]")
+                challenge(sid, "run_command", dict(CommandLine="pwd"))
+                continue
+            if role == "command" and text.endswith("打开内存看板"):
+                assert sessions[sid].pop("recommended")
+                chunk(sid, "追问已收到。[[work:current]]")
+                answer(prompts.pop(sid), stopReason="end_turn")
+                continue
             if role == "route" and "本地检索线索" in text:
                 with open("turns","a") as out: print(json.dumps([sid,text],ensure_ascii=False),file=out)
             if role == "polish" and text.startswith("项目线索\n"):

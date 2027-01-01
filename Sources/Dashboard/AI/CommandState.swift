@@ -18,11 +18,13 @@ import MenuPanel
     var query = "" {
         didSet {
             if oldValue != query && !canSteer {
-                resetAnswer()
+                if !hasFollowUp || trimmedQuery.isEmpty { resetAnswer() }
                 index = 0
             }
         }
     }
+    var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private(set) var hasFollowUp = false
     var index = 0
     var busy = false
     var loading = false
@@ -120,6 +122,7 @@ import MenuPanel
     func resetAnswer() {
         request?.cancel()
         answering = nil
+        hasFollowUp = false
         busy = false
         thinking = false
         answer = nil
@@ -130,7 +133,7 @@ import MenuPanel
     }
 
     func steer() {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmedQuery
         guard canSteer, let id = answering, let client, !text.isEmpty else { return }
         query = ""
         issue = ""
@@ -173,7 +176,7 @@ import MenuPanel
     func ask(page: Page, task: String) {
         guard !busy else { return }
         guard let client else { issue = previewIssue; return }
-        let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = trimmedQuery
         guard !question.isEmpty else { return }
         resetAnswer()
         busy = true
@@ -190,7 +193,10 @@ import MenuPanel
             await previous?.value
             defer {
                 if !Task.isCancelled {
-                    if canSteer && query.isEmpty { query = question }
+                    if canSteer {
+                        hasFollowUp = !trimmedQuery.isEmpty
+                        if !hasFollowUp { query = question }
+                    }
                     answering = nil
                     request = nil
                     busy = false

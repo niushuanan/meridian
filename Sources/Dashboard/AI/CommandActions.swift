@@ -23,6 +23,7 @@ extension Workspace {
     }
 
     var choices: [Command] {
+        if commands.hasFollowUp { return [Command(action: .ask, title: "在当前会话中追问")] }
         let pages = visiblePrimaryPages
         let standby = pages.contains(.accounts) ? accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty } : []
         let today = Command(action: .today, title: "打开今日 Token 预测明细")
@@ -73,7 +74,7 @@ extension Workspace {
             items.append(today)
         }
         if pages.contains(.pipeline) { items.append(digest) }
-        let term = commands.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let term = commands.trimmedQuery
         guard !term.isEmpty else { return items }
         let words = term.split(whereSeparator: \.isWhitespace)
         var matches = items.filter { item in
