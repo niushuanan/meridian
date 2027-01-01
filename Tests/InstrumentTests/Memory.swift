@@ -47,6 +47,31 @@ extension Core {
         do { _ = try await ApplicationActions.quit(apps[1]); preconditionFailure() } catch is Problem {}
         equal(try await ApplicationActions.poll { false }, .exited)
         equal(try await ApplicationActions.poll(timeout: .zero) { true }, .waiting)
-        print("PASS Memory · VM counters, parent tree, nested bundle, protected exit, treemap area")
+        try testProcessIdentity()
+        print("PASS Memory · VM counters, parent tree, nested bundle, protected exit, PID reuse and treemap area")
+    }
+
+    private func testProcessIdentity() throws {
+        // Only our short-lived fixture can receive a signal.
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["6"]
+        try child.run()
+        defer { if child.isRunning { child.terminate() } }
+        let pid = child.processIdentifier
+        guard let start = ProcessTree.info(pid)?.startMicros, start > 0 else { throw Problem("无法识别隔离子进程") }
+        let old = MemoryProcess(pid, "sleep", 0, startMicros: start - 1)
+        let current = MemoryProcess(pid, "sleep", 0, startMicros: start)
+        equal(old.id == current.id, false)
+        do {
+            try AuditSignal.send(old, force: true)
+            preconditionFailure("不应向复用的 PID 发送信号")
+        } catch is Problem {}
+        equal(child.isRunning, true)
+        try AuditSignal.send(current, force: false)
+        child.waitUntilExit()
+        equal(child.terminationReason, .uncaughtSignal)
+        equal(child.terminationStatus, SIGTERM)
+        equal(AuditSignal.isCurrent(current), false)
     }
 }

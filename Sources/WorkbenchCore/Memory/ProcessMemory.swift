@@ -18,11 +18,13 @@ package struct MemorySample: Sendable {
 }
 
 package struct MemoryProcess: Identifiable, Sendable {
-    package var id: pid_t { pid }
+    package var id: String { "\(pid):\(startMicros)" }
+    package let startMicros: UInt64
     package let pid: pid_t
     package let name: String
     package let bytes: UInt64
-    package init(_ pid: pid_t, _ name: String, _ bytes: UInt64) {
+    package init(_ pid: pid_t, _ name: String, _ bytes: UInt64, startMicros: UInt64 = 0) {
+        self.startMicros = startMicros
         self.pid = pid
         self.name = name
         self.bytes = bytes
@@ -36,6 +38,7 @@ package struct ApplicationUsage: Identifiable, Sendable {
     package let pid: pid_t
     package let processes: [MemoryProcess]
     package let canQuit: Bool
+    package var mainProcess: MemoryProcess? { processes.first { $0.pid == pid } }
     package var background: Bool { path == "background" }
     package init(name: String, path: String, bundleID: String = "", pid: pid_t = 0,
                  processes: [MemoryProcess], canQuit: Bool = false) {
@@ -54,6 +57,7 @@ enum ProcessTree {
         let pid, parent: pid_t
         let executable: String
         let bytes: UInt64
+        var startMicros: UInt64 = 0
     }
     struct Owner: Sendable {
         let pid: pid_t
@@ -119,7 +123,8 @@ enum ProcessTree {
         var nodes = [pid_t: Node]()
         for pid in pids.prefix(Int(count)) where pid > 0 && pid != getpid() {
             guard let info = info(pid), let path = executable(pid), let usage = ProcessSample(pid) else { continue }
-            nodes[pid] = Node(pid: pid, parent: pid_t(info.pbi_ppid), executable: path, bytes: usage.footprint)
+            nodes[pid] = Node(pid: pid, parent: pid_t(info.pbi_ppid), executable: path, bytes: usage.footprint,
+                              startMicros: info.startMicros)
         }
         return nodes
     }
@@ -139,10 +144,12 @@ enum ProcessTree {
                     if !bundle.hasPrefix("/System/") || owners[bundle]?.regular == true { path = bundle }
                     break
                 }
-                cursor = nodes[current.parent]
+                guard let parent = nodes[current.parent], parent.startMicros <= current.startMicros else { break }
+                cursor = parent
             }
             for pid in chain { bundles[pid] = path }
-            groups[path, default: []].append(MemoryProcess(node.pid, (node.executable as NSString).lastPathComponent, node.bytes))
+            let name = (node.executable as NSString).lastPathComponent
+            groups[path, default: []].append(MemoryProcess(node.pid, name, node.bytes, startMicros: node.startMicros))
         }
         return groups.compactMap { path, processes -> ApplicationUsage? in
             guard processes.contains(where: { $0.bytes > 0 }) else { return nil }
