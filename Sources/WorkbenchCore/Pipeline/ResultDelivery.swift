@@ -10,9 +10,25 @@ struct ResultDelivery: Sendable {
         var timedOut = false
     }
     struct Cohort {
-        let id: String
         let children: [Execution]
         let message: String
+
+        init?(_ db: FactoryConnection, parent: Execution) throws {
+            children = try db.executions("""
+                parent_execution_id=? AND origin='app_owned' AND completion_wake='always' AND completion_delivery='pending'
+                """, [parent.id])
+            guard !children.isEmpty else { return nil }
+            let adapter = db.config.agent(parent.client.rawValue)?.adapter ?? .custom
+            var lines = ["子任务已结束。请汇总后提交结论。需要详情时可调用 meridian_run_status。"]
+            for child in children {
+                let result = try db.result(child.id)
+                let verdict = result?.verdict.rawValue ?? child.status.rawValue
+                // Codex receives references only. Other providers get a short, quoted excerpt.
+                let body = adapter == .codex ? "" : String((result?.report ?? "").prefix(1_000))
+                lines.append("\(child.id) · \(verdict) " + HandoffContext.quote(Evidence.redact(body), for: adapter))
+            }
+            message = lines.joined(separator: "\n")
+        }
     }
 
     // Follow the tree, not just the direct child's last turn. Native agents report their own work.
@@ -81,33 +97,21 @@ struct ResultDelivery: Sendable {
                 WHERE id=? AND parent_execution_id=? AND origin='app_owned'
                   AND completion_wake='settled_only' AND completion_delivery='pending'
                 """, [id, caller]) {
-                _ = try Self.wake(db, parent: db.execution(caller))
+                try Self.wake(db, parent: db.execution(caller))
             }
         }
     }
 
     // Wait until the parent is idle and the last sibling has settled. One write claims all the results.
-    @discardableResult
-    static func wake(_ db: FactoryConnection, parent: Execution, references: Bool = false) throws -> Cohort? {
+    static func wake(_ db: FactoryConnection, parent: Execution) throws {
         guard parent.status == .waitingForChildren, parent.origin == .appOwned,
-              try !outstanding(db, parent.id, activeOnly: true) else { return nil }
-        let children = try db.executions("""
-            parent_execution_id=? AND origin='app_owned' AND completion_wake='always' AND completion_delivery='pending'
-            """, [parent.id])
-        guard let first = children.first else { return nil }
-        var lines = ["子任务已结束。请汇总后提交结论。需要详情时可调用 meridian_run_status。"]
-        let id = try DispatchOutbox.enqueue(db, parent, .wake, key: first.id)
-        for child in children {
-            let result = try db.result(child.id)
-            let body = references ? "" : String((result?.report ?? "").prefix(1_000))
-            lines.append("\(child.id) · \(result?.verdict.rawValue ?? child.status.rawValue) \(body)")
+              try !outstanding(db, parent.id, activeOnly: true), let batch = try Cohort(db, parent: parent) else { return }
+        let id = try DispatchOutbox.enqueue(db, parent, .wake, key: batch.children[0].id, payload: batch.message)
+        for child in batch.children {
             try db.execute("""
                 UPDATE executions SET completion_delivery='claimed',cohort_id=?,updated_at=unixepoch() WHERE id=?
                 """, [id, child.id])
         }
-        let message = lines.joined(separator: "\n")
-        try db.execute("UPDATE dispatches SET payload=? WHERE id=?", [message, id])
-        return Cohort(id: id, children: children, message: message)
     }
 
     static func confirm(_ db: FactoryConnection, _ job: DispatchOutbox.Job) throws {

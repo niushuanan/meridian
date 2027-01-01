@@ -126,7 +126,8 @@ extension Core {
         func delegate(_ key: String, from parent: Execution, wait: Bool = false) throws -> Execution {
             try runner.delegate(from: parent, to: .codex, instruction: "只看金额", key: key, access: .verify, wait: wait)
         }
-        let synchronous = try delegate("sync", from: owner, wait: true)
+        let synchronous = try delegate("native:agent", from: owner, wait: true)
+        equal(synchronous.origin, .appOwned)
         let syncJob = try take()
         equal(syncJob.payload.contains("保留订单"), false)
         _ = try runner.bind(synchronous.id, session: "sync")

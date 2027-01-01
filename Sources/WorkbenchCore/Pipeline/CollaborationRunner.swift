@@ -61,7 +61,8 @@ package struct CollaborationRunner: Sendable {
         guard !key.allSatisfy(\.isWhitespace), !instruction.allSatisfy(\.isWhitespace) else { throw Problem("请填写委派编号和具体任务。") }
         let path = try WorkspaceBinding.destination(parent: parent.workspace, proposed: workspace, access: access, profile: profile)
         return try ledger.orchestrate { db in
-            if let prior = try db.executions("parent_execution_id=? AND request_key=?", [parent.id, key]).first { return prior }
+            if let prior = try db.executions("parent_execution_id=? AND origin='app_owned' AND request_key=?",
+                                             [parent.id, key]).first { return prior }
             let current = try db.execution(parent.id)
             guard current.status == .running, try db.result(parent.id) == nil,
                   CollaborationPolicy.available(in: db.config, profile: profile).contains(where: { $0.client == client })
@@ -126,7 +127,7 @@ package struct CollaborationRunner: Sendable {
                     UPDATE executions SET completion_wake='always'
                     WHERE parent_execution_id=? AND completion_delivery='pending' AND origin='app_owned'
                     """, [run.id])
-                try ResultDelivery.wake(db, parent: db.execution(run.id), references: run.client == .codex)
+                try ResultDelivery.wake(db, parent: db.execution(run.id))
                 return
             }
             guard let result = try db.result(run.id) else {
@@ -151,7 +152,7 @@ package struct CollaborationRunner: Sendable {
         update.deliverable = result.deliverables.joined(separator: "\n")
         try db.record(update)
         guard let plan = try db.plan(parent.id) else {
-            try ResultDelivery.wake(db, parent: parent, references: parent.client == .codex)
+            try ResultDelivery.wake(db, parent: parent)
             return
         }
         try ResultDelivery.acknowledge(db, db.execution(run.id))

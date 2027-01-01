@@ -50,6 +50,25 @@ extension Core {
         equal(try runner.ledger.inspect { db in
             try db.rows("SELECT COUNT(*) FROM dispatches WHERE state!='confirmed'") { $0.number(0) }.first
         } ?? nil, 0)
+        input.id = "batch"
+        let batch = try runner.launch(input, loop: single, brief: "并行核算", key: "batch", access: .confirm)
+        let parallel = CollaborationHost(runner, cli: cli)
+        let processing = Task { try await parallel.run(scope: batch.scope) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !["A", "B"].allSatisfy({ root.appending(path: $0).exists }) && .now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let live = WorkItem(try runner.ledger.history(for: "batch"))
+        equal(live?.parallel.filter { $0.source.client == .codex }.count, 2)
+        try Data().write(to: root.appending(path: "release"))
+        try await processing.value
+        equal(try runner.ledger.history(for: "batch").last?.note, "两份明细均已核对")
+        equal(try runner.ledger.inspect { db in
+            try db.rows("SELECT count(DISTINCT cohort_id),count(*) FROM executions WHERE task_id='batch' AND completion_delivery='delivered'") {
+                [$0.number(0), $0.number(1)]
+            }.first
+        } ?? nil, [1, 2])
+        print("PASS Parallel host · two simultaneous Codex processes, one quoted wake for both results")
         print("PASS Collaboration host · ACP → synchronous Codex child → correction → independent review → same-session revision → clean review, repeated approval IDs")
     }
 }

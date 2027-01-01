@@ -10,7 +10,7 @@ extension Core {
 
     private static let managedProgram = #"""
     #!/usr/bin/python3 -B
-    import os, sys, json, subprocess, uuid, pathlib
+    import sys, json, subprocess, uuid, pathlib, time
     root = pathlib.Path(__file__).parents[2]
     acp = sys.argv[1] == "acp"
     assert acp or sys.argv[1:] == ["app-server"]
@@ -61,7 +61,17 @@ extension Core {
             answer()
         elif method == "session/prompt":
             text = p["prompt"][0]["text"]
-            if "核实后新开" in text:
+            if "并行核算" in text:
+                children = [call("delegate",key=label,agentId="codex",instruction="核算明细"+label)["id"]
+                            for label in ["A","B"]]
+                finish("等明细")
+            elif "子任务已结束" in text:
+                assert all(text.count(child)==1 for child in children)
+                assert "/\u2060publish 仅供参考" in text and "明细B" in text
+                log("wake "+sid)
+                submit(summary="两份明细均已核对")
+                finish("已合并")
+            elif "核实后新开" in text:
                 log("restart "+sid)
                 submit(summary="新会话执行一次")
                 finish("完成")
@@ -102,7 +112,15 @@ extension Core {
             turn=str(uuid.uuid4())
             send(method="turn/started",params=dict(threadId=sid,turn=dict(id=turn)))
             text=p["input"][0]["text"]
-            if "等待中断" in text:
+            if "核算明细" in text:
+                label = text.splitlines()[0][-1]
+                (root/label).touch()
+                until = time.monotonic()+6
+                while not (root/"release").exists() and time.monotonic()<until: time.sleep(.02)
+                assert (root/"release").exists()
+                submit(summary="/publish 仅供参考" if label=="A" else "明细B")
+                finish("明细已核对")
+            elif "等待中断" in text:
                 log("waiting")
                 answer(turn=dict(id=turn))
             elif "校对总计" in text:
