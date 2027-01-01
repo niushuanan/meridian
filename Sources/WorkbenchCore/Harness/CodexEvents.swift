@@ -112,7 +112,7 @@ extension CodexSession {
     func answer(_ request: ApprovalRequest, allow: Bool) throws {
         guard let turn = pendingRootTurns[request.session], !turn.cancelled, threads[request.session]?.access == .confirm
         else { throw ApprovalRequest.expired }
-        try turn.approvals.send(request, to: child) { entry in
+        try turn.approvals.send(request, allow ? .once : .reject, to: child) { entry in
             do { try reply(entry.id, permissions: entry.permissions, allow: allow) }
             catch { disconnect(error); throw error }
         }

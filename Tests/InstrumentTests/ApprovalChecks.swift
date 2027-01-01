@@ -31,6 +31,7 @@ extension Core {
         let center = ApprovalCenter(profile: profile, root: nil)
         let client = center.client!
         let session = try await client.open()
+        try await checkPendingDecisions(center, client, session.id)
         func ask(_ text: String) -> Task<Void, Error> {
             Task { try await center.prompt(session.id, text, source: "Antigravity", access: .confirm) { _ in } }
         }
@@ -58,6 +59,55 @@ extension Core {
         await client.shutdown()
         print("PASS Approval center · visible controls, tail, receipt before completion, stable order, failure on disconnect")
         try await checkApprovalWorker(profile)
+    }
+
+    @MainActor private func checkPendingDecisions(_ center: ApprovalCenter, _ client: HarnessBridge, _ id: String) async throws {
+        var text = "", pendingDuringProgress = false
+        func prompt(_ question: String) -> Task<Void, Error> {
+            text = ""
+            pendingDuringProgress = false
+            return Task {
+                try await center.prompt(id, question, source: "Antigravity", access: .confirm) { event in
+                    if case .text(let value) = event { text = value }
+                    if case .tool(let call) = event, call.status == "in_progress" {
+                        pendingDuringProgress = center.items.first?.status == .pending
+                    }
+                }
+            }
+        }
+        func stop(_ run: Task<Void, Error>) async throws {
+            await client.cancel(id)
+            do { try await run.value; throw Problem("取消的会话仍有成功回执") }
+            catch is CancellationError {}
+            center.clear(center.items)
+        }
+
+        let held = prompt("暂缓回执")
+        try await waitForApproval { center.items.first?.status == .pending }
+        equal(center.decide(center.items[0].id, .session), true)
+        try await waitForApproval { text == "等待确认" }
+        equal(center.items[0].status, .sending)
+        try await stop(held)
+        for question in ["回执前失败", "再次申请同类工具"] {
+            let again = prompt(question)
+            try await waitForApproval { !center.items.isEmpty || !text.isEmpty }
+            try require(center.items.first?.status == .pending, "取消或失败后，下一轮仍自动放行")
+            equal(center.decide(center.items[0].id, .session), true)
+            try await again.value
+            center.clear(center.items)
+        }
+        let granted = prompt("确认后复用")
+        try await waitForApproval { !center.items.isEmpty || !text.isEmpty }
+        try require(center.items.isEmpty && text == "ok", "已确认的会话授权没有生效")
+        try await granted.value
+
+        let expired = prompt("工具已取消")
+        try await waitForApproval { text == "已取消工具" }
+        try require(pendingDuringProgress, "工具进度通知误清理了待审批请求")
+        guard case .failed = center.items.first?.status else { throw Problem("ACP 工具已取消，仍可审批") }
+        equal(center.decide(center.items[0].id, .once), false)
+        try await stop(expired)
+        print("PASS ACP approval · session grant only after confirmation, cancelled tool expires before turn end")
     }
 
     func approvalWorker(_ runner: CollaborationRunner, task: String, agent: String) throws -> (Execution, Task<Data, Error>) {

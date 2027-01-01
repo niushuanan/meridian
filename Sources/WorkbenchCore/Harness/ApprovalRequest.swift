@@ -23,7 +23,7 @@ final class TurnApprovals {
         let item: String
         let options: [[String: Any]]
         let permissions: [String: Any]?
-        var sent = false
+        var decision: Approval?
     }
 
     let message: String
@@ -43,22 +43,25 @@ final class TurnApprovals {
         return request
     }
 
-    func send(_ request: ApprovalRequest, to child: HarnessProcess?, write: (Pending) throws -> Void) throws {
+    func send(_ request: ApprovalRequest, _ decision: Approval, to child: HarnessProcess?, write: (Pending) throws -> Void) throws {
         guard let child, child.pid == request.process, child.task.isRunning,
-              let i = waiting.firstIndex(where: { !$0.sent && $0.request == request }) else {
+              let i = waiting.firstIndex(where: { $0.decision == nil && $0.request == request }) else {
             throw ApprovalRequest.expired
         }
         try write(waiting[i])
-        waiting[i].sent = true
+        waiting[i].decision = decision
     }
 
     // A successful write only enters the pipe. Wait for the provider's resolution, tool progress or normal turn end.
-    func receipts(item: String? = nil, wire: String? = nil) -> [ProviderEvent] {
+    func receipts(item: String? = nil, wire: String? = nil, terminal: Bool = true,
+                  grant: (String) -> Void = { _ in }) -> [ProviderEvent] {
         var events = [ProviderEvent]()
         waiting.removeAll { entry in
-            if let item, !entry.sent || entry.item != item { return false }
+            if let item, entry.item != item { return false }
+            if !terminal && entry.decision == nil { return false }
             if let wire, entry.request.wire != wire { return false }
-            events.append(.receipt(entry.request.id, entry.sent))
+            if entry.decision == .session { grant(entry.request.call.name) }
+            events.append(.receipt(entry.request.id, entry.decision != nil))
             return true
         }
         return events

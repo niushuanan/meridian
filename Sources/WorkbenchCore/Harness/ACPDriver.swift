@@ -56,7 +56,7 @@ actor ACPDriver {
         guard let turn = turns[id], !turn.cancelled else { return }
         turn.cancellation = cause
         do {
-            for entry in turn.approvals.waiting where !entry.sent {
+            for entry in turn.approvals.waiting where entry.decision == nil {
                 try reply(entry.id, options: entry.options, allow: false)
             }
             try child?.send(["method": "session/cancel", "params": ["sessionId": id]])
@@ -126,7 +126,7 @@ actor ACPDriver {
         let reason = try response.get()
         if reason == "cancelled" { throw CancellationError() }
         guard reason == "end_turn" else { throw Problem("\(provider.name) 提前停止，已保留本轮内容。") }
-        for receipt in turn.approvals.receipts() { await receive(receipt) }
+        await confirm(id, turn)
         // A rejected permission can end the turn with no assistant message.
         if sessionAccess == .confirm && turn.text.isEmpty && !turn.declined.isEmpty {
             turn.text = turn.declined
@@ -169,7 +169,7 @@ actor ACPDriver {
                 if case .tool(let call) = event {
                     if let policy = policies[id], policy.access == .routerOnly, policy.decide(call) == .allow { turn.checking = true }
                     if call.finished || update.text("status") == "in_progress" {
-                        for receipt in turn.approvals.receipts(item: call.id) { await turn.receive(receipt) }
+                        await confirm(id, turn, call: call)
                     }
                 }
                 await turn.receive(event)
@@ -177,15 +177,21 @@ actor ACPDriver {
         }
     }
 
+    private func confirm(_ id: String, _ turn: HarnessTurn, call: HarnessCall? = nil) async {
+        let events = turn.approvals.receipts(item: call?.id, terminal: call?.finished ?? true) { name in
+            if call?.finished != true || call?.status == "completed" { policies[id]?.grants.append(name) }
+        }
+        for event in events { await turn.receive(event) }
+    }
+
     func answer(_ request: ApprovalRequest, _ decision: Approval) throws {
         let id = request.session
         guard let turn = turns[id], !turn.cancelled, sessions[id] != nil else { throw ApprovalRequest.expired }
-        try turn.approvals.send(request, to: child) { entry in
+        try turn.approvals.send(request, decision, to: child) { entry in
             do { try reply(entry.id, options: entry.options, allow: decision == .session || decision == .once) }
             catch let error as Problem { throw error }
             catch { disconnect(error); throw error }
         }
-        if decision == .session { policies[id]?.grants.append(request.call.name) }
         if decision == .reject { turn.declined = "已拒绝这次操作。" }
         if decision == .copy { turn.declined = "已复制内容，未执行这次操作。" }
     }

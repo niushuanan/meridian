@@ -108,6 +108,13 @@ enum AgentFixture {
             if text.endswith("start steer"):
                 chunk(sid, "started ")
                 continue
+            if text.endswith("工具已取消"):
+                challenge(sid, "run_command", dict(CommandLine="echo stopped"))
+                for status in ("in_progress","cancelled"):
+                    update(sid, "tool_call_update", toolCallId="op-"+sid, status=status)
+                chunk(sid, "已取消工具")
+                continue
+            if text in ("暂缓回执", "回执前失败"): sessions[sid]["grant"] = text
             if text.endswith("连续审批"):
                 for slot,cmd in enumerate(["git push origin feat/t3-approval\u200b-"+"remote/"*12+"preview --force-with-lease --delete",
                                            "bun run test --suite core"]):
@@ -246,6 +253,15 @@ enum AgentFixture {
                 continue
             sid = i[4:]
             if sessions[sid].get("exit"): sys.exit(1)
+            grant = sessions[sid].pop("grant", None)
+            if grant:
+                assert req["result"]["outcome"]["optionId"] == "yes-"+sid
+                if grant == "暂缓回执":
+                    chunk(sid, "等待确认")
+                else:
+                    update(sid, "tool_call_update", toolCallId="op-"+sid, status="failed")
+                    answer(prompts.pop(sid), stopReason="end_turn")
+                continue
             if sid == stopped:
                 assert req["result"]["outcome"] == {"outcome":"selected","optionId":"no-"+sid}
                 if sessions[sid].get("denied"):
