@@ -150,6 +150,7 @@ extension InterfaceChecks {
         let full = object(try await boardReply(bridge, conversation: productionID))!
         try require(try queueEmpty() && full.text("id") == pending.requestID.uuidString.lowercased(), "Duplicate request")
         try await Capture.click(window, "board-check-receipt")
+        try await waitForControl(window, "board-carousel-start") { !state.sending }
         let approved = try ledger.pin(id: "storage")!
         try require(try queueEmpty() && full.text("prompt").contains(approved.prodAction) && approved.conversationID == productionID &&
                     approved.linkedTaskID == pending.taskID && state.pendingDispatches.isEmpty && state.current?.id == "polling",
