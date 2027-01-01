@@ -290,7 +290,7 @@ import SwiftUI
         print("PASS Views · filtered ledger, forecast, exchange rate, quota windows, history, memory")
 
         var data = Scenes.panel(Scenes.make())
-        data.tasks = Array(data.tasks.prefix(2))
+        data.tasks = ["work-0", "work-1"].compactMap { id in data.tasks.first { $0.taskID == id } }
         let panel = StatusPanel(data)
         let window = MenuWindow(panel)
         defer { window.close() }
