@@ -31,7 +31,8 @@ master=Packaging/Assets/app-icon-squircle.png
 iconCache=.build/packaging/icon-cache
 build_icon_cache() {
     if [[ -f "$iconCache/AppIcon.icns" && -f "$iconCache/appicon-preview.png" && \
-          "$iconCache/AppIcon.icns" -nt "$master" && "$iconCache/AppIcon.icns" -nt Packaging/Icon.swift ]]; then
+          "$iconCache/AppIcon.icns" -nt "$master" && "$iconCache/AppIcon.icns" -nt Packaging/Icon.swift && \
+          "$iconCache/AppIcon.icns" -nt Packaging/build.zsh ]]; then
         return 0
     fi
     local work="$stage/icon-work" icons="$stage/icon-work/AppIcon.iconset"
@@ -58,8 +59,9 @@ build_icon_cache() {
     iconutil -c icns "$icons" -o "$work/AppIcon.icns"
     pids=()
     for side in 128 256 512 1024; do
-        image="$icons/icon_${side}x${side}.png"; quality=99
-        if (( side == 1024 )); then image="$master"; quality=45; fi
+        image="$icons/icon_${side}x${side}.png"; quality=45
+        if (( side == 128 )); then quality=99; fi
+        if (( side == 1024 )); then image="$master"; quality=35; fi
         sips -s format jp2 -s formatOptions "$quality" "$image" --out "$work/$side.jp2" > /dev/null &
         pids+=($!)
     done
