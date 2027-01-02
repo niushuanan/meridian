@@ -105,7 +105,7 @@ package enum ConfigPatch {
         }
         try check(config.version == 1, "配置版本不受支持。")
         try unique(config.sidebar, "侧栏")
-        let allowed = WorkbenchConfig().sidebar
+        let allowed = Page.primaryCases.map(\.configID)
         try check(config.sidebar.allSatisfy(allowed.contains) &&
                   (config.sidebar.contains(config.home) || config.home == "settings"),
                   "首页必须在可见的侧栏页面中。")

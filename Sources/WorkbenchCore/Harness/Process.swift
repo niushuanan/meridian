@@ -37,9 +37,22 @@ struct HarnessInstallation: Sendable {
         return ["MERIDIAN_CONTEXT": "collaboration", "MERIDIAN_EXECUTION": scope]
     }
 
-    func server(router: Bool) -> [String: Any] {
-        ["name": "meridian", "command": cli.path, "args": router ? ["mcp", "--router"] : ["mcp"],
-         "env": toolEnvironment.map { ["name": $0.key, "value": $0.value] }]
+    func server(profile: MCPProfile) -> [String: Any] {
+        let args: [String]
+        let env: [String: String]
+        switch profile {
+        case .router:
+            args = ["mcp", "--router"]
+            env = toolEnvironment
+        case .coordinator:
+            args = ["mcp", "--coordinator"]
+            env = ["MERIDIAN_CONTEXT": "coordinator"]
+        case .interactive, .none:
+            args = ["mcp"]
+            env = toolEnvironment
+        }
+        return ["name": "meridian", "command": cli.path, "args": args,
+                "env": env.map { ["name": $0.key, "value": $0.value] }]
     }
 }
 
