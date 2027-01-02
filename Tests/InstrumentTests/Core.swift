@@ -99,6 +99,8 @@ import Foundation
                 try await suite.testRoutingDecisions()
                 try await suite.testRouter()
                 try await suite.testAgentControl()
+                try suite.testCoordinatorLedger()
+                try await suite.testCoordinatorBrain()
             }
             try await group.waitForAll()
         }

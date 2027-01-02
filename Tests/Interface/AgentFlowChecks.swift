@@ -8,14 +8,13 @@ extension InterfaceChecks {
         let model = Workspace(profile: nil, root: work.appending(path: "router-sample"), now: Scenes.now)
         model.config.save { $0 = Scenes.legacyConfig }
         model.agent.configure(model.config.value)
+        model.coordinator.configure(model.config.value)
         model.navigate(.agent)
         let agent = model.agent
+        let coordinator = model.coordinator
         let controller = DashboardWindow(model, size: Capture.wide)
         let window = controller.window
-        defer { agent.stop(); window.close() }
-        agent.stage = .composing
-        agent.pose = .readyToConfirm
-        agent.poster = 0.4
+        defer { agent.stop(); coordinator.stop(); window.close() }
         let prompt = "把门店排班导出改成按周分组，补齐缺省空态并走完测试站验收。"
         let candidates = [
             RouterCandidate(client: .antigravity, folderPath: "/Preview/acme-web", conversationId: "schedule",
@@ -24,26 +23,21 @@ extension InterfaceChecks {
             RouterCandidate(client: .codex, folderPath: "/Preview/acme-web", conversationId: "export",
                             lastUserQuestion: "继续核对门店编号导出时的前导零", topic: "门店编号导出核对")
         ]
-        agent.candidates = candidates
-        agent.prompt = prompt
-        agent.selectedPresetID = agent.presets.first?.id
+        coordinator.draft = prompt
+        coordinator.selectedPresetID = coordinator.presets.first?.id
         controller.show(activate: false)
         Capture.isolatePointer(in: window)
         guard let root = window.contentView?.superview else { throw Problem("预设验收窗口未加载") }
         try await Capture.settle(window)
-        let route = Capture.frame(window, "agent-route")
         let editor = Capture.frame(window, "agent-editor")
         try await Capture.click(window, "agent-preset")
         try Capture.save(root, work, "agent-presets-wide")
-        try require(agent.presetMenuOpen, "未打开预设菜单")
-        try require(agent.availablePresets.count == 3, "未显示三个种子预设")
+        try require(SelectSurface.current(in: window) != nil, "未打开纯白预设菜单")
+        try require(coordinator.presets.count == 3, "未显示三个种子预设")
         try require(Capture.frame(window, "agent-preset-edit") != nil, "编辑预设入口不可见")
-        let openRoute = Capture.frame(window, "agent-route")
-        let openEditor = Capture.frame(window, "agent-editor")
-        try require(route != nil && openRoute == route && editor != nil && openEditor == editor,
-                    "预设菜单挤动了输入区 \(String(describing: route)) \(String(describing: openRoute)) \(String(describing: editor)) \(String(describing: openEditor))")
+        try require(editor != nil && Capture.frame(window, "agent-editor") == editor, "预设菜单挤动了主对话输入区")
         try await Capture.click(window, x: 310, y: 170)
-        try require(!agent.presetMenuOpen, "点击空白处未关闭预设")
+        try require(SelectSurface.current(in: window) == nil, "点击空白处未关闭预设")
         window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
         try await Capture.click(window, "agent-preset")
@@ -52,28 +46,18 @@ extension InterfaceChecks {
               let first = Capture.frame(window, "agent-preset-standard-dev") else {
             throw Problem("小窗里未同时显示全部预设")
         }
-        try require(small.width == 350 && small.minY > Theme.headerHeight && small.maxY < window.frame.height &&
-                    small.contains(first) && small.contains(last), "小窗的短草稿遮住了预设选项")
+        try require(small.width == 316 && small.minY > Theme.headerHeight && small.maxY < window.frame.height &&
+                    small.contains(first) && small.contains(last), "小窗预设选项越界或宽度不符 \(small)")
         try Capture.save(root, work, "agent-presets-compact")
-        try await Capture.click(window, "agent-preset")
-        window.setContentSize(Capture.wide)
-        try await Capture.settle(window)
-        try await Capture.click(window, "agent-route")
-        try Capture.save(root, work, "agent-topics-wide")
-        try await Capture.click(window, "agent-candidate-1")
-        try require(agent.target?.isNew == true && agent.activePreset?.id == "standard-dev" &&
-                    agent.availablePresets.count == 3, "切换文件夹后通用预设失效")
-        try await Capture.click(window, ["agent-preset", "agent-preset-turbo-direct"])
-        try require(agent.activePreset?.codexPersistent == true && !agent.presetMenuOpen, "未选中狂暴开发")
-        try Capture.save(root, work, "agent-new-topic-wide")
-        window.setContentSize(DashboardWindow.compact)
-        agent.prompt = String(repeating: agent.prompt + "\n", count: 10)
+        try await Capture.click(window, "agent-preset-turbo-direct")
+        try require(coordinator.activePreset?.codexPersistent == true && SelectSurface.current(in: window) == nil, "未选中狂暴开发")
+        coordinator.draft = String(repeating: prompt + "\n", count: 10)
         try await Capture.settle(window)
         try await Capture.click(window, "agent-preset")
         guard let menu = Capture.frame(window, "agent-preset-list") else { throw Problem("未显示预设菜单") }
         try require(menu.minY > Theme.headerHeight && menu.maxY < window.frame.height, "小窗预设菜单超出画面")
         try await Capture.click(window, "agent-preset-none")
-        try require(agent.activePreset == nil && agent.presetPinned && !agent.presetMenuOpen, "不能明确取消后缀")
+        try require(coordinator.activePreset == nil && SelectSurface.current(in: window) == nil, "不能明确取消后缀")
         agent.reset()
         agent.floating = true
         Scenes.composed(agent)

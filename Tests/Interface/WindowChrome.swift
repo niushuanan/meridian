@@ -43,7 +43,8 @@ extension InterfaceChecks {
             try await Capture.settle(window)
             try require(window.frame.size == size && window.minSize == DashboardWindow.compact,
                         "Toolbar changed window size \(window.frame.size) or minimum \(window.minSize)")
-            for page in model.visiblePrimaryPages {
+            try require(Capture.frame(window, "page-\(Page.pipeline.rawValue)") == nil, "Delivery Board must not appear in top-left sidebar")
+            for page in model.sidebarPages {
                 try await Capture.click(window, "page-\(page.rawValue)")
                 try require(model.page == page && !model.sidebarCollapsed, "Sidebar missed \(page)")
                 try checkHeader(window, collapsed: false)
@@ -68,14 +69,16 @@ extension InterfaceChecks {
                     try Screens.accountMarks(Capture.raster(root), "02-codex-accounts")
                 }
                 if page == .board { try await shot("02a-board-expanded") }
-                if page == .pipeline { try await shot("02-pipeline-expanded") }
             }
             try await Capture.click(window, "sidebar-settings")
             try require(model.page == .settings && !model.sidebarCollapsed, "Footer settings control missed settings")
-            try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+            try await Capture.click(window, "page-\(Page.agent.rawValue)")
             try await shortcut(",", 43)
             try require(model.page == .settings, "⌘, did not open settings")
-            try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+            try await Capture.click(window, ["page-\(Page.agent.rawValue)", "dock-open-full"])
+            try require(model.page == .pipeline, "Dock full-board button did not open pipeline")
+            try checkHeader(window, collapsed: false)
+            try await shot("02-pipeline-expanded")
             try await clickTop("sidebar-toggle")
             try require(model.sidebarCollapsed && Capture.frame(window, "sidebar-name") == nil,
                         "Click did not collapse the sidebar")
@@ -91,8 +94,9 @@ extension InterfaceChecks {
                 Capture.frame(window, "attention-queue") == nil
             }
             try await shot("03-overview-collapsed")
-            let pages = model.visiblePrimaryPages + [.settings]
-            for next in [Page.memory, .accounts, .token, .pipeline, .settings] {
+            for next in [Page.memory, .accounts, .token, .agent, .settings] {
+                let primary = model.page == .pipeline ? model.sidebarPages + [.pipeline] : model.sidebarPages
+                let pages = primary + [.settings]
                 guard let index = pages.firstIndex(of: next) else { throw Problem("Missing page in the switcher") }
                 let title = try headerFrame(window, "page-switcher")
                 try await clickTop("page-switcher")
@@ -109,9 +113,12 @@ extension InterfaceChecks {
                 if next != .settings { try checkHeader(window, collapsed: true) }
                 if next == .memory { try await shot("04-memory-collapsed") }
             }
-            guard let pipeline = model.visiblePrimaryPages.firstIndex(of: .pipeline) else { throw Problem("Pipeline is hidden") }
-            try await shortcut(String(pipeline + 1), 18)
-            try require(model.page == .pipeline, "A business shortcut could not leave settings")
+            guard let agentIndex = model.sidebarPages.firstIndex(of: .agent) else { throw Problem("Agent is hidden") }
+            try await shortcut(String(agentIndex + 1), 18)
+            try require(model.page == .agent, "A business shortcut could not leave settings")
+            model.navigate(.pipeline)
+            model.delivery.tab = .factory
+            try await Capture.settle(window)
             try await clickTop("搜索或提问")
             try require(model.commands.visible, "Search did not open the command bar")
             try await waitForControl(window, "搜索或提问") { window.firstResponder is NSTextView }
@@ -134,7 +141,7 @@ extension InterfaceChecks {
             try await clickTop("sidebar-toggle")
             try require(!model.sidebarCollapsed && model.delivery.tab == .factory, "Handle did not restore the overview")
             try checkHeader(window, collapsed: false)
-            print("PASS Chrome · \(size) · 44pt / 22pt · \(pages.count) pages, search, switcher, both toggle paths, full timeline")
+            print("PASS Chrome · \(size) · 44pt / 22pt · \(model.sidebarPages.count + 1) pages, search, switcher, both toggle paths, full timeline")
         }
 
         // Keep the decision card and today's completed row in view together at 960×640.

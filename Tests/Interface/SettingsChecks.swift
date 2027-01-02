@@ -60,7 +60,7 @@ import AppKit
             for child in view.subviews { try checkScrollers(child) }
         }
 
-        try require(model.page == .pipeline && !model.tourActive, "默认打开或导览开关异常")
+        try require(model.page == .agent && !model.tourActive, "默认打开或导览开关异常")
         try await click("sidebar-settings")
         try require(model.page == .settings, "左下角设置未打开")
         try checkScrollers(root)
@@ -146,7 +146,6 @@ import AppKit
         try await click("stage-delete-" + workflow.stages[3].id)
         try require(config.value.workflow.stages.count == 4, "新增环节无法移除")
         model.navigate(.agent)
-        Scenes.composed(model.agent)
         try await Capture.settle(window)
         try await click("agent-preset")
         try await click("agent-preset-edit")
@@ -236,6 +235,7 @@ import AppKit
         try await click("settings-visible-agent")
         try require(try store.load().home == "settings", "侧栏操作覆盖了设置首页")
         try require(!model.visiblePrimaryPages.contains(.agent) && Capture.frame(window, "page-5") == nil, "模块未隐藏")
+        try await Capture.settle(window)
         let order = try frame("settings-order-token")
         try await Capture.click(window, x: order.maxX - 13, y: order.midY)
         try require(model.visiblePrimaryPages.first == .accounts, "侧栏顺序没有更新")
