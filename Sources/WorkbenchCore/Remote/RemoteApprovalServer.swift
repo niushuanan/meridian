@@ -194,7 +194,7 @@ import Security
             do {
                 let tasks = try await Task.detached { [ledger = center.ledger] in try ledger?.active() ?? [] }.value
                 guard devices.contains(where: { $0.id == id }) else { client.reply(401); return }
-                let work = tasks.map { ["project": $0.project, "title": Evidence.redact($0.title), "state": $0.state.label] }
+                let work = tasks.map { ["project": $0.project, "title": Evidence.redact($0.title), "state": $0.state.label, "client": $0.client.name] }
                 // Only live requests carry commands. An open phone can settle its existing cards by ID.
                 var approvals = [[String: Any]](), receipts = [String: String]()
                 for item in center.items {
