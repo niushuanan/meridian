@@ -21,12 +21,14 @@ import WorkbenchCore
 
     private func launch() async throws {
         let args = CommandLine.arguments
+        #if !RELEASE_BUNDLE
         if let i = args.firstIndex(of: "--capture-qa") {
             try require(args.indices.contains(i + 1), "请指定截图目录")
             Self.prepareSample()
             try await Capture.run(URL(fileURLWithPath: args[i + 1], isDirectory: true))
             exit(0)
         }
+        #endif
         if let i = args.firstIndex(of: "--panel") {
             try require(args.indices.contains(i + 1), "缺少面板操作")
             guard !args.contains("--sample") else { exit(2) }

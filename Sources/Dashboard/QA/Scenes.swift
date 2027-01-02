@@ -1,6 +1,8 @@
 import Foundation
 import Instrument
+#if !RELEASE_BUNDLE
 import MenuPanel
+#endif
 import WorkbenchCore
 
 @MainActor enum Scenes {
@@ -231,6 +233,7 @@ import WorkbenchCore
         return list
     }
 
+    #if !RELEASE_BUNDLE
     static func answer(_ model: Workspace) {
         model.showCommands()
         let state = model.commands
@@ -276,4 +279,5 @@ import WorkbenchCore
         panel.tasks = model.delivery.data.tasks.filter { $0.state != .done }.map(\.latest)
         return panel
     }
+    #endif
 }

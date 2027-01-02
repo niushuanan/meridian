@@ -4,7 +4,7 @@ import Foundation
 package struct BrandColor {
     package let rgb: UInt32, alpha: CGFloat, location: CGFloat
     let p3: Bool
-    init(_ rgb: UInt32, at location: CGFloat = 0, alpha: CGFloat = 1, p3: Bool = false) {
+    package init(_ rgb: UInt32, at location: CGFloat = 0, alpha: CGFloat = 1, p3: Bool = false) {
         self.rgb = rgb
         self.location = location
         self.alpha = alpha
@@ -26,7 +26,7 @@ package struct BrandLayer {
     package let paint: Paint
     package let evenOdd: Bool, blur: CGFloat
 
-    init(_ path: CGPath, _ paint: Paint, evenOdd: Bool = false, blur: CGFloat = 0) {
+    package init(_ path: CGPath, _ paint: Paint, evenOdd: Bool = false, blur: CGFloat = 0) {
         self.path = path
         self.paint = paint
         self.evenOdd = evenOdd
@@ -36,7 +36,7 @@ package struct BrandLayer {
 
 package struct BrandArtwork {
     package let size: CGSize, mask: CGPath?, layers: [BrandLayer]
-    init(width: CGFloat = 24, height: CGFloat = 24, mask: CGPath? = nil, layers: [BrandLayer]) {
+    package init(width: CGFloat = 24, height: CGFloat = 24, mask: CGPath? = nil, layers: [BrandLayer]) {
         size = CGSize(width: width, height: height)
         self.mask = mask
         self.layers = layers

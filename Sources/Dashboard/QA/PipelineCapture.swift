@@ -1,3 +1,4 @@
+#if !RELEASE_BUNDLE
 import SwiftUI
 import Instrument
 import WorkbenchCore
@@ -249,3 +250,4 @@ extension Capture {
         try await shot("v8-summary-compact")
     }
 }
+#endif

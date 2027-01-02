@@ -81,6 +81,7 @@ extension Scenes {
         return FactorySnapshot(histories, rules: legacyConfig.projects)
     }
 
+    #if !RELEASE_BUNDLE
     // Record the real controls before adding any attachments to the sample tasks.
     static func demoMedia(_ state: DeliveryState, window: NSWindow, folder: URL) async throws -> [WorkMedia] {
         let gif = folder.appending(path: "验收过程.gif")
@@ -108,6 +109,7 @@ extension Scenes {
         return [WorkMedia(path: gif.path, caption: "从时间线切到看板，展开任务详情")] +
             pictures.map { WorkMedia(path: $0.path) }
     }
+    #endif
 
     static func factory(withHolds: Bool = false, media: [WorkMedia] = []) -> FactorySnapshot {
         func label(_ stage: WorkStage) -> String { WorkflowConfig.v8.definition(stage)!.name }

@@ -1,3 +1,4 @@
+#if !RELEASE_BUNDLE
 import SwiftUI
 import MenuPanel
 import Instrument
@@ -343,3 +344,6 @@ import WorkbenchCore
         return rep
     }
 }
+#else
+@MainActor enum Capture {}
+#endif

@@ -1,3 +1,4 @@
+import Instrument
 import MenuPanel
 import SwiftUI
 

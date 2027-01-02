@@ -13,7 +13,7 @@ sizeFlags=(-Xlinker -mllvm -Xlinker -enable-merge-functions -Xlinker -mllvm -Xli
 build=(swift build -j "$jobs" --scratch-path .build/packaging -c release --experimental-lto-mode full
        -Xswiftc -num-threads -Xswiftc "$jobs"
        -Xswiftc -module-cache-path -Xswiftc "$modCache"
-       -Xswiftc -Osize -Xswiftc -gnone
+       -Xswiftc -Osize -Xswiftc -gnone -Xswiftc -D -Xswiftc RELEASE_BUNDLE
        -Xswiftc -Xfrontend -Xswiftc -sil-inline-caller-benefit-reduction-factor -Xswiftc -Xfrontend -Xswiftc 4
        -Xswiftc -Xfrontend -Xswiftc -internalize-at-link)
 mkdir -p dist .build/packaging/icon-cache

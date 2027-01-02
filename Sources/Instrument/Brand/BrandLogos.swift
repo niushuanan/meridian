@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import Instrument
 
 package extension WorkClient {
     var brand: BrandLogos {

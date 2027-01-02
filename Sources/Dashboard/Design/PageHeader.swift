@@ -52,10 +52,12 @@ struct PageHeader<Controls: View>: View {
             let leading = collapsed ? SidebarHeader.compactWidth : 0
             // The toolbar shares space with search, while the body gets the full canvas.
             let compact = bounds.size.width - leading < 910
-            let inset: CGFloat = (page == .pipeline || page == .board) ? (compact ? 12 : 20) : 24
+            let inset: CGFloat = (page == .pipeline || page == .board || page == .agent) ? (compact ? 12 : 20) : 24
             HStack(spacing: compact ? 8 : 12) {
                 if collapsed {
-                    let pages = (model.visiblePrimaryPages + [.settings]).map {
+                    let primary = page == .pipeline && !model.sidebarPages.contains(.pipeline)
+                        ? model.sidebarPages + [.pipeline] : model.sidebarPages
+                    let pages = (primary + [.settings]).map {
                         SelectOption($0, model.title(for: $0), detail: model.badge(for: $0))
                     }
                     SelectMenu(value: page, options: pages, pageTitle: true) { model.navigate($0) }
@@ -72,11 +74,16 @@ struct PageHeader<Controls: View>: View {
                 }
                 controls(compact)
             }
-            .frame(maxWidth: collapsed || page == .pipeline || page == .board ? .infinity : Theme.maxPageWidth)
+            .frame(maxWidth: collapsed || page == .pipeline || page == .board || page == .agent ? .infinity : Theme.maxPageWidth)
             .padding(.leading, collapsed ? leading + 4 : inset).padding(.trailing, inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: Theme.headerHeight)
-        .background { WindowHandle() }.ruled().scrollTargetFrame("page-header")
+        .background {
+            ZStack {
+                Theme.canvas.allowsHitTesting(false)
+                WindowHandle()
+            }
+        }.ruled().scrollTargetFrame("page-header")
     }
 }
