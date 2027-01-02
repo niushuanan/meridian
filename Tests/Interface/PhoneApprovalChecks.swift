@@ -24,6 +24,10 @@ extension InterfaceChecks {
         let mobileLog = try CodexControlFixture.seedThread(
             in: profile, id: mobileThread, cwd: profile.path, title: "手机端联调", running: true, asyncQuestion: "选择方案？"
         )
+        let mdRow = ####"{"type":"event_msg","payload":{"type":"agent_message","message":"### 联调结果\n已更新服务配置并校验通过：\n```sh\n$ meridian agent status --client codex\n[OK] Service reloaded\n```\n需要继续执行回归测试吗？"}}"#### + "\n"
+        if let fh = try? FileHandle(forWritingTo: mobileLog) {
+            try fh.seekToEnd(); try fh.write(contentsOf: Data(mdRow.utf8)); try fh.close()
+        }
         let stubDesktop = StubCodexDesktop()
         stubDesktop.onSteer = { _, _ in try? CodexControlFixture.appendUserMessage(to: mobileLog, text: "手机远程引导") }
         server.codexDesktop = stubDesktop
