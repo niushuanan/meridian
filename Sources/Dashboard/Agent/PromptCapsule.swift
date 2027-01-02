@@ -9,7 +9,7 @@ struct PromptCapsule: View {
 
     var body: some View {
         PromptBody(state: state) {
-            if !state.attachments.isEmpty { AttachmentStrip(state: state) }
+            if !state.attachments.isEmpty || state.windowCapture != nil { AttachmentStrip(state: state) }
             if state.awaitingText {
                 CapsuleProgress(state: state, recording: true)
             } else {

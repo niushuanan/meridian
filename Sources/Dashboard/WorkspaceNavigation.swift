@@ -82,7 +82,8 @@ extension Workspace {
     }
 
     private var hasModal: Bool {
-        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil || board.production != nil || board.preview != nil
+        accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil ||
+            board.production != nil || board.preview != nil || (!agent.floating && agent.previewAttachment != nil)
     }
 
     func showCommands() {
@@ -110,7 +111,7 @@ extension Workspace {
         case .routerSync: agent.routing.update()
         case .snapShot:
             guard !tourActive else { return }
-            agent.captureWindow(message.window, onPage: agentPageVisible)
+            agent.captureWindow(message.window, onPage: agentPageVisible && NSApp.isActive)
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
             // Let the user finish an existing recording, but never start one behind the guide.
             guard !tourActive || agent.stage == .listening else { return }
@@ -179,6 +180,12 @@ extension Workspace {
                 return true
             }
             if !event.modifierFlags.contains(.command) { return false }
+        }
+        if page == .agent, !agent.floating, agent.previewAttachment != nil {
+            if event.keyCode == 53 || event.keyCode == 49 { agent.closeAttachmentPreview(); return true }
+            if event.keyCode == 123 { agent.stepAttachmentPreview(-1); return true }
+            if event.keyCode == 124 { agent.stepAttachmentPreview(1); return true }
+            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
         }
         if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented,
            !commands.visible, agent.shortcut(event) { return true }

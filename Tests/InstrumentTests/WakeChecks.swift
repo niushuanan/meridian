@@ -43,6 +43,12 @@ extension Core {
         equal(key.handle(.keyDown, code: 9, flags: [right, .maskCommand]), nil)
         equal(key.poll(flags: [], activity: (3, 3)), .voiceStop)
 
+        equal(key.handle(.flagsChanged, code: 60, flags: right, timestamp: 110), .voicePrepare)
+        key.disarm()
+        equal(key.handle(.flagsChanged, code: 60, flags: [], timestamp: 111), nil)
+        equal(key.handle(.flagsChanged, code: 60, flags: right, timestamp: 112), .voicePrepare)
+        equal(key.handle(.flagsChanged, code: 60, flags: [], timestamp: 113), .voiceToggle)
+
         key.binding = WakeKey(code: 49, flags: CGEventFlags.maskAlternate.rawValue, label: "⌥ Space")
         equal(key.poll(flags: .maskAlternate, activity: (4, 3)), nil)
         equal(key.handle(.keyDown, code: 49, flags: .maskAlternate), .voicePrepare)

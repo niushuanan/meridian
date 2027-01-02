@@ -153,6 +153,11 @@ package struct WakeGesture {
         return .voiceStart
     }
 
+    package mutating func disarm() {
+        pressed = false
+        waitingForRelease = true
+    }
+
     package mutating func interrupt() -> Message.Action? {
         pressed = false
         defer { holding = false }

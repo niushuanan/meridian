@@ -123,6 +123,10 @@ import Instrument
         guard !recording, event.timestamp > gesture.syncedAt else { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyDown && gesture.binding.matchesCapture(captureKey, code: code, flags: event.flags, held: gesture.holding) {
+            if !gesture.holding {
+                hold?.cancel()
+                gesture.disarm()
+            }
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { link?.captureWindow() }
             return true
         }

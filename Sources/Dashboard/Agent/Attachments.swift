@@ -96,46 +96,81 @@ struct AttachmentStrip: View {
     let state: AgentState
 
     var body: some View {
+        let tall = state.windowCapture != nil || state.attachments.contains(where: \.isImage)
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(state.attachments) { file in
-                    AttachmentChip(file: file) { state.attachments.removeAll { $0.id == file.id } }
+                ForEach(Array(state.attachments.enumerated()), id: \.element.id) { index, file in
+                    AttachmentChip(file: file, index: index,
+                                   open: file.isImage ? { state.openAttachmentPreview(file) } : nil,
+                                   remove: { state.removeAttachment(file.id) })
+                }
+                if state.windowCapture != nil {
+                    HStack(spacing: 5) {
+                        Image(systemName: "camera").ui(12, .medium, HudPalette.muted)
+                        Text("截图中").ui(11, .medium, HudPalette.muted)
+                    }
+                    .frame(width: 76, height: 48)
+                    .insetWell(radius: 10, color: HudPalette.hover)
+                    .accessibilityLabel("正在截取窗口")
                 }
             }
         }
-        .frame(height: state.attachments.contains(where: \.isImage) ? 48 : 32)
+        .frame(height: tall ? 48 : 32)
         .allowsHitTesting(!state.locked)
     }
 }
 
 private struct AttachmentChip: View {
     let file: RouterAttachment
+    let index: Int
+    let open: (() -> Void)?
     let remove: () -> Void
     @State private var hovered = false
     @State private var thumbnail: CGImage?
 
+    private var imageWidth: CGFloat {
+        guard let thumbnail, thumbnail.height > 0 else { return 64 }
+        let ratio = CGFloat(thumbnail.width) / CGFloat(thumbnail.height)
+        return min(86, max(48, (48 * ratio).rounded()))
+    }
+
     var body: some View {
         Group {
             if file.isImage {
+                let width = imageWidth
                 ZStack(alignment: .topTrailing) {
-                    if let thumbnail {
-                        Image(decorative: thumbnail, scale: 2).resizable().scaledToFill().frame(width: 48, height: 48)
-                    } else {
-                        Image(systemName: "photo").foregroundStyle(HudPalette.muted).frame(width: 48, height: 48)
+                    Button { open?() } label: {
+                        ZStack {
+                            if let thumbnail {
+                                Image(decorative: thumbnail, scale: 2).resizable().interpolation(.high)
+                                    .scaledToFill().frame(width: width, height: 48)
+                            } else {
+                                Image(systemName: "photo").foregroundStyle(HudPalette.muted)
+                                    .frame(width: width, height: 48)
+                            }
+                            if hovered {
+                                Color.black.opacity(0.24)
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .ui(11, .semibold, .white)
+                            }
+                        }
+                        .frame(width: width, height: 48).contentShape(Rectangle())
                     }
+                    .controlID("agent-attachment-\(index)")
+                    .accessibilityLabel("查看大图 " + file.name)
                     if hovered {
                         Button(action: remove) {
                             Image(systemName: "xmark").ui(8.5, .bold, .white).frame(width: 16, height: 16)
-                                .background(Color.black.opacity(0.62), in: Capsule()).padding(3)
+                                .background(Color.black.opacity(0.66), in: Capsule()).padding(3)
                         }.accessibilityLabel("移除" + file.name)
                     }
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: width, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .task {
+                .task(id: file.url.path) {
                     let decoder = MediaDecoder()
                     if await decoder.open(WorkMedia(path: file.url.path), animated: false) != nil {
-                        thumbnail = await decoder.image(0, pixels: 192)
+                        thumbnail = await decoder.image(0, pixels: 256)
                     }
                 }
             } else {
@@ -157,6 +192,7 @@ private struct AttachmentChip: View {
             }
         }
         .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .help(file.name).accessibilityAction(named: "移除" + file.name, remove)
+        .help(file.isImage ? "点击查看大图 · " + file.name : file.name)
+        .accessibilityAction(named: "移除" + file.name, remove)
     }
 }
