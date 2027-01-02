@@ -36,18 +36,24 @@ package enum CodexClient {
     @MainActor package static func reopen() {
         NSWorkspace.shared.openApplication(at:app, configuration:.init())
     }
-    @MainActor static func launchAndWait() async throws {
+    @MainActor package static func launchAndWait() async throws {
         _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
     }
-    static func waitForReady() -> Bool {
-        for _ in 0..<80 {
-            if appServerRunning() {
-                usleep(2_500_000)
-                return appServerRunning()
+    package static func waitForReady(
+        maxAttempts: Int = 160, stableChecks: Int = 10, pollMicroseconds: UInt32 = 250_000,
+        isRunning: () -> Bool = appServerRunning, sleep: (UInt32) -> Void = { usleep($0) }
+    ) -> Bool {
+        var streak = 0
+        for attempt in 0..<maxAttempts {
+            if isRunning() {
+                streak += 1
+                if streak >= stableChecks { return true }
+            } else {
+                streak = 0
             }
-            usleep(250_000)
+            if attempt + 1 < maxAttempts && pollMicroseconds > 0 { sleep(pollMicroseconds) }
         }
-        return appServerRunning()
+        return streak >= stableChecks
     }
     private static func spawn(_ path: String, _ args: [String], env: [String: String]?) -> Int32 {
         let child = Process()
@@ -61,16 +67,24 @@ package enum CodexClient {
         do { try child.run(); child.waitUntilExit(); return child.terminationStatus }
         catch { return -1 }
     }
-    package static func queueResume(
-        _ thread: ActiveThread, message: String, codexHome: URL, binary: URL, wake: ((String) -> Void)?
+    package static func queueMessage(
+        _ thread: ActiveThread, message: String, codexHome: URL, binary: URL
     ) -> Bool {
         guard ThreadResumer.validID(thread.id), access(binary.path, X_OK) == 0 else { return false }
         var args = ["queue"]
         if !thread.cwd.isEmpty && access(thread.cwd, R_OK | X_OK) == 0 { args += ["-C", thread.cwd] }
         args += ["--thread", thread.id, "--message", message, "--resume"]
-        guard spawn(binary.path, args, env: environment(codexHome, isolateHome: false)) == 0 else { return false }
-        if let wake { wake(thread.id) }
-        else { _ = spawn("/usr/bin/open", ["-g", "codex://threads/" + thread.id], env: nil) }
+        return spawn(binary.path, args, env: environment(codexHome, isolateHome: false)) == 0
+    }
+    package static func wakeThread(_ id: String) {
+        guard ThreadResumer.validID(id) else { return }
+        _ = spawn("/usr/bin/open", ["-g", "codex://threads/" + id], env: nil)
+    }
+    package static func queueResume(
+        _ thread: ActiveThread, message: String, codexHome: URL, binary: URL, wake: ((String) -> Void)?
+    ) -> Bool {
+        guard queueMessage(thread, message: message, codexHome: codexHome, binary: binary) else { return false }
+        if let wake { wake(thread.id) } else { wakeThread(thread.id) }
         return true
     }
     static func environment(_ home:URL, isolateHome: Bool) -> [String:String] {

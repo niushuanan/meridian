@@ -19,6 +19,7 @@ struct CodexAXTree {
         let windowTitle, rawWindowTitle, webTitle, followUpMode: String
         let composerEl: AXUIElement?
         let queuedItems: [QueuedRow]
+        let resumeQueue: (btn: AXUIElement, label: String, enabled: Bool)?
         let questionRadios: [AXUIElement]
         let questionInputEl: AXUIElement?
         let questionSubmitBtn: AXUIElement?
@@ -27,6 +28,8 @@ struct CodexAXTree {
     }
 
     static let steerLabels = ["引导", "Steer", "重试", "Retry", "立即发送", "Send now"]
+    static let resumeQueueLabels = ["继续", "Resume"]
+    static let pausedBannerHints = ["队列已暂停", "Queue paused"]
     static let composerSubmitLabels = ["排队", "Queue", "引导", "Steer", "发送", "Send", "停止", "Stop"]
     static let questionSubmitLabels = ["提交", "Submit", "继续", "Continue", "发送", "Send", "回复", "Reply"]
     static let toolbarHints = ["添加文件", "Add files", "听写", "Dictate", "更改权限", "Permission", "上下文用量", "Context"]
@@ -117,18 +120,17 @@ struct CodexAXTree {
             : ((submitLabel == "引导" || submitLabel == "Steer") ? "steer" : "")
 
         let queued = scanQueuedRows(buttons: buttons, submitBtn: submitBtn, composer: composer, compY: compY)
+        let resumeQueue = findPausedQueueResume(buttons: buttons, submitBtn: submitBtn, composer: composer, compY: compY)
         let qRadios = radios.filter { composer == nil || (Double(point($0).y) < compY - 4 && (compY - Double(point($0).y)) < 480) }
         let qInput = findQuestionInput(inputs: textAreas + textFields, composer: composer, compY: compY, hasRadios: !qRadios.isEmpty)
         let (qSubmit, qSubmitLabel, qSubmitEnabled) = findQuestionSubmit(
-            anchor: qInput ?? qRadios.first, composer: composer, submitBtn: submitBtn, compY: compY
-        )
+            anchor: qInput ?? qRadios.first, composer: composer, submitBtn: submitBtn, compY: compY)
         return Snapshot(
             appName: app.localizedName ?? "ChatGPT", pid: app.processIdentifier,
             windowTitle: webTitle.isEmpty ? rawTitle : webTitle, rawWindowTitle: rawTitle, webTitle: webTitle,
-            followUpMode: followMode, composerEl: composer, queuedItems: queued,
+            followUpMode: followMode, composerEl: composer, queuedItems: queued, resumeQueue: resumeQueue,
             questionRadios: qRadios, questionInputEl: qInput,
-            questionSubmitBtn: qSubmit, questionSubmitLabel: qSubmitLabel, questionSubmitEnabled: qSubmitEnabled
-        )
+            questionSubmitBtn: qSubmit, questionSubmitLabel: qSubmitLabel, questionSubmitEnabled: qSubmitEnabled)
     }
 
     static func titleMatches(_ actual: String, _ expected: String) -> Bool {
@@ -167,18 +169,15 @@ struct CodexAXTree {
     private static func isDelete(_ btn: AXUIElement) -> Bool {
         labels(btn).contains { l in deleteHints.contains { l.contains($0) } }
     }
-
     private static func isMore(_ btn: AXUIElement) -> Bool {
         labels(btn).contains { l in moreHints.contains { l.contains($0) } }
     }
-
     private static func isQuestionInput(_ text: String) -> Bool {
         let low = text.lowercased()
         return low.contains("response") || low.contains("reply") || low.contains("type here")
             || low.contains("differently") || low.contains("自行撰写") || low.contains("撰写回复")
             || low.contains("回复") || low.contains("写下")
     }
-
     private static func isComposerArea(_ el: AXUIElement) -> Bool {
         let ls = labels(el)
         if ls.contains(where: isQuestionInput) { return false }
@@ -187,7 +186,6 @@ struct CodexAXTree {
                 || l.contains("Work with") || l.contains("Ask anything") || l.contains("询问任何")
         }
     }
-
     private static func collectButtons(_ el: AXUIElement, maxDepth: Int = 5) -> [AXUIElement] {
         var out = [AXUIElement](), seen = 0
         func dfs(_ n: AXUIElement, _ d: Int) {
@@ -197,10 +195,8 @@ struct CodexAXTree {
             if r == "AXButton" || r == "AXPopUpButton" { out.append(n); return }
             for c in kids(n) { dfs(c, d + 1) }
         }
-        dfs(el, 0)
-        return out
+        dfs(el, 0); return out
     }
-
     private static func collectTexts(_ el: AXUIElement) -> [String] {
         var out = [String](), seen = 0
         func dfs(_ n: AXUIElement, _ d: Int) {
@@ -215,8 +211,7 @@ struct CodexAXTree {
             }
             for c in kids(n) { dfs(c, d + 1) }
         }
-        dfs(el, 0)
-        return out
+        dfs(el, 0); return out
     }
 
     private static func findComposerSubmit(_ comp: AXUIElement?, compY: Double) -> (AXUIElement?, String) {
@@ -284,6 +279,23 @@ struct CodexAXTree {
         return rows.sorted { $0.y < $1.y }
     }
 
+    private static func findPausedQueueResume(
+        buttons: [AXUIElement], submitBtn: AXUIElement?, composer: AXUIElement?, compY: Double
+    ) -> (btn: AXUIElement, label: String, enabled: Bool)? {
+        for b in buttons where submitBtn.map({ !CFEqual(b, $0) }) ?? true {
+            if composer != nil && Double(point(b).y) >= compY - 4 { continue }
+            guard let lbl = labels(b).first(where: resumeQueueLabels.contains) else { continue }
+            var cur: AXUIElement? = b
+            for _ in 0..<3 {
+                guard let p = cur.flatMap(parent), composer.map({ !isDescendant($0, of: p) }) ?? true else { break }
+                if collectTexts(p).contains(where: { t in pausedBannerHints.contains { t.contains($0) } }) {
+                    return (b, lbl, flag(b, kAXEnabledAttribute, fallback: true))
+                }
+                cur = p
+            }
+        }
+        return nil
+    }
     private static func rowPreview(_ group: [AXUIElement]) -> String {
         for el in group {
             let role = str(el, kAXRoleAttribute)
@@ -301,7 +313,6 @@ struct CodexAXTree {
         }
         return ""
     }
-
     private static func findQuestionInput(
         inputs: [AXUIElement], composer: AXUIElement?, compY: Double, hasRadios: Bool
     ) -> AXUIElement? {
@@ -314,7 +325,6 @@ struct CodexAXTree {
         }
         return nil
     }
-
     private static func findQuestionSubmit(
         anchor: AXUIElement?, composer: AXUIElement?, submitBtn: AXUIElement?, compY: Double
     ) -> (AXUIElement?, String, Bool) {

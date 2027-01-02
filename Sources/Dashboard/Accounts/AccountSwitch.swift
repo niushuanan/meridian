@@ -119,7 +119,15 @@ extension AccountState {
         defer { checking = false }
         do {
             switch try await coordinator.resumeIfReady() {
-            case .replaced(let reopen): changed(reopen: reopen, relay: list.relays.contains { $0.id == pending })
+            case .replaced(let reopen):
+                let isRelay = list.relays.contains { $0.id == pending }
+                var resumed = ThreadResumer.empty
+                if reopen {
+                    do { try await CodexClient.launchAndWait() }
+                    catch { CodexClient.reopen() }
+                    if !isRelay { resumed = await coordinator.deliverDeferredResume() }
+                }
+                changed(reopen: false, relay: isRelay, resumed: resumed)
             case .queued: return
             case .alreadyActive, .cancelled, .needsChoice: break
             }
@@ -134,8 +142,8 @@ extension AccountState {
             note = "已切换到中转站。请新开对话，原官方对话已保留。"
         } else if total > 0 {
             note = resumed.failed.isEmpty
-                ? "已切换并复核官方登录，已向 " + String(resumed.resumed.count) + " 条运行中对话发送继续指令。"
-                : "已切换并复核官方登录，已续发 " + String(resumed.resumed.count) + "/" + String(total) + " 条运行中对话，其余请手动继续。"
+                ? "已切换并复核官方登录，已自动续跑 " + String(resumed.resumed.count) + " 条运行中对话。"
+                : "已切换并复核官方登录，已自动续跑 " + String(resumed.resumed.count) + "/" + String(total) + " 条运行中对话，其余已入队或请手动继续。"
         } else {
             note = "已切换并复核官方登录。请在 Codex 内确认当前账号。"
         }

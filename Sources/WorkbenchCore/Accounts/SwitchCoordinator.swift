@@ -6,11 +6,25 @@ package enum SwitchOutcome: Sendable, Equatable {
     case needsChoice, queued, replaced(reopen: Bool), alreadyActive, cancelled
 }
 
+struct SavedThread: Codable, Sendable, Equatable {
+    let id: String
+    let cwd: String
+}
+
 struct Reservation: Codable {
     let from: Identity?
     let target: String
     let reopen: Bool
     let relay: Bool?
+    let activeThreads: [SavedThread]?
+
+    init(from: Identity?, target: String, reopen: Bool, relay: Bool?, activeThreads: [SavedThread]? = nil) {
+        self.from = from
+        self.target = target
+        self.reopen = reopen
+        self.relay = relay
+        self.activeThreads = activeThreads
+    }
 }
 
 extension AccountStore {
@@ -31,6 +45,8 @@ package actor SwitchCoordinator {
     private let lockTimeout: Duration
     private let detect: (@MainActor @Sendable () -> [ActiveThread])?
     private let resume: (@Sendable ([ActiveThread]) -> ResumeReport)?
+    private var timedOutActive = [ActiveThread]()
+    private var deferredResume = [ActiveThread]()
     package private(set) var lastResume = ThreadResumer.empty
 
     package init(_ store: AccountStore) {
@@ -77,7 +93,7 @@ package actor SwitchCoordinator {
         return target.identity.user == current.identity.user
     }
 
-    private func plan(_ id: String, relay: Bool, reopen: Bool) throws -> Reservation {
+    private func plan(_ id: String, relay: Bool, reopen: Bool, active: [ActiveThread] = []) throws -> Reservation {
         try store.requireFileStorage()
         let current = try store.diskLogin().credential
         try current?.requireSingleLogin()
@@ -90,7 +106,8 @@ package actor SwitchCoordinator {
                 throw Problem("该账号已在使用中。")
             }
         }
-        return Reservation(from: current?.identity, target: id, reopen: reopen, relay: relay)
+        let saved = reopen && !relay && !active.isEmpty ? active.map { SavedThread(id: $0.id, cwd: $0.cwd) } : nil
+        return Reservation(from: current?.identity, target: id, reopen: reopen, relay: relay, activeThreads: saved)
     }
 
     private func apply(_ item: Reservation) throws -> SwitchOutcome {
@@ -100,6 +117,9 @@ package actor SwitchCoordinator {
             try store.switchLogin(to: item.target, expected: item.from, ready: { !running() })
         }
         try cancel()
+        deferredResume = item.reopen && item.relay != true
+            ? (item.activeThreads ?? []).map { ($0.id, $0.cwd) }
+            : []
         return .replaced(reopen: item.reopen)
     }
 
@@ -109,9 +129,11 @@ package actor SwitchCoordinator {
         return try apply(item)
     }
 
-    package func schedule(_ id: String, reopen: Bool, relay: Bool = false) throws {
+    package func schedule(_ id: String, reopen: Bool, relay: Bool = false, active: [ActiveThread] = []) throws {
+        let batch = !active.isEmpty ? active : timedOutActive
+        timedOutActive = []
         try store.locked {
-            let item = try plan(id, relay: relay, reopen: reopen)
+            let item = try plan(id, relay: relay, reopen: reopen, active: batch)
             try PrivateFile.replace(store.ticket, with: JSONEncoder().encode(item))
         }
     }
@@ -119,6 +141,8 @@ package actor SwitchCoordinator {
     // A subprocess must finish the entire switch before the caller resumes the task.
     package func change(_ id: String, relay: Bool, mode: SwitchSettings.Mode) async throws -> SwitchOutcome {
         lastResume = ThreadResumer.empty
+        timedOutActive = []
+        deferredResume = []
         guard let lock = try await acquireSwitchLock() else { return .needsChoice }
         defer { flock(lock, LOCK_UN); close(lock) }
         if try isAlreadyActive(id, relay: relay) { return .alreadyActive }
@@ -137,22 +161,35 @@ package actor SwitchCoordinator {
             try await quit()
             let deadline = ContinuousClock.now + .seconds(15)
             while running() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(200)) }
-            guard !running() else { return .needsChoice }
+            guard !running() else { timedOutActive = active; return .needsChoice }
         }
         let outcome = try apply(item)
         if item.reopen {
             do { try await reopen() }
             catch { throw SwitchFailure("reopen_failed", "账号已切换，客户端未能打开。", "请手动打开 Codex，避免重复切换。", exit: 1) }
             if !active.isEmpty, resume != nil || autoResume {
-                let batch = active, custom = resume, home = store.codexHome
-                lastResume = await withCheckedContinuation { done in
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        done.resume(returning: custom?(batch) ?? ThreadResumer.deliverAll(batch, codexHome: home))
-                    }
-                }
+                lastResume = await runResume(active)
             }
         }
         return outcome
+    }
+
+    package func deliverDeferredResume() async -> ResumeReport {
+        let batch = deferredResume
+        deferredResume = []
+        guard !batch.isEmpty, resume != nil || autoResume else { return ThreadResumer.empty }
+        let report = await runResume(batch)
+        lastResume = report
+        return report
+    }
+
+    private func runResume(_ batch: [ActiveThread]) async -> ResumeReport {
+        let custom = resume, home = store.codexHome
+        return await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                done.resume(returning: custom?(batch) ?? ThreadResumer.deliverAll(batch, codexHome: home))
+            }
+        }
     }
 
     @discardableResult package func cancel() throws -> SwitchOutcome {

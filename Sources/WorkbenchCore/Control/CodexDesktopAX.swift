@@ -74,7 +74,9 @@ struct MacCodexDesktop: CodexDesktopBridge {
             return CodexAXOutcome(ok: false, code: "ACCESSIBILITY_DENIED", error: "请在系统设置 → 隐私与安全性 → 辅助功能 中授权 Meridian 后重试。")
         }
         return withLock {
-            let (initial, focused, prev) = hydratedScan(thread: thread, expectedTitle: expectedTitle, focus: focus)
+            let (initial, focused, prev) = hydratedScan(
+                thread: thread, expectedTitle: expectedTitle, focus: focus, waitSeconds: waitSeconds
+            )
             defer { if focused && !focus { restoreApp(prev) } }
             guard var snap = initial else {
                 return CodexAXOutcome(ok: false, code: "APP_OR_WINDOW_NOT_FOUND", error: "未找到运行中的 Codex/ChatGPT 桌面窗口。")
@@ -108,25 +110,29 @@ struct MacCodexDesktop: CodexDesktopBridge {
             }
             while true {
                 if let cur = CodexAXTree.scan() { snap = cur }
-                if let item = pickRow(snap.queuedItems, snippet: matchSnippet, index: exactIndex, beforeCount: beforeCount),
-                   let btn = item.steerBtn {
-                    if item.steerEnabled {
-                        let err = AXUIElementPerformAction(btn, kAXPressAction as CFString)
-                        if err == .success {
-                            Thread.sleep(forTimeInterval: 0.18)
-                            let rem = CodexAXTree.scan()?.queuedItems.count
-                            return CodexAXOutcome(ok: true, clickedLabel: item.steerLabel, clickedCount: 1,
-                                                  remainingQueued: rem, deletedDuplicates: deleted, appName: snap.appName)
-                        }
+                let matched = pickRow(snap.queuedItems, snippet: matchSnippet, index: exactIndex, beforeCount: beforeCount)
+                if let item = matched, let btn = item.steerBtn, item.steerEnabled {
+                    if AXUIElementPerformAction(btn, kAXPressAction as CFString) == .success {
+                        Thread.sleep(forTimeInterval: 0.18)
+                        return CodexAXOutcome(ok: true, clickedLabel: item.steerLabel, clickedCount: 1,
+                                              remainingQueued: CodexAXTree.scan()?.queuedItems.count,
+                                              deletedDuplicates: deleted, appName: snap.appName)
                     }
-                    if Date() >= deadline {
-                        return CodexAXOutcome(ok: false, code: "STEER_BUTTON_DISABLED",
-                                              error: "排队消息的「引导」按钮当前不可点击。",
-                                              remainingQueued: snap.queuedItems.count, deletedDuplicates: deleted, appName: snap.appName)
+                } else if let resume = snap.resumeQueue, resume.enabled,
+                          (matchSnippet.isEmpty || matched != nil || snap.queuedItems.isEmpty) {
+                    if AXUIElementPerformAction(resume.btn, kAXPressAction as CFString) == .success {
+                        Thread.sleep(forTimeInterval: 0.18)
+                        return CodexAXOutcome(ok: true, clickedLabel: resume.label, clickedCount: 1,
+                                              remainingQueued: CodexAXTree.scan()?.queuedItems.count,
+                                              deletedDuplicates: deleted, appName: snap.appName)
                     }
-                } else if Date() >= deadline {
-                    let code = snap.queuedItems.isEmpty ? "NO_QUEUED_MESSAGES" : "QUEUED_MATCH_NOT_FOUND"
-                    return CodexAXOutcome(ok: false, code: code, error: "当前排队列表未找到目标消息。",
+                }
+                if Date() >= deadline {
+                    let hasDisabled = matched?.steerBtn != nil || snap.resumeQueue != nil
+                    let code = hasDisabled ? "STEER_BUTTON_DISABLED"
+                        : (snap.queuedItems.isEmpty ? "NO_QUEUED_MESSAGES" : "QUEUED_MATCH_NOT_FOUND")
+                    let msg = hasDisabled ? "排队消息的「引导/继续」按钮当前不可点击。" : "当前排队列表未找到目标消息。"
+                    return CodexAXOutcome(ok: false, code: code, error: msg,
                                           remainingQueued: snap.queuedItems.count, deletedDuplicates: deleted, appName: snap.appName)
                 }
                 Thread.sleep(forTimeInterval: 0.14)
@@ -211,22 +217,26 @@ struct MacCodexDesktop: CodexDesktopBridge {
     }
 
     private func hydratedScan(
-        thread: String, expectedTitle: String, focus: Bool
+        thread: String, expectedTitle: String, focus: Bool, waitSeconds: Double = 4.0
     ) -> (CodexAXTree.Snapshot?, Bool, NSRunningApplication?) {
         if !expectedTitle.isEmpty && !focus, let quick = CodexAXTree.scan(),
            CodexAXTree.titleMatches(quick.windowTitle, expectedTitle) {
             return (quick, false, nil)
         }
         let prev = NSWorkspace.shared.frontmostApplication
+        let focusedWait = min(max(waitSeconds * 0.45, 2.4), 4.0)
         _ = openThread(thread, focus: focus)
         var focused = focus
-        var snap = waitForTitle(expectedTitle, seconds: focus ? 2.4 : 1.3)
-        let detached = snap != nil && snap!.webTitle.isEmpty
-        let wrong = snap != nil && !expectedTitle.isEmpty && !CodexAXTree.titleMatches(snap!.windowTitle, expectedTitle)
-        if !focus && (snap == nil || detached || wrong) {
+        var snap = waitForTitle(expectedTitle, seconds: focus ? focusedWait : 1.3)
+        let mismatch: (CodexAXTree.Snapshot?) -> Bool = { s in
+            guard let s else { return true }
+            if s.webTitle.isEmpty { return true }
+            return !expectedTitle.isEmpty && !CodexAXTree.titleMatches(s.windowTitle, expectedTitle)
+        }
+        if mismatch(snap) {
             _ = openThread(thread, focus: true)
             focused = true
-            snap = waitForTitle(expectedTitle, seconds: 2.5)
+            snap = waitForTitle(expectedTitle, seconds: focusedWait)
         }
         return (snap, focused, prev)
     }

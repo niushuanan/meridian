@@ -252,5 +252,6 @@ extension Core {
         equal(resumed.resumed + resumed.failed, ["t-long", "t-live"])
         precondition(!(resumed.resumed + resumed.failed).contains("t-completed"))
         print("PASS Auto-resume · active detection, exclusions, queue CLI args, official switch order, relay skip, idempotent re-switch")
+        try await testAutoResumeReliability()
     }
 }
