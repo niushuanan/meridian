@@ -14,10 +14,13 @@ enum SnapShotCapture {
             $0.windowID == target.id && $0.owningApplication?.processID == target.pid
         }) else { throw Problem("目标窗口已关闭或隐藏，请重新选中再截图。") }
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let size = target.pixelSize(scale: CGFloat(filter.pointPixelScale))
+        let frame = window.frame.width > 1 && window.frame.height > 1 ? window.frame : target.bounds
+        let size = WindowTarget.pixelSize(for: frame, scale: CGFloat(filter.pointPixelScale))
         let config = SCStreamConfiguration()
         config.width = Int(size.width)
         config.height = Int(size.height)
+        config.captureResolution = .best
+        config.scalesToFit = true
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -34,7 +37,11 @@ enum SnapShotCapture {
 extension AgentState {
     func attachWindow() {
         let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        captureWindow(WindowTarget.frontmost(foreground, excluding: [getpid()]), onPage: true)
+        var excluded = [getpid()]
+        if let id = Bundle.main.bundleIdentifier {
+            excluded.append(contentsOf: NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier))
+        }
+        captureWindow(WindowTarget.frontmost(foreground, excluding: excluded), onPage: !floating)
     }
 
     func captureWindow(_ target: WindowTarget?, onPage: Bool,
@@ -45,6 +52,7 @@ extension AgentState {
         if present { floating = true }
         if stage == .idle { manual(focus: false) }
         if present { showHud() }
+        else if floating { panel?.resume() }
         guard let target else {
             issue = "找不到可截取的窗口，请选中目标窗口后按 \(recorder.captureBinding.label)。"
             return

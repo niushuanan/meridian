@@ -24,6 +24,7 @@ import WorkbenchCore
     let flight = AgentFlight()
     @ObservationIgnored var panel: AgentHudPanel?
     @ObservationIgnored var previewPanel: CandidatePreviewPanel?
+    @ObservationIgnored var attachmentPanel: AttachmentPreviewPanel?
     @ObservationIgnored weak var candidateListView: NSView?
     @ObservationIgnored var hoveredCandidate: Int?
     @ObservationIgnored var previewTask: Task<Void, Never>?
@@ -60,6 +61,7 @@ import WorkbenchCore
     var recordingSeconds = 0.0
     var prompt = ""
     var attachments = [RouterAttachment]()
+    var previewAttachmentID: String?
     var candidates = [RouterCandidate]()
     var presets = [RouterPreset]()
     var selectedPresetID: String?
@@ -196,6 +198,7 @@ import WorkbenchCore
     func dismiss() {
         guard !sending, !fading else { return }
         cancelInput()
+        closeAttachmentPreview()
         clearPreview()
         expanded = false
         presetMenuOpen = false
@@ -237,6 +240,7 @@ import WorkbenchCore
         if floating || flight.start != nil { flight.clear() }
         cancelInput()
         stopObservingHudConfig()
+        closeAttachmentPreview()
         clearPreview()
         panel?.hide()
         panel = nil

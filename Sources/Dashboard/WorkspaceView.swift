@@ -14,8 +14,9 @@ struct WorkspaceView: View {
         let preview = model.delivery.preview
         let request = model.board.production
         let image = model.board.preview
+        let attachment = model.agent.floating ? nil : model.agent.previewAttachment
         let covered = model.tourActive || finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
-            || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil
+            || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil || attachment != nil
         ZStack {
             WorkbenchCanvas(model: model)
                 .allowsHitTesting(!covered)
@@ -35,6 +36,8 @@ struct WorkspaceView: View {
                     .onAppear { NSApp.keyWindow?.makeFirstResponder(nil) }
             } else if let image {
                 BoardImageViewer(state: model.board, file: image)
+            } else if let attachment {
+                AttachmentLightbox(state: model.agent, file: attachment)
             } else if let finish { FinishConfirmation(state: model.delivery, item: finish) }
             else if let accountPrompt { AccountPromptDialog(state: model.accounts, card: accountPrompt) }
             else if let relaySwitch { RelaySwitchDialog(state: model.accounts, relay: relaySwitch) }

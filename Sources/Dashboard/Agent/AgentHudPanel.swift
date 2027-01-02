@@ -75,12 +75,23 @@ import SwiftUI
     }
 
     private func mouse(_ event: NSEvent?) {
+        guard state.previewAttachmentID == nil else { return }
         let outside = state.stage == .dispatched || !containsSurface(mouseLocationOutsideOfEventStream)
         if ignoresMouseEvents != outside { ignoresMouseEvents = outside }
         if outside, event?.type == .leftMouseDown || event?.type == .rightMouseDown { pause() }
     }
 
-    @objc private func applicationChanged(_ notification: Notification) { pause() }
+    @objc private func applicationChanged(_ notification: Notification) {
+        state.closeAttachmentPreview()
+        pause()
+    }
+
+    func resume() {
+        guard !acceptsKeys else { return }
+        acceptsKeys = true
+        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        else if state.profile != nil { watchKeys() }
+    }
 
     func pause() {
         acceptsKeys = false
@@ -120,9 +131,7 @@ import SwiftUI
 
     override func sendEvent(_ event: NSEvent) {
         if !acceptsKeys, event.type == .leftMouseDown || event.type == .rightMouseDown {
-            acceptsKeys = true
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            else if state.profile != nil { watchKeys() }
+            resume()
         }
         if event.type == .keyDown, acceptsKeys {
             if state.shortcut(event) { return }

@@ -247,6 +247,11 @@ extension InterfaceChecks {
         try await Capture.settle(window)
         try require(Capture.frame(window, "agent-capture") != nil, "未找到窗口截图按钮")
         try Capture.save(root, work, "commander-snapshot-compact")
+        try await Capture.click(window, "agent-attachment-0")
+        try await waitForControl(window, "agent-image-full")
+        try require(state.previewAttachment?.id == state.attachments.first?.id, "点击输入框图片未打开放大预览")
+        try require(model.shortcut(key("\u{1B}", code: 53, cmd: false, window)) && state.previewAttachment == nil &&
+                    state.stage == .composing, "Esc 关闭大图预览不应清空当前草稿")
         state.reset()
         Scenes.composed(state)
         state.selectPreset("standard-dev")
