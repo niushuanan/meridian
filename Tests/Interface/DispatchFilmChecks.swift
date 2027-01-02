@@ -63,10 +63,6 @@ extension InterfaceChecks {
         let model = Scenes.make()
         let agent = model.agent
         model.navigate(.agent)
-        Scenes.composed(agent)
-        agent.candidates = [Scenes.destinations[1]]
-        agent.prompt = "修复长代码块流式输出时的滚动回弹。"
-        agent.poster = nil
         let controller = DashboardWindow(model, size: Capture.wide)
         let window = controller.window
         controller.show(activate: false)
@@ -74,7 +70,6 @@ extension InterfaceChecks {
         window.level = .floating
         window.orderFrontRegardless()
         defer { agent.stop(); window.close() }
-        guard let root = window.contentView?.superview else { throw Problem("未载入主窗") }
         try await Capture.settle(window)
         model.setWindowVisible(true)
         try await Capture.settle(window)
@@ -85,25 +80,17 @@ extension InterfaceChecks {
         dispatch.project = "Workspace"
         let first = try dispatch.event(after: [], at: Scenes.now)
         let before = model.delivery.activeCount
-        let ledger = FactorySnapshot(model.delivery.data.tasks.map(\.events) + [[first]])
-        let receipt = DispatchReceipt(client: .codex, folderName: "Workspace", conversationID: "editor",
-                                      projectID: "", mode: "new", taskID: first.taskID)
-        var landed = false
-        try await film(work, name: "app-running", finished: { $0 >= 1.55 && agent.flight.arrived }) {
-            agent.flight.previousCount = agent.flight.activeCount()
-            model.delivery.data = ledger
-            agent.delivered(receipt)
-            try require(model.badge(for: .pipeline) == String(before) && agent.flight.runway == nil,
-                        "派发时侧栏提前跳数或主窗多开了桌面跑道")
-        } frame: {
-            if agent.flight.landing { landed = true }
-            return try NativeFilm.image(root, scale: 1)
-        }
-        try require(landed && model.badge(for: .pipeline) == String(before + 1) &&
-                    agent.flight.arrived && Capture.frame(window, "agent-pipeline") != nil, "派发后缺少侧栏反馈或回执")
-        try await Capture.click(window, "agent-pipeline")
-        try require(model.page == .pipeline && model.delivery.selected == first.taskID, "回执没有打开刚派发的任务")
-        print("PASS Main · real ledger count \(before) → \(before + 1), sidebar feedback, receipt to task")
+        model.delivery.data = FactorySnapshot(model.delivery.data.tasks.map(\.events) + [[first]])
+        try await Capture.settle(window)
+        try require(model.delivery.activeCount == before + 1 &&
+                    Capture.frame(window, "dock-task-demo-delivery") != nil, "左侧交付栏未实时展示新派发任务")
+        try await Capture.click(window, "dock-task-demo-delivery")
+        try await Capture.settle(window)
+        try require(model.delivery.selected == first.taskID && Capture.frame(window, "decision-drawer") != nil,
+                    "点击左侧交付栏任务未展开右侧抽屉")
+        try await Capture.click(window, "dock-open-full")
+        try require(model.page == .pipeline && model.delivery.selected == first.taskID, "展开完整交付看板丢失已选任务")
+        print("PASS Main · real ledger count \(before) → \(before + 1), Left Delivery Dock live row, drawer and full-board handoff")
     }
 
     private static func buffer(_ width: CGFloat, _ height: CGFloat) throws -> CGContext {

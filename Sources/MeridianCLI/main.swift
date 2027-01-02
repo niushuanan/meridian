@@ -95,10 +95,11 @@ if arguments == ["--collaboration-worker"] {
 if words.first == "mcp" {
     do {
         let router = arguments == ["mcp", "--router"]
-        guard router || arguments == ["mcp"] else { throw Failure.usage }
+        let coordinator = arguments == ["mcp", "--coordinator"]
+        guard router || coordinator || arguments == ["mcp"] else { throw Failure.usage }
         let app = try Meridian(Args(["mcp"]))
         WorkbenchConfig.present(try app.configStore.load())
-        try await MCPServer(app, router: router).run()
+        try await MCPServer(app, router: router, coordinator: coordinator).run()
         exit(0)
     } catch {
         FileHandle.standardError.write(Data("meridian mcp 无法启动或传输中断。请检查参数、工作区和输入管道。\n".utf8))

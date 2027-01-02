@@ -24,7 +24,8 @@ extension Workspace {
 
     var choices: [Command] {
         if commands.hasFollowUp { return [Command(action: .ask, title: "在当前会话中追问")] }
-        let pages = visiblePrimaryPages
+        let pages = sidebarPages
+        let hasDelivery = visiblePrimaryPages.contains(.pipeline) || pages.contains(.agent)
         let standby = pages.contains(.accounts) ? accounts.list.saved.filter { !$0.current && accounts.pending.isEmpty } : []
         let today = Command(action: .today, title: "打开今日 Token 预测明细")
         let digest = Command(action: .digest, title: "查看工作总结")
@@ -32,7 +33,7 @@ extension Workspace {
             var list = [Command]()
             let action = commands.recommendation
             if let card = standby.first(where: { "account:" + $0.id == action }) { list.append(switchCommand(card)) }
-            if pages.contains(.pipeline), action.hasPrefix("work:") {
+            if hasDelivery, action.hasPrefix("work:") {
                 let id = action.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !id.isEmpty {
                     let title = delivery.activeEntries.first { $0.taskID == id }?.title ??
@@ -51,9 +52,11 @@ extension Workspace {
                     next = .init(action: .page(.pipeline), title: "查看交付流水线")
                 default: continue
                 }
-                if case .page(let page) = next.action, !pages.contains(page) { continue }
+                if case .page(let page) = next.action {
+                    if page == .pipeline ? !hasDelivery : !pages.contains(page) { continue }
+                }
                 if next.action == .today && !pages.contains(.token) { continue }
-                if next.action == .digest && !pages.contains(.pipeline) { continue }
+                if next.action == .digest && !hasDelivery { continue }
                 if !list.contains(where: { $0.action == next.action }) { list.append(next) }
             }
             return list
@@ -61,10 +64,13 @@ extension Workspace {
         var items = pages.enumerated().map { index, page in
             Command(action: .page(page), title: "打开" + title(for: page), shortcut: "⌘\(index + 1)")
         }
+        if hasDelivery {
+            items.append(Command(action: .page(.pipeline), title: "打开" + title(for: .pipeline)))
+        }
         let settings = Command(action: .page(.settings), title: "打开系统设置", shortcut: "⌘,")
         items.append(settings)
         items += standby.map(switchCommand)
-        if pages.contains(.pipeline) {
+        if hasDelivery {
             items += delivery.activeEntries.map { lane in
                 Command(action: .task(lane.taskID), title: "查看\(lane.state.label) · \(lane.title)")
             }
@@ -73,7 +79,7 @@ extension Workspace {
             items.append(Command(action: .efficiency, title: "打开开发效能", detail: Page.token.title))
             items.append(today)
         }
-        if pages.contains(.pipeline) { items.append(digest) }
+        if hasDelivery { items.append(digest) }
         let term = commands.trimmedQuery
         guard !term.isEmpty else { return items }
         let words = term.split(whereSeparator: \.isWhitespace)
@@ -110,7 +116,7 @@ extension Workspace {
         case .task(let id): navigate(.pipeline, id: "work:" + id)
         case .today: overviewTab = 0; token.reset(); navigate(.token)
         case .digest: navigate(.pipeline, id: "digest")
-        case .ask: commands.ask(page: page, task: page == .pipeline ? (delivery.selected ?? "") : "")
+        case .ask: commands.ask(page: page, task: (page == .pipeline || page == .agent) ? (delivery.selected ?? "") : "")
         }
     }
 }

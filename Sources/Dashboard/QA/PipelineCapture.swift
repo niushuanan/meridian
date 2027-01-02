@@ -1,3 +1,4 @@
+#if !RELEASE_BUNDLE
 import SwiftUI
 import Instrument
 import WorkbenchCore
@@ -202,6 +203,7 @@ extension Capture {
         try await click(window, "focus-done")
         try require(frame(window, "today-fold") != nil && frame(window, "queue-shift-14") == nil, "取消筛选后未收起")
         try await click(window, "交付总览")
+        try await settle(window)
         for (index, layout) in ["\(state.workflow.stages.count) 环节", "项目车间", "按状态"].enumerated() {
             if index > 0 { try await click(window, layout) }
             let initial = index == 0 ? "stage-shift-14" : "factory-idle"
@@ -249,3 +251,4 @@ extension Capture {
         try await shot("v8-summary-compact")
     }
 }
+#endif

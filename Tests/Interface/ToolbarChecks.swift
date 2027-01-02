@@ -52,7 +52,7 @@ extension InterfaceChecks {
         try await Capture.click(window, ["page-\(Page.accounts.rawValue)", "卡片", "列表"])
         try require(model.accounts.layout == 0, "Account list segment missed")
         try await check("列表", "卡片", "accounts")
-        try await Capture.click(window, ["page-\(Page.pipeline.rawValue)", "时间线", "交付总览"])
+        try await Capture.click(window, ["page-\(Page.agent.rawValue)", "dock-open-full", "时间线", "交付总览"])
         try await check("交付总览", "时间线", "pipeline")
         try await Capture.click(window, ["page-\(Page.memory.rawValue)", "全部应用", "子进程"])
         try require(model.memory.table == 0 && model.memory.rows.count == 9, "Process count or segment lost")

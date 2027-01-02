@@ -4,6 +4,7 @@ import Instrument
 // Resolve local SwiftUI frames through AppKit, then exercise ordinary mouse events.
 // No global Accessibility grant, pointer movement or synthetic action invocation.
 extension Capture {
+    #if !RELEASE_BUNDLE
     // Only click tests and captures need native locators. Other runs use the ordinary view tree.
     nonisolated static let needsControlFrames = CommandLine.arguments.contains("--capture-qa")
     // Suppresses decorative transition delays during static QA checks; live animation suites turn it off explicitly.
@@ -161,8 +162,13 @@ extension Capture {
         window.displayIfNeeded()
         CATransaction.flush()
     }
+    #else
+    nonisolated static let needsControlFrames = false
+    nonisolated static let instantMotion = false
+    #endif
 }
 
+#if !RELEASE_BUNDLE
 // SwiftUI may expose a scroll area without its visible descendants to a local
 // accessibility client. Measure only their frames during native QA, never their actions.
 private final class TargetView: NSView {
@@ -175,16 +181,49 @@ private struct TargetFrame: NSViewRepresentable {
     func updateNSView(_ view: TargetView, context: Context) { view.identifier = .init(name) }
 }
 
-extension View {
-    func controlID(_ name: String) -> some View {
-        accessibilityIdentifier(name).scrollTargetFrame(name)
+struct ControlTag: ViewModifier {
+    enum Kind { case id, label, frame }
+    let kind: Kind
+    let name: String
+
+    func body(content: Content) -> some View {
+        tagged(content).background {
+            if Capture.needsControlFrames && !name.isEmpty { TargetFrame(name: name).allowsHitTesting(false) }
+        }
     }
 
-    func controlLabel(_ name: String) -> some View {
-        accessibilityLabel(name, isEnabled: !name.isEmpty).scrollTargetFrame(name)
-    }
-
-    func scrollTargetFrame(_ name: String) -> some View {
-        background { if Capture.needsControlFrames && !name.isEmpty { TargetFrame(name: name).allowsHitTesting(false) } }
+    @ViewBuilder private func tagged(_ content: Content) -> some View {
+        switch kind {
+        case .id: content.accessibilityIdentifier(name)
+        case .label: content.accessibilityLabel(name, isEnabled: !name.isEmpty)
+        case .frame: content
+        }
     }
 }
+
+extension View {
+    func controlID(_ name: String) -> ModifiedContent<Self, ControlTag> {
+        modifier(ControlTag(kind: .id, name: name))
+    }
+
+    func controlLabel(_ name: String) -> ModifiedContent<Self, ControlTag> {
+        modifier(ControlTag(kind: .label, name: name))
+    }
+
+    func scrollTargetFrame(_ name: String) -> ModifiedContent<Self, ControlTag> {
+        modifier(ControlTag(kind: .frame, name: name))
+    }
+}
+#else
+extension View {
+    func controlID(_ name: String) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibilityIdentifier(name)
+    }
+
+    func controlLabel(_ name: String) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibilityLabel(name, isEnabled: !name.isEmpty)
+    }
+
+    func scrollTargetFrame(_ name: String) -> Self { self }
+}
+#endif

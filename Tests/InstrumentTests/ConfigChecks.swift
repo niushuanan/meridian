@@ -22,7 +22,8 @@ extension Core {
         equal(preview, WorkbenchConfig())
         equal(preview.workflow.stages.map(\.id), ["plan", "code", "review", "delivered"])
         equal(preview.workflow.stages.map(\.progress), [20, 55, 85, 100])
-        equal(preview.home, "pipeline")
+        equal(preview.home, "agent")
+        equal(preview.sidebar, ["agent", "token", "accounts", "board", "memory"])
         equal(preview.onboardingDismissed, false)
         equal(profile.exists, false)
         let app = profile.appending(path: "Applications/DeepSeek Harness.app")
@@ -43,9 +44,10 @@ extension Core {
         engine.start()
         equal(try engine.finish()?.today, 0)
         equal(try result.withLock { try $0?.get().isReady }, true)
-        let patch = Data(#"{"home":"agent","projects":[{"id":"notes","name":"笔记","aliases":["field-notes"]}]}"#.utf8)
+        let patch = Data(#"{"home":"token","projects":[{"id":"notes","name":"笔记","aliases":["field-notes"]}]}"#.utf8)
         let revision = store.revision
-        equal(try store.apply(patch, dryRun: true).home, "agent")
+        equal(try store.apply(patch, dryRun: true).home, "token")
+        equal(try store.apply(Data(#"{"home":"pipeline","sidebar":["pipeline","agent","token"]}"#.utf8), dryRun: true).home, "pipeline")
         equal(try store.load(), current)
         let next = try store.apply(patch, ifRevision: revision)
         equal(try ConfigFile(profile: profile).read(), next)
@@ -55,7 +57,9 @@ extension Core {
         expectFailure { try store.apply(Data(#"{"monitor":{"targets":[{"id":"x","name":"X","hosts":[{}]}]}}"#.utf8)) }
         expectFailure { try store.apply(Data(#"{"workflow":{"stages":[]}}"#.utf8)) }
         equal(try store.load(), next)
-        equal(try store.reset(section: "home").projects, next.projects)
+        let resetHome = try store.reset(section: "home")
+        equal(resetHome.home, "agent")
+        equal(resetHome.projects, next.projects)
         try store.update { $0.projects[0].name = "手记" }
         let renamed = try ConfigStore(profile: profile).load().projects
         equal(renamed[0].aliases, ["field-notes", "笔记"])

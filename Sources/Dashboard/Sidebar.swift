@@ -19,7 +19,7 @@ struct Sidebar: View {
             .focusEffectDisabled().controlLabel("搜索或提问")
             .padding(.horizontal, 10).padding(.top, Theme.headerHeight + 8).padding(.bottom, 12)
             VStack(spacing: 2) {
-                ForEach(model.visiblePrimaryPages, id: \.rawValue) { page in
+                ForEach(model.sidebarPages, id: \.rawValue) { page in
                     SidebarItem(model: model, page: page, selected: model.page == page)
                 }
             }
@@ -84,7 +84,7 @@ private struct SidebarItem: View {
         .focusEffectDisabled()
         .controlID("page-\(page.rawValue)")
         .help(page == .agent ? "\(model.agentName) · 双击改名" : page.title)
-        .overlay { if page == .pipeline { ArrivalDestination(flight: model.agent.flight) } }
+        .overlay { if page == .agent { ArrivalDestination(flight: model.agent.flight) } }
         .tourSpot("nav-" + page.configID)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .onHover($hovered)

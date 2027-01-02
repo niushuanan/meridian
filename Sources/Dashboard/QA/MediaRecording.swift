@@ -1,3 +1,4 @@
+#if !RELEASE_BUNDLE
 import AppKit
 import ImageIO
 import Instrument
@@ -44,3 +45,4 @@ import Instrument
         try require(CGImageDestinationFinalize(destination), "无法写入验收动图")
     }
 }
+#endif

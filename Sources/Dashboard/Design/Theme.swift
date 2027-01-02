@@ -55,34 +55,49 @@ extension Font {
     }
 }
 
-extension View {
-    func ui(_ size: CGFloat = 13, _ weight: Font.Weight = .regular, _ color: Color = Theme.ink) -> some View {
-        font(.ui(size, weight)).foregroundStyle(color)
-    }
+struct UITextStyle: ViewModifier {
+    let size: CGFloat; let weight: Font.Weight; let color: Color
+    func body(content: Content) -> some View { content.font(.ui(size, weight)).foregroundStyle(color) }
+}
 
-    func hairline(radius: CGFloat = Theme.rowRadius, color: Color = Theme.line) -> some View {
-        overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(color, lineWidth: Theme.pixel)
-                .allowsHitTesting(false)
+struct ChromeSurface: ViewModifier {
+    enum Kind { case hairline, ruled, surface, well, panel }
+    let kind: Kind; let radius: CGFloat; let fill: Color; let edge: Color
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        switch kind {
+        case .hairline: content.overlay { border(shape) }
+        case .ruled: content.overlay(alignment: .bottom) { Hairline() }
+        case .surface: content.background(Theme.canvas).clipShape(shape).overlay { border(shape) }
+        case .well: content.background(fill, in: shape)
+        case .panel: content.background { shape.fill(fill) }.overlay { border(shape) }
         }
     }
 
-    func ruled() -> some View { overlay(alignment: .bottom) { Hairline() } }
-
-    func surfaceCard(radius: CGFloat = Theme.cardRadius, edge: Color = Theme.line) -> some View {
-        background(Theme.canvas).clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .hairline(radius: radius, color: edge)
+    private func border(_ shape: RoundedRectangle) -> some View {
+        shape.strokeBorder(edge, lineWidth: Theme.pixel).allowsHitTesting(false)
     }
+}
 
-    func insetWell(radius: CGFloat = 10, color: Color = Theme.inset) -> some View {
-        background(color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+extension View {
+    func ui(_ size: CGFloat = 13, _ weight: Font.Weight = .regular, _ color: Color = Theme.ink) -> ModifiedContent<Self, UITextStyle> {
+        modifier(UITextStyle(size: size, weight: weight, color: color))
     }
-
-    func floatingPanel(radius: CGFloat = Theme.popRadius, opacity: Double = 1) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.canvas.opacity(opacity))
-        }.hairline(radius: radius)
+    func hairline(radius: CGFloat = Theme.rowRadius, color: Color = Theme.line) -> ModifiedContent<Self, ChromeSurface> {
+        modifier(ChromeSurface(kind: .hairline, radius: radius, fill: .clear, edge: color))
+    }
+    func ruled() -> ModifiedContent<Self, ChromeSurface> {
+        modifier(ChromeSurface(kind: .ruled, radius: 0, fill: .clear, edge: .clear))
+    }
+    func surfaceCard(radius: CGFloat = Theme.cardRadius, edge: Color = Theme.line) -> ModifiedContent<Self, ChromeSurface> {
+        modifier(ChromeSurface(kind: .surface, radius: radius, fill: Theme.canvas, edge: edge))
+    }
+    func insetWell(radius: CGFloat = 10, color: Color = Theme.inset) -> ModifiedContent<Self, ChromeSurface> {
+        modifier(ChromeSurface(kind: .well, radius: radius, fill: color, edge: .clear))
+    }
+    func floatingPanel(radius: CGFloat = Theme.popRadius, opacity: Double = 1) -> ModifiedContent<Self, ChromeSurface> {
+        modifier(ChromeSurface(kind: .panel, radius: radius, fill: Theme.canvas.opacity(opacity), edge: Theme.line))
     }
 }
 

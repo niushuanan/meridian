@@ -17,9 +17,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "Instrument", swiftSettings: modelSettings),
-        .target(name: "MenuPanel", dependencies: ["Instrument"]),
+        .target(name: "MenuPanel", dependencies: ["Instrument"], swiftSettings: modelSettings),
         .target(name: "WorkbenchCore", dependencies: ["Instrument"], swiftSettings: modelSettings),
-        .executableTarget(name: "Resident", dependencies: ["Instrument", "MenuPanel"]),
+        .executableTarget(name: "Resident", dependencies: ["Instrument", "MenuPanel"], swiftSettings: modelSettings),
         .executableTarget(name: "Dashboard", dependencies: ["Instrument", "MenuPanel", "WorkbenchCore"]),
         .executableTarget(name: "MeridianCLI", dependencies: ["Instrument", "WorkbenchCore"], swiftSettings: modelSettings),
         .executableTarget(name: "Verify", dependencies: ["Instrument", "WorkbenchCore"])

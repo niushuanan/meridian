@@ -1,4 +1,5 @@
 import SwiftUI
+import Instrument
 import WorkbenchCore
 import MenuPanel
 

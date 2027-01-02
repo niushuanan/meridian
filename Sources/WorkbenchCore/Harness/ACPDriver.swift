@@ -70,7 +70,7 @@ actor ACPDriver {
     }
 
     func steer(_ id: String, _ text: String) async throws {
-        guard native, profile == .interactive, let turn = turns[id], !turn.cancelled else {
+        guard native, profile == .interactive || profile == .coordinator, let turn = turns[id], !turn.cancelled else {
             throw Problem("当前没有可追加指令的任务。")
         }
         turn.steering += 1

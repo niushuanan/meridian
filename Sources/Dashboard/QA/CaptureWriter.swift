@@ -1,3 +1,4 @@
+#if !RELEASE_BUNDLE
 import AppKit
 import ImageIO
 import Instrument
@@ -64,3 +65,4 @@ enum CaptureWriter {
         }
     }
 }
+#endif

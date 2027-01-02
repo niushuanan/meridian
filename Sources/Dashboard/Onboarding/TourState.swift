@@ -65,9 +65,9 @@ enum TourStep: String, CaseIterable, Equatable {
     var active: Bool { phase != .inactive }
 
     var stations: [TourStep] {
-        let pages = workspace?.visiblePrimaryPages ?? Page.primaryCases
+        let pages = workspace?.sidebarPages ?? Page.primaryCases.filter { $0 != .pipeline }
         let visible = TourStep.allCases.filter { pages.contains($0.page) }
-        return visible.isEmpty ? [.pipeline] : visible
+        return visible.isEmpty ? [.commander] : visible
     }
 
     var currentStep: TourStep? {
@@ -129,7 +129,7 @@ enum TourStep: String, CaseIterable, Equatable {
     }
 
     func complete() {
-        finish(permanent: true, restorePage: false)
+        finish(permanent: true, restorePage: true)
     }
 
     func dismiss(permanent: Bool = true) {
@@ -138,12 +138,14 @@ enum TourStep: String, CaseIterable, Equatable {
 
     private func finish(permanent: Bool, restorePage: Bool) {
         guard active, let workspace else { return }
-        phase = .inactive
-        if let collapsed = savedCollapsed { workspace.sidebarCollapsed = collapsed }
         if restorePage, let origin = savedPage {
             workspace.overviewTab = savedOverviewTab
             workspace.activatePage(origin)
+        } else {
+            workspace.activatePage(workspace.homePage)
         }
+        phase = .inactive
+        if let collapsed = savedCollapsed { workspace.sidebarCollapsed = collapsed }
         savedCollapsed = nil
         savedPage = nil
         if permanent && !workspace.config.value.onboardingDismissed {

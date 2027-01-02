@@ -12,8 +12,8 @@ package struct WorkbenchConfig: Codable, Equatable, Sendable {
     package var monitor = MonitorConfig()
     package var routing = RoutingConfig()
     package var usage = UsageConfig()
-    package var sidebar = ["agent", "token", "accounts", "board", "pipeline", "memory"]
-    package var home = "pipeline"
+    package var sidebar = ["agent", "token", "accounts", "board", "memory"]
+    package var home = "agent"
     package var agentDisplayName: String?
     package var onboardingDismissed = false
 

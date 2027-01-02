@@ -1,4 +1,5 @@
 import AppKit
+import Instrument
 
 @MainActor package enum BrandArt {
     // The resident lives in MacOS, the dashboard in Helpers. Both use the same Resources.

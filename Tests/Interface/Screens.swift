@@ -1,12 +1,13 @@
 import AppKit
 import ImageIO
+@testable import Dashboard
 @testable import Instrument
 
 enum Screens {
     static let names = [
-        "agent-home", "agent-commander", "agent-info", "agent-scope", "agent-scope-edit", "agent-scope-compact",
-        "agent-listening", "agent-confirm", "agent-top3", "agent-dispatch", "agent-flight", "agent-delivered",
-        "agent-confirm-compact", "hud-listening", "hud-locating", "hud-streaming", "hud-rerouting",
+        "agent-home", "agent-preferences", "agent-drawer", "agent-reply", "agent-info", "agent-scope",
+        "agent-scope-edit", "agent-scope-compact", "agent-listening", "agent-dock-collapsed", "agent-home-compact",
+        "hud-listening", "hud-locating", "hud-streaming", "hud-rerouting",
         "hud-plain", "hud-confirm", "hud-top3",
         "hud-unconfirmed", "hud-queued",
         "v8-lightbox-wide", "v8-lightbox-compact",
@@ -42,8 +43,7 @@ enum Screens {
         "11-model-summary", "11b-model-monthly", "11c-model-daily"
     ]
 
-    static func check(_ executor: SampleProcessExecutor, keep: Bool = false) throws {
-        let work = executor.work
+    static func check(work: URL, keep: Bool = false) async throws {
         let directory = work.appending(component: keep ? "QA" : "QA-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         let movie = directory.appending(path: "v8-media-review.gif")
@@ -54,12 +54,12 @@ enum Screens {
                 rmdir(directory.path)
             }
         }
-        let process = Process()
-        process.executableURL = executor.executable
-        process.arguments = ["--capture-qa", directory.path]
-        try executor.run(process)
-        process.waitUntilExit()
-        try require(process.terminationStatus == 0, "Capture command failed")
+        await MainActor.run { DashboardApp.prepareSample() }
+        try await Capture.run(directory)
+        try await Task.detached { try verify(directory, movie: movie) }.value
+    }
+
+    private static func verify(_ directory: URL, movie: URL) throws {
         let actual = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
         try require(actual == (names.map { $0 + ".png" } + [movie.lastPathComponent]).sorted(), "Missing or unexpected acceptance image")
         guard let clip = CGImageSourceCreateWithURL(movie as CFURL, nil),

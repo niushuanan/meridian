@@ -71,8 +71,8 @@ import SwiftUI
             reopened.stop()
         }
 
-        try require(tour.phase == .welcome && tour.stations == [.commander, .overview, .accounts, .monitor, .pipeline],
-                    "新用户未进入 5 步直填导览")
+        try require(tour.phase == .welcome && tour.stations == [.commander, .overview, .accounts, .monitor],
+                    "新用户未进入 4 步直填导览")
         try require(Capture.frame(window, "tour-mark-×10") != nil && Capture.frame(window, "tour-mark-×100") == nil,
                     "开场页应只出现一次 ×10 字标")
         try await checkIntro("tour-welcome", "welcome")
@@ -117,9 +117,9 @@ import SwiftUI
         try await key("\u{1b}", 53)
         try dismissed()
 
-        model.config.save { $0.sidebar = ["pipeline", "agent"] }
+        model.config.save { $0.sidebar = ["pipeline", "agent", "token"] }
         model.handle(Message.destination(URL(string: "meridian://tour")!)!)
-        try require(tour.stations == [.commander, .pipeline], "未跳过已隐藏板块")
+        try require(tour.stations == [.commander, .overview], "未跳过已隐藏或左侧停靠板块")
         tour.dismiss()
         try await Capture.withLiveMotion { try await stillArt() }
         let isolated = Workspace(profile: nil, root: nil, autoOnboarding: true)
@@ -130,7 +130,7 @@ import SwiftUI
         isolated.tour.dismiss()
         isolated.stop()
         try launchModes(profile.appending(path: "prior"))
-        print("PASS Onboarding · welcome ×10, live concept diagram, 5 spotlight direct-fill steps, persistence and replay")
+        print("PASS Onboarding · welcome ×10, live concept diagram, 4 spotlight direct-fill steps, persistence and replay")
     }
 
     private static func launchModes(_ profile: URL) throws {

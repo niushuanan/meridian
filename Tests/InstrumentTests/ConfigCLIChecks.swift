@@ -39,7 +39,7 @@ extension Core {
         equal(try run(["status"]).number("todayToken"), 0)
         equal(try run(["config", "detect"])["initialized"] as? Bool, false)
         equal(try run(["config", "init", "--dry-run"])["created"] as? Bool, false)
-        equal(try run(["config", "show", "--section", "home"]).text("home"), "pipeline")
+        equal(try run(["config", "show", "--section", "home"]).text("home"), "agent")
         equal(store.file.exists, false)
         let first = try run(["config", "init"])
         equal(first["created"] as? Bool, true)
@@ -50,7 +50,7 @@ extension Core {
         let text = String(decoding: try JSONSerialization.data(withJSONObject: clean), as: UTF8.self)
         for name in ["Limix", "tokyo", "ag-codex", "线上主站"] { equal(text.contains(name), false) }
         let payload = Data(#"""
-        {"home":"agent","agents":[{"id":"draft","name":"草稿","skillDir":"~/.draft/skills"},
+        {"home":"token","agents":[{"id":"draft","name":"草稿","skillDir":"~/.draft/skills"},
         {"id":"reader","name":"阅读","skillDir":"~/.reader/skills/meridian"},
         {"id":"idle","name":"备用","enabled":false,"skillDir":"~/.idle/skills"}],
         "workflow":{"stages":[{"id":"prepare","name":"整理材料","progress":30},
@@ -58,10 +58,11 @@ extension Core {
         """#.utf8)
         let revision = first.text("revision")
         try run(["config", "apply", "--stdin", "--dry-run", "--if-revision", revision], input: payload)
-        equal(try run(["open", "--dry-run"]).text("tab"), "pipeline")
+        try run(["config", "apply", "--stdin", "--dry-run"], input: Data(#"{"home":"pipeline","sidebar":["pipeline","agent"]}"#.utf8))
+        equal(try run(["open", "--dry-run"]).text("tab"), "agent")
         try run(["config", "apply", "--stdin", "--if-revision", revision], input: payload)
         try run(["config", "apply", "--stdin", "--if-revision", revision], input: payload, exit: 1)
-        equal(try run(["open", "--dry-run"]).text("tab"), "agent")
+        equal(try run(["open", "--dry-run"]).text("tab"), "token")
         let view = try run(["config", "show", "--for", "draft"])
         equal((view["agent"] as? Row)?.text("name"), "草稿")
         equal(view["runtime"] == nil, true)
@@ -83,11 +84,11 @@ extension Core {
         try JSONSerialization.data(withJSONObject: ["ok": true, "command": "config.export", "data": export]).write(to: file)
         try run(["config", "reset"], exit: 4)
         try run(["config", "reset", "--section", "home", "--confirm"])
-        equal(try store.load().home, "pipeline")
+        equal(try store.load().home, "agent")
         try run(["config", "apply", "--stdin"], input: Data(#"{"agentDisplayName":"临时名称"}"#.utf8))
         try run(["config", "apply", "--file", file.path])
         equal(try store.load().agentDisplayName, nil)
-        equal(try store.load().home, "agent")
+        equal(try store.load().home, "token")
         try run(["config", "reset", "--confirm"])
         equal(try store.load(), WorkbenchConfig())
         let reset = try run(["work", "list", "--stage", "delivered"])["tasks"] as? [Row]

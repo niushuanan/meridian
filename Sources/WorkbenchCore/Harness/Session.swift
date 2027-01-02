@@ -122,7 +122,11 @@ package struct HarnessCall: Identifiable, Sendable, Equatable, Codable {
             "meridian_digest": "工作总结", "meridian_token_stats": "Token 账本", "meridian_accounts_status": "Codex 账号额度",
             "meridian_memory_snapshot": "内存快照", "meridian_codex_threads": "Codex 线程",
             "meridian_account_switch": "切换账号", "meridian_codex_relay": "Codex 协作",
-            "meridian_open_surface": "打开 Meridian", "read_file": "读取文件", "view_file": "读取文件",
+            "meridian_open_surface": "打开 Meridian", "meridian_probe_workspace": "检索工作区",
+            "meridian_router_candidates": "可用对话", "meridian_agent_read": "读取外部对话",
+            "meridian_chat_search": "检索历史对话", "meridian_chat_read": "读取历史原文",
+            "meridian_deliverables": "交付物目录", "meridian_state_upsert": "更新约束偏好",
+            "meridian_dispatch": "派发子任务", "read_file": "读取文件", "view_file": "读取文件",
             "edit_file": "修改文件",
             "write_file": "写入文件", "write_to_file": "写入文件", "run_command": "执行命令",
             "replace_file_content": "修改文件", "find_by_name": "查找文件", "grep_search": "搜索内容"]
@@ -136,7 +140,7 @@ package enum ProviderEvent: Sendable {
 }
 
 package enum AgentAccess: String, Sendable {
-    case verify = "仅查证", confirm = "确认后执行", full = "全权代理", routerOnly, noTools
+    case verify = "仅查证", confirm = "确认后执行", full = "全权代理", coordinator, routerOnly, noTools
     package static let interactive: [Self] = [.verify, .confirm, .full]
 }
 
@@ -149,12 +153,22 @@ struct HarnessPolicy: Sendable {
     var collaboration = false
     enum Decision { case allow, reject, ask }
 
+    static let coordinatorTools = [
+        "meridian_work_list", "meridian_work_inspect", "meridian_digest", "meridian_token_stats",
+        "meridian_accounts_status", "meridian_memory_snapshot", "meridian_probe_workspace",
+        "meridian_router_candidates", "meridian_agent_read", "meridian_chat_search",
+        "meridian_chat_read", "meridian_deliverables", "meridian_state_upsert", "meridian_dispatch"
+    ]
+
     func decide(_ call: HarnessCall) -> Decision {
         let name = call.name
         if access == .noTools { return .reject }
         if access == .routerOnly {
             return ["meridian_probe_workspace", "meridian_search_rooms", "meridian_search_context", "meridian_read_transcript",
                     "meridian_work_list", "meridian_work_inspect"].contains(name) ? .allow : .reject
+        }
+        if access == .coordinator && Self.coordinatorTools.contains(name) {
+            return .allow
         }
         if collaboration && ["meridian_agents", "meridian_delegate", "meridian_run_status", "meridian_submit_result"].contains(name) {
             return .allow
@@ -175,7 +189,7 @@ struct HarnessPolicy: Sendable {
         switch access {
         case .verify, .routerOnly, .noTools: return .reject
         case .full: return .allow
-        case .confirm: return grants.contains(name) ? .allow : .ask
+        case .confirm, .coordinator: return grants.contains(name) ? .allow : .ask
         }
     }
 

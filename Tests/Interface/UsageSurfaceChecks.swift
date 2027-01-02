@@ -49,17 +49,20 @@ struct UsageSurfaceChecks {
     // Check every scanline, including the command overlay. Only continuous pale surfaces
     // are subject to the neutral-background rule. Text, artwork and editorial colors vary.
     func coolSurfaces() throws {
-        // Only the V8 decision chip and the pure white → amber card highlight are intentional.
-        let factory = name.hasPrefix("v8-") || name == "07e-compact-history"
+        // Only the V8 decision chip and the pure white → amber card highlight (and its scrimmed/thumbnail tint) are intentional.
+        let factory = name.hasPrefix("v8-") || name.hasPrefix("agent-") || name == "07e-compact-history"
+        let hudThumb = name == "hud-confirm" || name == "hud-unconfirmed"
         for y in 0..<height {
             var warm = 0
             for x in 0..<width {
                 let off = stride * y + x * channels
                 let red = bytes[off], green = bytes[off + 1], blue = bytes[off + 2]
                 if red > blue && blue >= 212 && green >= 215 && red - blue <= 32 {
-                    if factory && x > 424 && red == 255 &&
-                        ((green >= 251 && blue >= 245 && abs(5 * (255 - Int(green)) - 2 * (255 - Int(blue))) <= 4)
-                         || (green == 242 && blue == 218)) { warm = 0; continue }
+                    let warmTint = red >= 238 && Int(red) - Int(blue) <= 10 &&
+                        abs(5 * (Int(red) - Int(green)) - 2 * (Int(red) - Int(blue))) <= 4
+                    if factory && x > 424 && ((red == 255 && ((green >= 251 && blue >= 245 && warmTint) || (green == 242 && blue == 218))) ||
+                        (name.hasPrefix("agent-") && warmTint)) { warm = 0; continue }
+                    if hudThumb && y < 280 && warmTint { warm = 0; continue }
                     warm += 1
                     if warm >= 64 { throw Problem("\(name) warm background at \(x),\(y) px") }
                 } else { warm = 0 }

@@ -34,7 +34,7 @@ extension InterfaceChecks {
         model.navigate(.accounts)
         try require(commands.busy && !commands.visible, "切页误停审批")
         try await Capture.settle(window)
-        try await Capture.click(window, "page-\(Page.pipeline.rawValue)")
+        try await Capture.click(window, ["page-\(Page.agent.rawValue)", "dock-open-full"])
         try await Capture.settle(window)
         try Capture.save(root, work, "wave3-timeline")
         try require(model.page == .pipeline && model.delivery.tab == .timeline && center.items.map(\.id) == ids, "审批未随会话保留")

@@ -81,9 +81,7 @@ import SwiftUI
                     try testViews()
                     try testPanelFields()
                 } else if CommandLine.arguments.contains("--capture") {
-                    try await Task.detached {
-                        try Screens.check(SampleProcessExecutor(work: work, executable: app), keep: true)
-                    }.value
+                    try await Screens.check(work: work, keep: true)
                 } else if CommandLine.arguments.contains("--measure") {
                     try await testPanelRotation(measureIdle: true)
                     try await Task.detached { try IdleSample.measure(app) }.value
@@ -119,10 +117,9 @@ import SwiftUI
                     try await OnboardingChecks.run(work)
                     try BrandChecks.run(proof: nil)
                     try await Task.detached {
-                        let sample = SampleProcessExecutor(work: work, executable: app)
-                        try ResidentProbe.check(sample)
-                        try Screens.check(sample)
+                        try ResidentProbe.check(SampleProcessExecutor(work: work, executable: app))
                     }.value
+                    try await Screens.check(work: work)
                 }
                 try Capture.flush()
                 exit(0)
@@ -165,7 +162,7 @@ import SwiftUI
         func type(_ value: String, _ code: UInt16, cmd: Bool = false) {
             NSApp.sendEvent(key(value, code: code, cmd: cmd, window))
         }
-        let primary = model.visiblePrimaryPages
+        let primary = model.sidebarPages
         try require(Page.allCases == [.agent, .token, .accounts, .board, .pipeline, .memory, .settings] &&
                     !primary.contains(.settings), "Settings must be separate from the business shortcuts")
         var visited = [model.page]

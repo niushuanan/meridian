@@ -38,13 +38,8 @@ extension InterfaceChecks {
         let store = ConfigStore(profile: sample.profile)
         try store.save(Scenes.legacyConfig)
         let model = Workspace(profile: sample.profile, root: store.root, now: Scenes.now)
-        model.navigate(.agent)
         let state = model.agent
-        let controller = DashboardWindow(model, size: Capture.wide)
-        let window = controller.window
-        defer { state.stop(); window.close() }
-        controller.show(activate: false)
-        Capture.isolatePointer(in: window)
+        state.floating = true
         state.stage = .composing
         state.pose = .readyToConfirm
         state.poster = 0.4
@@ -60,10 +55,15 @@ extension InterfaceChecks {
                             lastUserQuestion: "灰度回调接口", updatedAt: Date().addingTimeInterval(-60),
                             title: "测试站 · 排查灰度回调超时", topic: "灰度回调超时排查")
         ]
-        try await Capture.settle(window)
+        let hud = AgentHudPanel(state)
+        state.panel = hud
+        defer { state.stop(); hud.hide() }
+        Capture.isolatePointer(in: hud)
+        hud.orderBack(nil)
+        try await Capture.settle(hud)
 
         // 1. Expanding candidates alone must not open a preview panel before hover or arrow navigation.
-        try await Capture.click(window, "agent-route")
+        try await Capture.click(hud, "agent-route")
         try require(state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
                     "仅展开候选列表时不应提前弹出预览或预读缓存")
 
@@ -71,7 +71,7 @@ extension InterfaceChecks {
         state.hoverCandidate(0, inside: true)
         await state.previewShowTask?.value
         await state.previewTask?.value
-        try await Capture.settle(window)
+        try await Capture.settle(hud)
         guard let panel = state.previewPanel, let previewHost = panel.contentView else {
             throw Problem("悬停有效对话时未弹出右侧预览窗口")
         }
@@ -80,15 +80,15 @@ extension InterfaceChecks {
         try require(state.activeTurnPreview?.replyKind == .answer && state.turnPreviews.count == 1,
                     "未读取到第一条对话的正式问答原文")
         try savePreviewShot(previewHost, work, "candidate-preview-answer")
-        if let root = window.contentView?.superview {
-            try saveSideBySideShot(parent: window, parentView: root, preview: panel, previewView: previewHost,
+        if let hudRoot = hud.contentView {
+            try saveSideBySideShot(parent: hud, parentView: hudRoot, preview: panel, previewView: previewHost,
                                    work: work, name: "candidate-preview-side-by-side")
         }
 
         // 3. Keyboard arrow navigation switches smoothly to thinking turn, and leaving old hover row keeps it open.
         state.focusCandidate(1)
         await state.previewTask?.value
-        try await Capture.settle(window)
+        try await Capture.settle(hud)
         state.hoverCandidate(0, inside: false)
         try await Task.sleep(for: .milliseconds(90))
         try require(state.activeTurnPreview?.replyKind == .thinking && state.previewPanel === panel && panel.isVisible,
@@ -97,7 +97,7 @@ extension InterfaceChecks {
 
         state.focusCandidate(2)
         await state.previewTask?.value
-        try await Capture.settle(window)
+        try await Capture.settle(hud)
         try require(state.activeTurnPreview?.replyKind == .pending && state.activeTurnPreview?.hasHistory == true,
                     "尚未回复的对话未正确进入等待回复态")
         try savePreviewShot(previewHost, work, "candidate-preview-pending")
@@ -105,7 +105,7 @@ extension InterfaceChecks {
         // 4. Switching to a "new conversation" candidate hides the panel without crashing.
         state.candidates[2] = RouterCandidate(client: .antigravity, folderPath: sample.folder.path, topic: "新功能讨论")
         state.hoverCandidate(2, inside: true)
-        try await Capture.settle(window)
+        try await Capture.settle(hud)
         try require(state.previewPanel == nil && state.previewIndex == nil, "悬停新对话时未收起右侧预览窗")
 
         // 5. Re-hovering cached row 0 respects debounce, then returns synchronously without a background disk read.
@@ -123,50 +123,26 @@ extension InterfaceChecks {
                         "预览面板透明出血边异常，卡片阴影或底边被裁切 corner=\(corner) bottom=\(bottomEdge)")
         }
 
-        // 6. Opening command palette or scope overlay closes dropdown and clears preview panel & cache.
+        // 6. Opening command palette or pausing HUD closes dropdown and clears preview panel & cache.
+        guard let list = Capture.frame(hud, "agent-list") else { throw Problem("浮窗未展开候选列表") }
+        try require(!hud.containsSurface(CGPoint(x: list.maxX + 10, y: hud.frame.height - list.minY + 2)),
+                    "预览窗破坏了桌面浮窗的外部点击穿透")
         model.showCommands()
         try require(!state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
                     "打开命令栏后未收起候选预览或未清空缓存")
         model.commands.close()
-        try await Capture.settle(window)
-        try await Capture.click(window, "agent-route")
-        state.hoverCandidate(0, inside: true)
-        await state.previewShowTask?.value
-        await state.previewTask?.value
-        try await Capture.settle(window)
-        try require(state.previewPanel?.isVisible == true, "重新展开候选后预览未恢复")
-        try await Capture.click(window, "agent-scope")
-        try require(state.routing.presented && !state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
-                    "打开路由范围时未关闭候选预览窗")
-        state.routing.close()
-        try await Capture.settle(window)
-        try await Capture.click(window, "agent-route")
-        try require(state.expanded, "关闭路由范围后未能重新展开候选列表")
-        state.hoverCandidate(0, inside: true)
-        await state.previewShowTask?.value
-        await state.previewTask?.value
-        try await Capture.click(window, "agent-candidate-0")
-        try require(!state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
-                    "选定对话后未卸载预览窗或未清空缓存")
-
-        // 7. Desktop floating HUD verifies the preview panel works without breaking HUD click-through.
-        state.floating = true
-        let hud = AgentHudPanel(state)
-        state.panel = hud
-        defer { hud.hide() }
-        Capture.isolatePointer(in: hud)
-        hud.orderBack(nil)
         try await Capture.settle(hud)
         try await Capture.click(hud, "agent-route")
-        guard let list = Capture.frame(hud, "agent-list") else { throw Problem("浮窗未展开候选列表") }
         state.hoverCandidate(0, inside: true)
         await state.previewShowTask?.value
         await state.previewTask?.value
-        try await Capture.settle(hud)
-        try require(state.previewPanel?.isVisible == true && state.previewPanel?.ignoresMouseEvents == true,
-                    "桌面浮窗悬停候选时未弹出预览窗")
-        try require(!hud.containsSurface(CGPoint(x: list.maxX + 10, y: hud.frame.height - list.minY + 2)),
-                    "预览窗破坏了桌面浮窗的外部点击穿透")
+        try await Capture.click(hud, "agent-candidate-0")
+        try require(!state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
+                    "选定对话后未卸载预览窗或未清空缓存")
+        try await Capture.click(hud, "agent-route")
+        state.hoverCandidate(0, inside: true)
+        await state.previewShowTask?.value
+        await state.previewTask?.value
         hud.pause()
         try require(!state.expanded && state.previewPanel == nil && state.turnPreviews.isEmpty,
                     "桌面浮窗失活后未释放预览窗与缓存")

@@ -19,57 +19,23 @@ extension InterfaceChecks {
         let model = Scenes.make()
         model.navigate(.agent)
         let state = model.agent
+        let coordinator = model.coordinator
         state.routing.overview = Scenes.sampleScope()
         let controller = DashboardWindow(model, size: Capture.wide)
         let window = showIdleWindow(controller)
         defer { window.close() }
-        try await waitForControl(window, "agent-idle-card") { model.agentPageVisible }
+        try await waitForControl(window, "superadmin-composer") { model.agentPageVisible }
         try await Capture.settle(window)
-        let home = try Capture.agentLayout(window, idle: true)
-        guard let root = window.contentView?.superview, let send = Capture.frame(window, "agent-idle-send") else {
-            throw Problem("没有显示待机发送位")
+        guard let root = window.contentView?.superview, let view = window.contentView else {
+            throw Problem("主对话窗口未挂载")
         }
-        try require(Capture.frame(window, "agent-idle-item-0") != nil && Capture.frame(window, "agent-send") == nil,
-                    "待机首条未显示，或挂载了真实发送按钮")
+        let wideLayout = try Capture.superadminLayout(window, dockOpen: true)
+        try require(Capture.frame(window, "page-\(Page.pipeline.rawValue)") == nil &&
+                    Capture.frame(window, "agent-idle-card") == nil,
+                    "左上侧栏仍出现交付流水线，或主对话仍停留在旧待机卡片")
+        try checkBorderlessSurfaces(view, dock: wideLayout.dock!, chat: wideLayout.chat, composer: wideLayout.composer)
         try Capture.save(root, work, "agent-home-wide")
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            if CommandLine.arguments.contains("--chrome") {
-                let film = try NativeFilm(work, "agent-idle-carousel", frames: 72)
-                let clock = ContinuousClock(), start = clock.now
-                for frame in 0..<72 {
-                    try await clock.sleep(until: start + .milliseconds(frame * 50))
-                    try autoreleasepool { film.add(try NativeFilm.image(root), delay: 0.05) }
-                    try require(Capture.agentLayout(window, idle: true) == home && Capture.frame(window, "agent-idle-send") == send,
-                                "轮播第 \(frame) 帧的外框或底栏发生位移")
-                }
-                try film.finish()
-            }
-            try await waitForControl(window, "agent-idle-item-1", timeout: .seconds(4)) {
-                Capture.frame(window, "agent-idle-item-0") == nil
-            }
-            model.navigate(.token)
-            try await Task.sleep(for: .seconds(3))
-            model.navigate(.agent)
-            try await Capture.settle(window)
-            try require(Capture.frame(window, "agent-idle-item-1") != nil, "切走页面后待机胶囊仍在轮播")
-        }
-        let catalog = ContextSnapshot(candidates: [RouterCandidate(client: .antigravity, folderPath: "/Preview/Meridian")],
-                                      profile: work)
-        state.snapshot = Task { catalog }
-        let tap = Task { @MainActor in try await Capture.click(window, "agent-idle-send") }
-        try await waitForControl(window, "agent-editor")
-        for _ in 0..<12 {
-            try require(Capture.agentLayout(window, idle: false) == home, "点击接管时精灵或双胶囊跳动")
-            try await Task.sleep(for: .milliseconds(16))
-        }
-        try await tap.value
-        try require(state.stage == .composing && state.prompt.isEmpty && window.firstResponder === state.editor &&
-                    state.editor != nil && state.target?.isNew == true && !state.canSend && state.shipment == nil,
-                    "点击待机发送位没有聚焦新对话空草稿或发生误投")
-        try Capture.save(root, work, "agent-idle-takeover-wide")
-        state.reset()
-        window.setContentSize(DashboardWindow.compact)
-        try await Capture.settle(window)
+
         func press(_ value: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], type: NSEvent.EventType = .keyDown) {
             let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -77,6 +43,60 @@ extension InterfaceChecks {
                                          isARepeat: false, keyCode: code)!
             NSApp.sendEvent(event)
         }
+
+        // Dock filters, decision drawer over chat only, and quote-to-composer.
+        try await Capture.click(window, "dock-filter-needs")
+        try require(Capture.frame(window, "dock-task-work-0") != nil, "左侧交付栏待拍板筛选丢失任务")
+        try await Capture.click(window, "dock-filter-today")
+        try require(Capture.frame(window, "dock-task-work-5") != nil, "左侧交付栏今日筛选丢失已收工任务")
+        try await Capture.click(window, "dock-filter-active")
+        try await Capture.click(window, "dock-task-work-0")
+        try await Capture.settle(window)
+        guard let drawer = Capture.frame(window, "decision-drawer") else { throw Problem("点击左侧交付栏未打开详情抽屉") }
+        try require(drawer.minX >= wideLayout.dock!.maxX - 1 && Capture.frame(window, "delivery-dock") != nil,
+                    "详情抽屉遮挡了左侧交付栏")
+        try Capture.save(root, work, "agent-drawer-wide")
+        press("\u{1B}", 53)
+        try await Capture.settle(window)
+        try require(model.delivery.inspected == nil, "Esc 未能关闭主对话页上的任务详情抽屉")
+
+        try await Capture.click(window, "dock-quote-work-0")
+        try require(coordinator.quoted?.taskID == "work-0" && Capture.frame(window, "composer-quote") != nil,
+                    "点击引用按钮未在白底输入区显示引用条")
+        try await Capture.click(window, "composer-quote-clear")
+        try require(coordinator.quoted == nil && Capture.frame(window, "composer-quote") == nil, "未能取消引用任务")
+
+        // Working-state preferences tray: open, add rule, dismiss, Esc close.
+        try await Capture.click(window, "agent-preferences")
+        try await waitForControl(window, "preferences-tray")
+        try await Task.sleep(for: .milliseconds(280))
+        try await Capture.settle(window)
+        try require(coordinator.preferencesOpen && Capture.frame(window, "preferences-tray") != nil, "未展开偏好面板")
+        try Capture.save(root, work, "agent-preferences-wide")
+        try await Capture.click(window, "preferences-input")
+        guard let prefField = window.firstResponder as? NSTextView else { throw Problem("偏好输入框未获焦点") }
+        prefField.insertText("始终保持零描边纯白输入区", replacementRange: prefField.selectedRange())
+        try await Capture.settle(window)
+        let beforeRules = coordinator.activeConstraints.count
+        try await Capture.click(window, "preferences-add")
+        try require(coordinator.activeConstraints.count == beforeRules + 1 &&
+                    coordinator.activeConstraints.first?.text == "始终保持零描边纯白输入区", "未新增偏好规则")
+        let addedID = coordinator.activeConstraints[0].id
+        try await Capture.click(window, "pref-dismiss-" + addedID)
+        try require(!coordinator.activeConstraints.contains { $0.id == addedID }, "未移除刚新增的偏好规则")
+        window.makeFirstResponder(nil)
+        press("\u{1B}", 53)
+        try await Capture.settle(window)
+        try require(!coordinator.preferencesOpen, "Esc 未收起偏好面板")
+
+        // Keyboard shortcut ⌘⇧D toggles dock; wide header keycaps record wake & capture bindings.
+        press("d", 2, [.command, .shift])
+        try await Capture.settle(window)
+        try require(!coordinator.dockOpen && Capture.frame(window, "delivery-dock") == nil, "⌘⇧D 未收起左侧交付栏")
+        press("d", 2, [.command, .shift])
+        try await Capture.settle(window)
+        try require(coordinator.dockOpen && Capture.frame(window, "delivery-dock") != nil, "⌘⇧D 未恢复左侧交付栏")
+
         var keys = [Message.Action]()
         state.recorder.notify = { keys.append($0.action) }
         try await Capture.click(window, "agent-key")
@@ -103,65 +123,41 @@ extension InterfaceChecks {
         press("\u{1B}", 53)
         try require(state.recorder.captureBinding.label == "F6" && !state.recorder.recording, "Cancel changed capture binding")
 
-        let compact = try Capture.agentLayout(window, idle: true)
-        try Capture.save(root, work, "agent-home-compact")
-        state.snapshot = Task { catalog }
-        press("b", 11)
+        // Compact 960×640 keeps Left Dock open at 248pt and white composer unobstructed.
+        window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
-        try require(Capture.agentLayout(window, idle: false) == compact && state.prompt == "b" && state.stage == .composing &&
-                    !state.floating && window.firstResponder === state.editor && state.shipment == nil,
-                    "直接打字时双胶囊移动、首字丢失或混入了待机口述")
-        try Capture.save(root, work, "agent-idle-typing-compact")
-        print("PASS Commander · idle → editor · wide \(home.route), compact \(compact.route) · identical hero and both capsules")
-        state.reset()
+        _ = try Capture.superadminLayout(window, dockOpen: true)
+        try Capture.save(root, work, "agent-home-compact")
+
+        // Main-window inline voice dictation, typing takeover, IME isolation, and send.
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
-        try await Capture.click(window, "agent-hero")
-        try require(state.stage == .listening && !state.floating, "Page opened the desktop HUD")
+        try Capture.save(root, work, "agent-home-standard")
+        try await Capture.click(window, "composer-mic")
+        try require(state.stage == .listening && !state.floating && Capture.frame(window, "composer-listening") != nil,
+                    "点击麦克风未在主窗输入区开始内联聆听")
         press("A", 0)
-        try require(state.prompt.isEmpty && state.inputKeys.first?.keyCode == 0, "First key bypassed the input method")
         try await Capture.settle(window)
-        try require(state.prompt == "A" && state.stage == .composing && state.inputKeys.isEmpty &&
-                    window.firstResponder === state.editor, "First key did not reach the native editor")
-        Scenes.composed(state)
-        try await Capture.settle(window)
-        press("\t", 48)
-        try require(state.expanded && state.selected == 0, "Tab did not open the route selector")
-        press("\u{F701}", 125)
-        press("\r", 36)
-        try require(state.target?.client == .codex && !state.expanded && !state.sending, "Return sent while choosing a route")
-        press("\t", 48)
-        press("3", 20)
-        try require(state.target?.isNew == true, "Numeric route selection")
-        press("\t", 48)
-        press("\u{1B}", 53)
-        try require(!state.expanded && state.stage == .composing, "Escape lost a pending prompt")
-        try await Capture.click(window, "agent-editor")
-        guard let editor = state.editor, editor.window === window else { throw Problem("Missing prompt editor") }
-        window.makeFirstResponder(editor)
+        try require(coordinator.draft == "A" && state.stage == .idle && window.firstResponder === coordinator.editor,
+                    "聆听中直接打字未切换到主对话白底输入框")
+        guard let editor = coordinator.editor, editor.window === window else { throw Problem("Missing coordinator editor") }
         editor.setSelectedRange(.init(location: editor.string.utf16.count, length: 0))
-        state.streaming = true
-        state.promptBusy = true
-        try require(!state.canSend && !state.awaitingText, "Streaming prompt should be editable before send")
         press("\r", 36, .shift)
         editor.insertText("保留原功能", replacementRange: editor.selectedRange())
-        try require(state.prompt.hasSuffix("\n保留原功能") && !state.streaming && state.canSend,
-                    "Shift Return or Chinese editing did not take over the draft")
+        try require(coordinator.draft == "A\n保留原功能" && coordinator.canSend, "Shift Return or Chinese editing failed")
+        let countBeforeSend = coordinator.messages.count
         editor.setMarkedText("ni", selectedRange: .init(location: 2, length: 0), replacementRange: editor.selectedRange())
         let confirm = key("\r", code: 36, cmd: false, window)
-        try require(editor.hasMarkedText() && !model.shortcut(confirm) && !state.sending, "IME confirmation triggered delivery")
+        try require(editor.hasMarkedText() && !model.shortcut(confirm) && coordinator.messages.count == countBeforeSend,
+                    "IME confirmation triggered send")
         editor.unmarkText()
-        try require(state.flight.runway == nil, "Idle navigation opened a desktop runway")
-        try await Capture.click(window, "sidebar-toggle")
-        guard let title = Capture.frame(window, "page-switcher") else { throw Problem("Missing compact page title") }
-        state.delivered(Scenes.receipt)
-        try await Task.sleep(for: .milliseconds(950))
-        try await Capture.settle(window)
-        try require(state.flight.arrived && state.prompt.isEmpty && state.stage == .idle, "Failed dispatch handoff")
-        try require(Capture.frame(window, "page-switcher") == title && state.flight.runway == nil,
-                    "Main window dispatch moved the switcher or opened a desktop runway")
-        try await Capture.click(window, "agent-pipeline")
-        try require(model.page == .pipeline && state.flight.receipt == nil, "Handoff did not open the pipeline")
+        try await Capture.click(window, "agent-send")
+        try require(coordinator.messages.count == countBeforeSend + 1 && coordinator.draft.isEmpty, "发送消息未写入主对话流")
+
+        try await Capture.click(window, "dock-open-full")
+        try require(model.page == .pipeline, "左侧交付栏展开按钮未切到完整交付看板")
+
+        // Global floating AgentHudPanel remains 100% isolated from main window navigation & closure.
         model.handle(Message(.voiceToggle))
         try await Capture.settle(window)
         try require(state.floating && state.panel?.isVisible == true && model.page == .pipeline, "Global wake navigated the main window")
@@ -183,19 +179,35 @@ extension InterfaceChecks {
         try await testScopeEditing()
         try await testIdleFeed(work)
         try await testCandidatePreview(work)
-        print("PASS Agent · keycap, typing, IME, Tab, candidate selection, pipeline handoff, panel isolation, attachment retry")
+        print("PASS Agent · Superadmin borderless chat, left dock, #FFFFFF composer, preferences, voice/IME, HUD isolation & receipts")
     }
 
-    private func checkCaptureConsent(_ state: AgentState, _ target: WindowTarget, _ png: Data) async throws {
+    private func checkBorderlessSurfaces(_ view: NSView, dock: CGRect, chat: CGRect, composer: CGRect) throws {
+        let image = try Capture.raster(view)
+        var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
+        func sample(_ x: CGFloat, _ y: CGFloat, _ expected: [Int], _ label: String) throws {
+            image.getPixel(&pixel, atX: Int(x * 2), y: Int(y * 2))
+            try require(zip(pixel, expected).allSatisfy { abs($0 - $1) <= 2 },
+                        "\(label) at (\(Int(x)),\(Int(y))) read \(pixel), expected \(expected)")
+        }
+        try sample(dock.minX + 6, dock.maxY - 6, [255, 255, 255], "Left Delivery Dock ground")
+        try sample(chat.minX + 6, chat.minY + 18, [244, 244, 246], "Superadmin Chat ground")
+        try sample(composer.midX, composer.minY + 14, [255, 255, 255], "Pure-white App Composer interior")
+        try sample(composer.midX, composer.minY + 3, [244, 244, 246], "Borderless gap above App Composer")
+        try sample(composer.midX, composer.maxY - 12, [244, 244, 246], "Zero-shadow ground below App Composer")
+    }
+
+    private func checkCaptureConsent(_ state: AgentState, _ coordinator: CoordinatorState,
+                                     _ target: WindowTarget, _ png: Data) async throws {
         state.stage = .composing
         state.captureWindow(target, onPage: true, image: { _ in throw Problem("截屏被拒绝") })
         await state.windowCapture?.value
-        try require(state.issue == "截屏被拒绝" && state.attachments.isEmpty, "拒绝截屏后仍附上了图片")
+        try require(coordinator.issue == "截屏被拒绝" && coordinator.attachments.isEmpty, "拒绝截屏后仍附上了图片")
         state.captureWindow(target, onPage: true, image: { _ in png })
         let cancelled = state.windowCapture
         state.reset()
         await cancelled?.value
-        try require(cancelled != nil && state.attachments.isEmpty, "取消截图后仍附上了图片")
+        try require(cancelled != nil && coordinator.attachments.isEmpty, "取消截图后仍附上了图片")
     }
 
     private func testAgentDelivery(_ work: URL) async throws {
@@ -209,8 +221,10 @@ extension InterfaceChecks {
         try store.save(config)
         let model = Workspace(profile: profile, root: store.root)
         let state = model.agent
+        let coordinator = model.coordinator
         defer {
             state.stop()
+            coordinator.stop()
             try? FileManager.default.removeItem(at: profile)
         }
         let desk = profile.appending(path: ".gemini/config/meridian-monitor")
@@ -227,32 +241,33 @@ extension InterfaceChecks {
         paste.setData(try Capture.raster(root).representation(using: .png, properties: [:]), forType: .png)
         guard let png = paste.data(forType: .png) else { throw Problem("缺少隔离窗口样本") }
         let target = WindowTarget(id: 73, pid: 72, bounds: CGRect(x: 0, y: 0, width: 960, height: 640))
-        try await checkCaptureConsent(state, target, png)
+        try await checkCaptureConsent(state, coordinator, target, png)
         state.stage = .listening
         state.held = true
-        try require(state.attach(paste), "录音中粘贴截图失败")
-        await state.importing?.value
-        try require(state.stage == .listening && state.held && state.attachments.count == 1 && !state.canSend,
-                    "粘贴图片中断了录音或提前启用了发送")
+        try require(coordinator.attach(paste), "主窗粘贴截图失败")
+        await coordinator.finish()
+        try require(state.stage == .listening && state.held && coordinator.attachments.count == 1,
+                    "粘贴图片中断了录音或未附到主对话输入区")
         state.captureWindow(target, onPage: true, image: { _ in png })
-        try require(state.savingFiles, "截图还没保存就允许发送")
         await state.windowCapture?.value
-        print("PASS Snap-Shot · denied and cancelled captures stay clean, PNG attaches without interrupting recording")
-        try require(state.stage == .listening && state.held && state.attachments.count == 2 &&
-                    state.attachments.last?.isImage == true &&
-                    state.shipment == nil && state.prompt.isEmpty, "窗口截图脱离了当前草稿或提前发送")
-        state.held = false
-        state.attachments.removeFirst()
-        Scenes.composed(state)
+        print("PASS Snap-Shot · denied and cancelled captures stay clean, PNG attaches to Superadmin without interrupting recording")
+        try require(state.stage == .listening && state.held && coordinator.attachments.count == 2 &&
+                    coordinator.attachments.last?.isImage == true && coordinator.draft.isEmpty,
+                    "窗口截图脱离了当前主对话草稿")
+        state.held = false; state.stage = .idle
         try await Capture.settle(window)
         try require(Capture.frame(window, "agent-capture") != nil, "未找到窗口截图按钮")
         try Capture.save(root, work, "commander-snapshot-compact")
         try await Capture.click(window, "agent-attachment-0")
-        try await waitForControl(window, "agent-image-full")
-        try require(state.previewAttachment?.id == state.attachments.first?.id, "点击输入框图片未打开放大预览")
-        try require(model.shortcut(key("\u{1B}", code: 53, cmd: false, window)) && state.previewAttachment == nil &&
-                    state.stage == .composing, "Esc 关闭大图预览不应清空当前草稿")
+        try await Capture.settle(window)
+        try require(model.delivery.preview != nil, "点击主对话附件缩略图未打开大图预览")
+        try require(model.shortcut(key("\u{1B}", code: 53, cmd: false, window)) && model.delivery.preview == nil,
+                    "Esc 未关闭附件大图预览")
+        window.close()
+
+        // Verify HUD bridge retry, preset cancel, passive receipt, uncertain creation & Codex unverified submit.
         state.reset()
+        state.floating = true
         Scenes.composed(state)
         state.selectPreset("standard-dev")
         try require(state.attach(paste), "No screenshot on the pasteboard")
@@ -261,25 +276,22 @@ extension InterfaceChecks {
         state.add([file])
         try require(!state.canSend, "The send action enabled during import")
         await state.importing?.value
-        let files = state.attachments
-        let prompt = state.prompt
+        let files = state.attachments, prompt = state.prompt
         try require(files.count == 2 && files[0].isImage && files[1].name == "说明.txt" &&
                     files.allSatisfy { $0.url.exists } && state.canSend, "Import did not preserve both attachments in order")
+        let hud = AgentHudPanel(state)
+        state.panel = hud
+        Capture.isolatePointer(in: hud)
+        hud.orderBack(nil)
         state.send()
         await state.shipment?.value
         try require(!state.issue.isEmpty && state.retry && !state.sending &&
                     state.prompt == prompt && state.attachments == files, "Bridge failure lost the draft")
-        try await Capture.settle(window)
-        guard let issue = Capture.frame(window, "agent-issue"),
-              let preset = Capture.frame(window, "agent-preset"),
-              let retry = Capture.frame(window, "agent-send") else { throw Problem("报错时工具栏消失") }
-        try require(issue.maxY <= preset.minY && preset.maxX < retry.minX && retry.maxY <= window.frame.height &&
-                    state.activePreset?.id == "standard-dev", "小窗报错提示遮挡了预设或重试按钮")
-        try Capture.save(root, work, "agent-issue-preset-compact")
-        try await Capture.click(window, ["agent-preset", "agent-preset-none"])
+        try await Capture.settle(hud)
+        try await Capture.click(hud, ["agent-preset", "agent-preset-none"])
         try require(state.activePreset == nil && state.retry && !state.issue.isEmpty, "重试前没有取消原预设")
         try Data().write(to: desk.appending(path: "dispatch-bridge.alive"))
-        try await Capture.click(window, "agent-send")
+        try await Capture.click(hud, "agent-send")
         let queue = desk.appending(path: "queue")
         let stop = ContinuousClock.now + .seconds(3)
         var path: URL?
@@ -289,11 +301,7 @@ extension InterfaceChecks {
             try await Task.sleep(for: .milliseconds(20))
         }
         guard let path else { throw Problem("Retry did not submit to the local queue") }
-        let request = try Data(contentsOf: path)
-        try require(object(request)?.text("prompt") == prompt, "重试仍然追加了已取消的预设")
-        window.close()
-        try require(state.sending && state.panel?.isVisible == true && state.panel?.acceptsKeys == false &&
-                    state.prompt == prompt && state.attachments == files, "Closing the main window interrupted a delivery")
+        try require(object(try Data(contentsOf: path))?.text("prompt") == prompt, "重试仍然追加了已取消的预设")
         let parent = desk.appending(path: "receipts")
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         try Data(#"{"ok":true,"conversationId":"board","projectId":"sample","mode":"agentapi-as-user"}"#.utf8)
@@ -301,7 +309,6 @@ extension InterfaceChecks {
         await state.shipment?.value
         try require(state.stage == .dispatched && state.flight.receipt?.conversationID == "board" &&
                     state.flight.receipt?.taskID.isEmpty == false, "Confirmed request was not linked to its task")
-        print("PASS Window closure · live recording retained, pending page delivery attached to passive HUD until receipt")
         state.stop()
         Scenes.composed(state)
         state.attachments = files
@@ -310,7 +317,7 @@ extension InterfaceChecks {
         var next: URL?
         let timeout = ContinuousClock.now + .seconds(3)
         while next == nil && ContinuousClock.now < timeout {
-            next = try FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil)
+            next = try? FileManager.default.contentsOfDirectory(at: queue, includingPropertiesForKeys: nil)
                 .first { $0 != path && $0.pathExtension == "json" }
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -327,9 +334,7 @@ extension InterfaceChecks {
         let thread = UUID().uuidString.lowercased()
         try CodexControlFixture.installCodexCLI(in: profile, newThreadID: thread, writeQueueDB: false)
         _ = try CodexControlFixture.seedThread(in: profile, id: thread, cwd: profile.path, title: "未确认投递", running: true)
-        state.stage = .composing
-        state.prompt = prompt
-        state.attachments = files
+        state.stage = .composing; state.prompt = prompt; state.attachments = files
         state.candidates = [RouterCandidate(client: .codex, folderPath: profile.path, conversationId: thread)]
         state.send()
         await state.shipment?.value

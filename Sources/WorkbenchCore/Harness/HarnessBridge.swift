@@ -46,14 +46,15 @@ package actor HarnessBridge {
         return value
     }
 
-    private func acp(_ provider: RuntimeProvider, purpose: Purpose) async -> ACPDriver {
-        let profile = MCPProfile(purpose)
-        let key = profile.rawValue + ":" + provider.id
+    private func acp(_ provider: RuntimeProvider, purpose: Purpose, profile: MCPProfile? = nil,
+                     idleDelay: Duration? = nil) async -> ACPDriver {
+        let resolved = profile ?? MCPProfile(purpose)
+        let key = resolved.rawValue + ":" + provider.id
         if let existing = drivers[key] {
             if existing.provider == provider { return existing }
             await existing.shutdown()
         }
-        let driver = ACPDriver(installation, provider: provider, profile: profile, idleDelay: idleDelay)
+        let driver = ACPDriver(installation, provider: provider, profile: resolved, idleDelay: idleDelay ?? self.idleDelay)
         drivers[key] = driver
         return driver
     }
@@ -70,11 +71,23 @@ package actor HarnessBridge {
         return true
     }
 
+    func remoteID(for id: String) -> String? { sessions[id]?.remoteID }
+
+    func activeProviderID(_ purpose: Purpose = .interactive) -> String? {
+        try? provider(purpose).id
+    }
+
     package func open(resuming id: String? = nil, purpose: Purpose = .interactive,
                       instruction: String = "") async throws -> HarnessSession {
+        try await open(resuming: id, purpose: purpose, instruction: instruction, profile: nil, idleDelay: nil)
+    }
+
+    func open(resuming id: String? = nil, purpose: Purpose = .interactive,
+              instruction: String = "", profile: MCPProfile?,
+              idleDelay: Duration? = nil) async throws -> HarnessSession {
         let value = try provider(purpose)
         if value.driver == .acp {
-            let driver = await acp(value, purpose: purpose)
+            let driver = await acp(value, purpose: purpose, profile: profile, idleDelay: idleDelay)
             let previous = id.flatMap { sessions[$0] }
             let key = previous?.driver === driver ? previous?.remoteID : id
             var session = try await driver.open(resuming: key, purpose: purpose, instruction: instruction)
@@ -174,10 +187,16 @@ package actor HarnessBridge {
         await entry.driver?.cancel(entry.remoteID)
     }
 
-    package func close(_ id: String) async {
+    package func close(_ id: String, releaseDriver: Bool = false) async {
         guard let entry = sessions.removeValue(forKey: id) else { return }
         entry.request?.cancel()
-        await entry.driver?.close(entry.remoteID)
+        guard let driver = entry.driver else { return }
+        await driver.close(entry.remoteID)
+        if releaseDriver && !sessions.values.contains(where: { $0.driver === driver }) {
+            let key = driver.profile.rawValue + ":" + driver.provider.id
+            if drivers[key] === driver { drivers.removeValue(forKey: key) }
+            await driver.shutdown()
+        }
     }
 
     package func shutdown() async {

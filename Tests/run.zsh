@@ -273,7 +273,7 @@ elif (( ${@[(I)--benchmark]} )); then
 elif (( ${@[(I)--factory]} )); then
     MERIDIAN_RELEASE_BINARY="$cli" $sandbox "$fixtures" "$bin/MeridianInterface" "$release" --capture-qa --factory
 elif (( ${@[(I)--capture]} )); then
-    $sandbox "$fixtures" "$bin/MeridianInterface" "$release" --capture
+    $sandbox "$fixtures" "$bin/MeridianInterface" "$release" --capture-qa --capture
     if [[ -e "$project/dist/QA" ]]; then
         previous="$(mktemp -d "$project/.build/prior-qa.XXXXXXXX")"
         mv "$project/dist/QA" "$previous/"

@@ -88,14 +88,7 @@ extension OnboardingChecks {
                     "第 4 步监控环境与 SSH 凭据未落盘")
         try Capture.save(root, work, "tour-monitor-filled")
 
-        // Step 5: Pipeline — toggle Agent directly in config
-        try await click("tour-next")
-        try await verifyCard(4, size: "standard")
-        let hadCodex = model.config.value.agent("codex")?.enabled == true
-        try await click("tour-agent-codex")
-        try require((try store.load().agent("codex")?.enabled == true) == !hadCodex, "第 5 步 Agent 开关未落盘")
-
-        // Compact window check across all 5 steps in reverse
+        // Compact window check across all 4 steps in reverse
         window.setContentSize(DashboardWindow.compact)
         try await Capture.settle(window)
         for index in tour.stations.indices.reversed() {
@@ -105,7 +98,7 @@ extension OnboardingChecks {
         window.setContentSize(DashboardWindow.standard)
         try await Capture.settle(window)
         for _ in 0..<tour.stations.count { try await click("tour-next") }
-        print("PASS Tour · 5 interactive spotlight steps, real config persistence, typing isolation and compact layout")
+        print("PASS Tour · 4 interactive spotlight steps, real config persistence, typing isolation and compact layout")
     }
 
     private static func checkScrimContrast(_ root: NSView, card: CGRect) throws {

@@ -19,8 +19,7 @@ extension InterfaceChecks {
         for page in Page.allCases {
             model.navigate(page)
             if page == .agent {
-                Scenes.composed(model.agent)
-                model.agent.prompt = (1...24).map { "第 \($0) 行长文本用于验证提示词编辑器的滚动与无滑条表现。" }.joined(separator: "\n")
+                model.coordinator.draft = (1...24).map { "第 \($0) 行长文本用于验证提示词编辑器的滚动与无滑条表现。" }.joined(separator: "\n")
             } else if page == .board {
                 let today = model.board.snapshot.today
                 let extra = (1...5).map { i in
@@ -45,7 +44,7 @@ extension InterfaceChecks {
                 }
                 try await verifyScroll(brief.contentView, in: window, dy: 200, label: "board brief")
             } else if page == .agent {
-                guard let editor = model.agent.editor?.enclosingScrollView else {
+                guard let editor = model.coordinator.editor?.enclosingScrollView else {
                     throw Problem("Missing PromptEditor scroll view")
                 }
                 editor.contentView.scroll(to: .zero)

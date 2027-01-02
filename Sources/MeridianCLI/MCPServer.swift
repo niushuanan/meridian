@@ -5,13 +5,15 @@ import WorkbenchCore
 @MainActor final class MCPServer {
     let app: Meridian
     let router: Bool
+    let coordinator: Bool
     let scope: String?
 
-    init(_ app: Meridian, router: Bool) {
+    init(_ app: Meridian, router: Bool, coordinator: Bool = false) {
         self.app = app
         self.router = router
+        self.coordinator = coordinator
         let env = ProcessInfo.processInfo.environment
-        scope = !router && env["MERIDIAN_CONTEXT"] == "collaboration" ? env["MERIDIAN_EXECUTION"] ?? "" : nil
+        scope = !router && !coordinator && env["MERIDIAN_CONTEXT"] == "collaboration" ? env["MERIDIAN_EXECUTION"] ?? "" : nil
     }
 
     func run() async throws {
@@ -53,7 +55,7 @@ import WorkbenchCore
         case "tools/list", "tools/call":
             do { WorkbenchConfig.present(try app.configStore.load()) }
             catch _ { return error(-32603, "请先检查工作台配置。") }
-            let tools = MCPTools.catalog(router: router, collaboration: scope != nil)
+            let tools = MCPTools.catalog(router: router, collaboration: scope != nil, coordinator: coordinator)
             if method == "tools/list" { result = ["tools": tools]; break }
             let name = params.text("name")
             guard tools.contains(where: { $0.text("name") == name }) else { return error(-32602, "Unknown tool") }
@@ -115,6 +117,7 @@ import WorkbenchCore
         case "meridian_codex_relay" where args.text("action") == "read":
             return try EvidenceArchive(profile: app.profile).conversation(args.text("thread"), allMessages: args["allMessages"] as? Bool == true)
         default:
+            if coordinator, let handled = try await CoordinatorMCP.call(name, args, app: app) { return handled }
             guard ProcessInfo.processInfo.environment["MERIDIAN_CONTEXT"] == "interactive", !app.isolated else { throw Problem("此操作需要在命令栏或终端确认。") }
             switch name {
             case "meridian_codex_relay": return try CodexRelay(args).deliver(profile: app.profile)
