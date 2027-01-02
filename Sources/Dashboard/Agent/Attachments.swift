@@ -105,13 +105,10 @@ struct AttachmentStrip: View {
                                    remove: { state.removeAttachment(file.id) })
                 }
                 if state.windowCapture != nil {
-                    HStack(spacing: 5) {
-                        Image(systemName: "camera").ui(12, .medium, HudPalette.muted)
-                        Text("截图中").ui(11, .medium, HudPalette.muted)
-                    }
-                    .frame(width: 76, height: 48)
-                    .insetWell(radius: 10, color: HudPalette.hover)
-                    .accessibilityLabel("正在截取窗口")
+                    Text("截图中").ui(11, .medium, HudPalette.muted)
+                        .frame(width: 72, height: 48)
+                        .insetWell(radius: 10, color: HudPalette.hover)
+                        .accessibilityLabel("正在截取窗口")
                 }
             }
         }
@@ -140,7 +137,7 @@ private struct AttachmentChip: View {
                 let width = imageWidth
                 ZStack(alignment: .topTrailing) {
                     Button { open?() } label: {
-                        ZStack {
+                        Group {
                             if let thumbnail {
                                 Image(decorative: thumbnail, scale: 2).resizable().interpolation(.high)
                                     .scaledToFill().frame(width: width, height: 48)
@@ -148,12 +145,8 @@ private struct AttachmentChip: View {
                                 Image(systemName: "photo").foregroundStyle(HudPalette.muted)
                                     .frame(width: width, height: 48)
                             }
-                            if hovered {
-                                Color.black.opacity(0.24)
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .ui(11, .semibold, .white)
-                            }
                         }
+                        .opacity(hovered ? 0.86 : 1)
                         .frame(width: width, height: 48).contentShape(Rectangle())
                     }
                     .controlID("agent-attachment-\(index)")

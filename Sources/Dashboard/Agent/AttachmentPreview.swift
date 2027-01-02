@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import Instrument
 import WorkbenchCore
 
@@ -9,6 +8,16 @@ extension AgentState {
     var previewAttachment: RouterAttachment? {
         guard let previewAttachmentID else { return nil }
         return imageAttachments.first { $0.id == previewAttachmentID }
+    }
+
+    func previewCaption(_ file: RouterAttachment) -> String {
+        let images = imageAttachments
+        var parts = [file.name]
+        if images.count > 1, let index = images.firstIndex(where: { $0.id == file.id }) {
+            parts.append("\(index + 1) / \(images.count)")
+        }
+        parts.append(ByteCountFormatter.string(fromByteCount: file.bytes, countStyle: .file))
+        return parts.joined(separator: " · ")
     }
 
     func openAttachmentPreview(_ file: RouterAttachment) {
@@ -34,8 +43,8 @@ extension AgentState {
         let images = imageAttachments
         guard images.count > 1, let id = previewAttachmentID,
               let index = images.firstIndex(where: { $0.id == id }) else { return }
-        let next = (index + delta + images.count) % images.count
-        previewAttachmentID = images[next].id
+        previewAttachmentID = images[(index + delta + images.count) % images.count].id
+        attachmentPanel?.refresh()
     }
 
     func removeAttachment(_ id: String) {
@@ -47,97 +56,19 @@ extension AgentState {
         let remaining = imageAttachments
         if let index, !remaining.isEmpty {
             previewAttachmentID = remaining[min(index, remaining.count - 1)].id
+            attachmentPanel?.refresh()
         } else {
             closeAttachmentPreview()
         }
     }
 }
 
-struct AttachmentLightbox: View {
-    let state: AgentState
-    let file: RouterAttachment
-    var roundedPanel = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var player = MediaPlayer()
-
-    private var images: [RouterAttachment] { state.imageAttachments }
-    private var currentIndex: Int { images.firstIndex(where: { $0.id == file.id }) ?? 0 }
-
-    private var caption: String {
-        var parts = [file.name]
-        if images.count > 1 { parts.append("\(currentIndex + 1) / \(images.count)") }
-        if let info = player.info { parts.append("\(info.width)×\(info.height)") }
-        parts.append(ByteCountFormatter.string(fromByteCount: file.bytes, countStyle: .file))
-        return parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        GeometryReader { area in
-            ZStack {
-                Color.black.opacity(roundedPanel ? 0.84 : 0.72).contentShape(Rectangle())
-                    .onTapGesture { state.closeAttachmentPreview() }
-                if let image = player.image {
-                    Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .controlID("agent-image-full")
-                        .padding(.horizontal, images.count > 1 ? 72 : 56).padding(.vertical, 54)
-                } else if player.failed {
-                    Text("图片暂时无法打开，请重新截取或添加。").ui(14, .medium, .white)
-                }
-            }
-            .overlay {
-                if images.count > 1 {
-                    HStack {
-                        stepButton("chevron.left", "上一张", -1).controlID("agent-image-prev")
-                        Spacer()
-                        stepButton("chevron.right", "下一张", 1).controlID("agent-image-next")
-                    }.padding(.horizontal, 16)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                Button { state.closeAttachmentPreview() } label: {
-                    Image(systemName: "xmark").ui(15, .medium, .white)
-                        .frame(width: 34, height: 34).contentShape(Rectangle())
-                }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭大图")
-                    .controlID("agent-image-close").padding(14)
-            }
-            .overlay(alignment: .bottom) {
-                HStack(spacing: 12) {
-                    Text(caption).ui(12.5, .medium, .white).lineLimit(1)
-                    if !player.failed {
-                        Button("在访达显示") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
-                            .ui(12, .medium, .white.opacity(0.86)).buttonStyle(.plain).focusEffectDisabled()
-                    }
-                    if !state.locked {
-                        Button("移除") { state.removeAttachment(file.id) }
-                            .ui(12, .medium, HudPalette.warning).buttonStyle(.plain).focusEffectDisabled()
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .background(Color.black.opacity(0.46), in: Capsule())
-                .padding(.horizontal, 48).padding(.bottom, 14)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: roundedPanel ? 18 : 0, style: .continuous))
-            .onChange(of: file.url.path, initial: true) { _, path in
-                let pixels = max(960, Int(max(area.size.width, area.size.height) * 2))
-                player.load(WorkMedia(path: path), pixels: pixels, animate: !reduced, autoplay: !reduced)
-            }
-            .onDisappear { player.clear() }
-        }
-    }
-
-    private func stepButton(_ icon: String, _ label: String, _ delta: Int) -> some View {
-        Button { state.stepAttachmentPreview(delta) } label: {
-            Image(systemName: icon).ui(15, .semibold, .white)
-                .frame(width: 36, height: 36)
-                .background(Color.black.opacity(0.42), in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel(label)
-    }
-}
-
+// Pure AppKit panel keeps floating HUD previews crisp and full-sized without extra SwiftUI view types.
 @MainActor final class AttachmentPreviewPanel: NSPanel {
     private let state: AgentState
+    private let imageView = NSImageView()
+    private let captionField = NSTextField(labelWithString: "")
+    private let closeButton = NSButton()
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -155,8 +86,36 @@ struct AttachmentLightbox: View {
         animationBehavior = .none
         level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        contentView = NSHostingView(rootView: FloatingAttachmentHost(state: state).workbenchStyle())
+        let root = NSView(frame: CGRect(x: 0, y: 0, width: 960, height: 640))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
+        root.layer?.cornerRadius = 16
+        root.layer?.masksToBounds = true
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignCenter
+        imageView.autoresizingMask = [.width, .height]
+        imageView.frame = CGRect(x: 48, y: 48, width: 864, height: 544)
+        captionField.font = .systemFont(ofSize: 12.5, weight: .medium)
+        captionField.textColor = .white
+        captionField.alignment = .center
+        captionField.maximumNumberOfLines = 1
+        captionField.autoresizingMask = [.width, .maxYMargin]
+        captionField.frame = CGRect(x: 48, y: 14, width: 864, height: 22)
+        closeButton.isBordered = false
+        closeButton.focusRingType = .none
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭大图")
+        closeButton.contentTintColor = .white
+        closeButton.target = self
+        closeButton.action = #selector(dismissPanel)
+        closeButton.autoresizingMask = [.minXMargin, .minYMargin]
+        closeButton.frame = CGRect(x: 912, y: 592, width: 34, height: 34)
+        root.addSubview(imageView)
+        root.addSubview(captionField)
+        root.addSubview(closeButton)
+        contentView = root
     }
+
+    @objc private func dismissPanel() { state.closeAttachmentPreview() }
 
     func present() {
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
@@ -165,7 +124,14 @@ struct AttachmentLightbox: View {
             let height = floor(min(780, visible.height * 0.84))
             setFrame(CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height), display: true)
         }
+        refresh()
         makeKeyAndOrderFront(nil)
+    }
+
+    func refresh() {
+        guard let file = state.previewAttachment else { return }
+        imageView.image = NSImage(contentsOf: file.url)
+        captionField.stringValue = state.previewCaption(file)
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -177,21 +143,16 @@ struct AttachmentLightbox: View {
             default: break
             }
         }
+        if event.type == .leftMouseDown,
+           !closeButton.frame.contains(event.locationInWindow) {
+            state.closeAttachmentPreview()
+            return
+        }
         super.sendEvent(event)
     }
 
     func hide() {
+        imageView.image = nil
         orderOut(nil)
-        contentView = nil
-    }
-}
-
-private struct FloatingAttachmentHost: View {
-    let state: AgentState
-
-    var body: some View {
-        if let file = state.previewAttachment {
-            AttachmentLightbox(state: state, file: file, roundedPanel: true)
-        }
     }
 }

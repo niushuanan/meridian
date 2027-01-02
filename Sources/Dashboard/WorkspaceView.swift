@@ -1,5 +1,6 @@
 import SwiftUI
 import Instrument
+import WorkbenchCore
 
 struct WorkspaceView: View {
     let model: Workspace
@@ -35,9 +36,9 @@ struct WorkspaceView: View {
                                        confirm: { model.board.confirm(codeOnly: false) })
                     .onAppear { NSApp.keyWindow?.makeFirstResponder(nil) }
             } else if let image {
-                BoardImageViewer(state: model.board, file: image)
+                BoardImageViewer(file: image, visible: model.board.visible) { model.board.preview = nil }
             } else if let attachment {
-                AttachmentLightbox(state: model.agent, file: attachment)
+                attachmentViewer(attachment)
             } else if let finish { FinishConfirmation(state: model.delivery, item: finish) }
             else if let accountPrompt { AccountPromptDialog(state: model.accounts, card: accountPrompt) }
             else if let relaySwitch { RelaySwitchDialog(state: model.accounts, relay: relaySwitch) }
@@ -55,6 +56,14 @@ struct WorkspaceView: View {
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()
+    }
+
+    private func attachmentViewer(_ file: RouterAttachment) -> BoardImageViewer {
+        let agent = model.agent
+        let media = WorkMedia(path: file.url.path, caption: agent.previewCaption(file))
+        let step: ((Int) -> Void)? = agent.imageAttachments.count > 1 ? { agent.stepAttachmentPreview($0) } : nil
+        return BoardImageViewer(file: media, visible: true, fullID: "agent-image-full",
+                                closeID: "agent-image-close", step: step) { agent.closeAttachmentPreview() }
     }
 }
 
