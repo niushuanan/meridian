@@ -37,25 +37,29 @@ struct BoardThumbnail: View {
 }
 
 struct BoardImageViewer: View {
-    let state: BoardState
     let file: WorkMedia
+    let visible: Bool
+    var fullID = "board-image-full"
+    var closeID = "board-image-close"
+    var step: ((Int) -> Void)?
+    let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var player = MediaPlayer()
 
     var body: some View {
         GeometryReader { area in
-            EvidenceViewer(caption: file.caption, close: { state.preview = nil }) {
+            EvidenceViewer(caption: file.caption, closeID: closeID, step: step, close: close) {
                 if let image = player.image {
                     Image(decorative: image, scale: 2).resizable().interpolation(.high).scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .controlID("board-image-full").padding(.horizontal, 66).padding(.vertical, 52)
+                        .controlID(fullID).padding(.horizontal, 66).padding(.vertical, 52)
                 } else if player.failed {
                     Text("附图暂时无法打开，请检查归档目录中的原图。").ui(14, .medium, .white)
                 }
             }
-            .onChange(of: state.visible, initial: true) { _, visible in
-                if visible {
-                    player.load(file, pixels: Int(max(area.size.width, area.size.height) * 2),
+            .onChange(of: visible ? file.path : "", initial: true) { _, path in
+                if !path.isEmpty {
+                    player.load(file, pixels: max(960, Int(max(area.size.width, area.size.height) * 2)),
                                 animate: !reduced, autoplay: !reduced)
                 } else { player.clear() }
             }
@@ -67,6 +71,8 @@ struct BoardImageViewer: View {
 
 struct EvidenceViewer<Content: View>: View {
     let caption: String
+    var closeID = "board-image-close"
+    var step: ((Int) -> Void)?
     let close: () -> Void
     @ViewBuilder let content: Content
 
@@ -76,12 +82,27 @@ struct EvidenceViewer<Content: View>: View {
                 .onTapGesture { close() }
             content
         }
+        .overlay {
+            if let step {
+                HStack {
+                    Button { step(-1) } label: {
+                        Image(systemName: "chevron.left").ui(15, .semibold, .white)
+                            .frame(width: 36, height: 36).background(Color.black.opacity(0.4), in: Capsule())
+                    }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("上一张")
+                    Spacer()
+                    Button { step(1) } label: {
+                        Image(systemName: "chevron.right").ui(15, .semibold, .white)
+                            .frame(width: 36, height: 36).background(Color.black.opacity(0.4), in: Capsule())
+                    }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("下一张")
+                }.padding(.horizontal, 16)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             Button { close() } label: {
                 Image(systemName: "xmark").ui(15, .medium, .white)
                     .frame(width: 34, height: 34).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().accessibilityLabel("关闭大图")
-                .controlID("board-image-close").padding(14)
+                .controlID(closeID).padding(14)
         }
         .overlay(alignment: .bottom) {
             if !caption.isEmpty {
