@@ -64,19 +64,26 @@ struct LimitDetector {
     }
 
     func check(_ id: String) throws -> LimitCheck {
-        var latest: Turn?
+        var latest: Turn?, earlierIDs = [String]()
         let history = home.appending(path: "thread_history_1.sqlite")
         if history.exists {
             try Database.readSQLite(.file(history)) { db in
                 try db.query("""
                     SELECT turn_id, status, error_json FROM thread_turns
-                    WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 1
+                    WHERE thread_id = ? ORDER BY rollout_ordinal DESC LIMIT 8
                     """, binding: id) { row in
-                    latest = Turn(id: row.text(0), status: row.text(1), error: object(Data(row.text(2).utf8)) ?? [:])
+                    let turnID = row.text(0)
+                    if latest == nil {
+                        latest = Turn(id: turnID, status: row.text(1), error: object(Data(row.text(2).utf8)) ?? [:])
+                    } else if !turnID.isEmpty {
+                        earlierIDs.append(turnID)
+                    }
                 }
             }
         }
-        latest = Self.merge(saved: latest, live: try tail(id))
+        let live = try tail(id)
+        let staleLive = live.map { !$0.id.isEmpty && $0.id != latest?.id && earlierIDs.contains($0.id) } ?? false
+        latest = staleLive ? latest : Self.merge(saved: latest, live: live)
         guard let turn = latest else { return LimitCheck(status: "unknown", limitExceeded: false, source: "none") }
         return LimitCheck(status: turn.status, limitExceeded: turn.status == "failed" && Self.exhausted(turn.error),
                           source: turn.source, eventAt: turn.eventAt)

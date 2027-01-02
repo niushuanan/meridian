@@ -5,11 +5,14 @@ struct CodexState: Sendable {
     static let replyStart = "<send_user_message_question_reply>"
     static let replyEnd = "</send_user_message_question_reply>"
     let profile: URL
-    var codexHome: URL { profile.appending(path: ".codex") }
+    let codexHome: URL
     var stateDB: URL { codexHome.appending(path: "state_5.sqlite") }
     var queueDB: URL { codexHome.appending(path: "queue_1.sqlite") }
 
-    init(profile: URL) { self.profile = profile }
+    init(profile: URL, codexHome: URL? = nil) {
+        self.profile = profile
+        self.codexHome = codexHome ?? profile.appending(path: ".codex")
+    }
 
     func binary() -> URL? { ConfigDetect(profile: profile).executable("codex") }
 
