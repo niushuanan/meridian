@@ -6,104 +6,67 @@ struct AgentPageView: View {
     static let heroSize: CGFloat = 240
     let model: Workspace
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var pointer: CGPoint?
 
     var body: some View {
         let state = model.agent
-        let flight = state.flight
+        let coordinator = model.coordinator
         VStack(spacing: 0) {
-            PageHeader(page: .agent) { _ in
-                Spacer(minLength: 0)
-                if !state.floating && state.stage == .idle {
-                    ActionButton("截取窗口", icon: "camera", height: 26, action: state.attachWindow)
-                        .controlID("agent-window").help("截取上一个窗口并附到草稿  \(state.recorder.captureBinding.label)")
-                }
-                let routing = state.routing
-                ActionButton(routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围", height: 26) {
-                    state.recorder.cancel()
-                    if routing.presented { routing.close() }
-                    else {
-                        if !state.floating {
-                            state.expanded = false
-                            state.highlighted = nil
-                        }
-                        routing.presented = true
-                    }
-                }
-                .controlID("agent-scope")
-                let recorder = state.recorder
-                let captureTint: Color? = recorder.recordingCapture ? HudPalette.deep : recorder.savedCapture ? Theme.done : nil
-                ActionButton(recorder.recordingCapture ? "按下组合键" : "截图 \(recorder.captureBinding.label)",
-                             tint: captureTint, height: 26) { recorder.begin(.capture) }
-                    .accessibilityLabel("修改截取窗口快捷键").help("点击修改截取窗口快捷键").controlID("agent-capture-key")
-                let tint: Color? = recorder.recordingWake ? HudPalette.deep : recorder.saved ? Theme.done : nil
-                ActionButton(recorder.recordingWake ? "按下新键" : recorder.binding.label,
-                             tint: tint, height: 26) { recorder.begin(.wake) }
-                    .accessibilityLabel("修改全局唤醒快捷键").help("点击修改唤醒快捷键").controlID("agent-key")
+            PageHeader(page: .agent) { compactHeader in
+                SuperadminHeaderControls(model: model, compactHeader: compactHeader)
             }
             GeometryReader { area in
-                let stage: AgentState.Stage = state.floating ? .idle : state.stage
-                let active = stage != .idle
-                let showingScope = state.routing.presented && !active
-                let mid = area.size.width * 0.5
-                let compact = area.size.width < 820
-                let gap: CGFloat = compact ? 20 : 28
-                let width: CGFloat = compact ? 448 : 480
-                let x = mid - (gap + width) / 2
-                let center = CGPoint(x: x, y: area.size.height * 0.46)
-                let leading = x + Self.heroSize / 2 + gap
-                let top = max(24, center.y - 96)
-                let still = reduced || state.poster != nil
-                ZStack(alignment: .topLeading) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture {
-                        guard !state.floating else { return }
-                        state.presetMenuOpen = false
-                        if state.expanded { state.showCandidates() }
+                let width = area.size.width
+                let compact = width < 860
+                let dockWidth = Self.dockWidth(for: width)
+                let chatInset: CGFloat = compact ? 14 : (width >= 1100 ? 28 : 24)
+                let proseMax: CGFloat = !coordinator.dockOpen
+                    ? min(740, max(360, width - 48))
+                    : (compact ? 472 : (width >= 1100 ? 740 : 640))
+                HStack(spacing: 0) {
+                    if coordinator.dockOpen {
+                        DeliveryDockView(
+                            state: model.delivery,
+                            approvals: model.approvals,
+                            compact: compact,
+                            onQuoteTask: coordinator.quoteTask,
+                            onOpenFull: { model.navigate(.pipeline) },
+                            onOpenHistory: { model.delivery.tab = .history; model.navigate(.pipeline) },
+                            onOpenDigest: { model.navigate(.pipeline, id: "digest") }
+                        )
+                        .frame(width: dockWidth)
+                        .transition(reduced ? .identity : .move(edge: .leading))
                     }
-                    AgentHero(state: state, active: active,
-                              pointer: state.dragOffset(from: CGPoint(x: center.x, y: center.y + Theme.headerHeight)) ?? pointer,
-                              visible: model.agentPageVisible)
-                        .position(center)
-                    if stage == .dispatched && (model.agentPageVisible || state.poster != nil) {
-                        RunningClone(flight: flight, origin: center, rise: max(70, center.y - 26), poster: state.poster)
-                            .transition(.identity)
-                    }
-                    Group {
-                        Group {
-                            if !model.tourActive { AgentIdleDeck(model: model).frame(width: width) }
-                            if stage == .composing {
-                                AgentCapsules(state: state, room: area.size.height - top, width: width, ceiling: top)
-                            }
+                    ZStack(alignment: .trailing) {
+                        VStack(spacing: 0) {
+                            SuperadminChatView(model: model, coordinator: coordinator,
+                                               proseMax: proseMax, horizontalInset: chatInset)
+                            SuperadminComposer(model: model, coordinator: coordinator, compact: compact,
+                                               maxWidth: proseMax, horizontalInset: chatInset)
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.identity)
-                        .offset(x: leading, y: top)
-                        if stage == .listening {
-                            VoicePulse(state: state)
-                                .transition(still ? .identity : .scale(scale: 0.78, anchor: .leading).combined(with: .opacity))
-                                .offset(x: leading, y: center.y - 22)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Theme.grouped)
+                        .accessibilityHidden(model.delivery.inspected != nil)
+                        if let item = model.delivery.inspected {
+                            Theme.ink.opacity(0.055).contentShape(Rectangle())
+                                .onTapGesture { model.delivery.selected = nil }
+                                .transition(.opacity).accessibilityHidden(true)
+                            DecisionDrawer(state: model.delivery, item: item, embedded: true)
+                                .frame(width: min(Theme.inspectorWidth, max(320, width - (coordinator.dockOpen ? dockWidth : 0))))
+                                .transition(reduced ? .identity : .move(edge: .trailing).combined(with: .opacity))
                         }
                     }
-                    .opacity(state.fading ? 0 : 1)
-                    .animation(still ? nil : .easeIn(duration: 0.18), value: state.fading)
+                    .clipped()
                 }
-                .frame(width: area.size.width, height: area.size.height)
-                .onContinuousHover { phase in
-                    if case .active(let p) = phase, !active, !showingScope {
-                        pointer = CGPoint(x: p.x - center.x, y: p.y - center.y)
-                    } else { pointer = nil }
-                }
-                .animation(still ? nil : .spring(duration: 0.38, bounce: 0.16), value: stage == .listening)
+                .animation(reduced ? nil : .easeInOut(duration: 0.2), value: coordinator.dockOpen)
+                .animation(reduced ? nil : FactoryStyle.motion, value: model.delivery.selected)
                 .overlay(alignment: .bottom) {
-                    if flight.arrived, let receipt = flight.receipt {
-                        DispatchToast(receipt: receipt, agent: state.routing.agents.identity(receipt.client)) {
-                            flight.clear()
-                            model.navigate(.pipeline, id: receipt.taskID.isEmpty ? "" : "work:" + receipt.taskID)
-                        }
-                        .padding(.bottom, 28)
+                    if model.delivery.preview == nil, let feedback = model.delivery.launch {
+                        LaunchToast(feedback: feedback, state: model.delivery)
+                            .id(feedback.id).padding(.bottom, model.delivery.inspected == nil ? 24 : 72)
+                            .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 16)))
                     }
                 }
-                .animation(reduced ? nil : .easeOut(duration: 0.2), value: flight.arrived)
+                .animation(reduced ? nil : .spring(duration: 0.34, bounce: 0.14), value: model.delivery.launch?.id)
                 .overlay {
                     if state.routing.presented {
                         ZStack {
@@ -112,45 +75,111 @@ struct AgentPageView: View {
                         }
                     }
                 }
+                .environment(\.factoryAnimating,
+                             model.delivery.visible && model.delivery.windowVisible && model.delivery.preview == nil && !reduced)
             }
         }
-        .background(Theme.canvas)
+        .background(Theme.grouped)
         .onChange(of: model.config.value, initial: true) {
             state.workspace = model
             state.configure(model.config.value)
+            coordinator.configure(model.config.value)
         }
+    }
+
+    static func dockWidth(for width: CGFloat) -> CGFloat {
+        if width < 860 { return 248 }
+        if width < 964 { return 284 }
+        if width < 1100 { return 296 }
+        if width < 1210 { return 316 }
+        return 320
     }
 }
 
-private struct AgentHero: View {
-    let state: AgentState
-    let active: Bool
-    let pointer: CGPoint?
-    let visible: Bool
-    @State private var hovered = false
-    @GestureState private var pressed = false
+private struct SuperadminHeaderControls: View {
+    let model: Workspace
+    let compactHeader: Bool
 
     var body: some View {
-        let phase: SpritePhase = state.floating ? .idle : state.dragging ? .dragHover : state.pose
-        Button {
-            guard state.stage != .dispatched else { return }
-            if state.floating {
-                state.panel?.hide()
-                state.panel = nil
-                state.floating = false
-            } else if state.expanded { state.showCandidates() }
-            else { state.listen() }
-        } label: {
-            SpriteView(size: AgentPageView.heroSize, phase: phase, rms: active ? state.rms : 0,
-                       pointer: pointer,
-                       hovered: hovered, pressed: pressed,
-                       candidate: active && state.expanded ? state.highlighted : nil,
-                       editing: active && state.editing, visible: visible, poster: state.poster)
-                .frame(width: 252, height: 252)
-                .contentShape(Rectangle())
+        let state = model.agent
+        let coordinator = model.coordinator
+        let routing = state.routing
+        let prefCount = coordinator.activeConstraints.count
+        let scopeTitle = compactHeader ? (routing.count > 0 ? "\(routing.count)" : "") : (routing.count > 0 ? "路由范围 · \(routing.count)" : "路由范围")
+        let activeCount = model.delivery.activeCount
+        let dockTitle = coordinator.dockOpen ? "" : (activeCount > 0 ? "交付 · \(activeCount)" : "交付")
+        HStack(spacing: 6) {
+            if coordinator.streaming {
+                MatchingArc(state: state, compact: true)
+                Text(coordinator.statusText).ui(11.5, .medium, Theme.ink2).fixedSize()
+            } else {
+                Text(coordinator.statusText).ui(11.5, .regular, Theme.muted).fixedSize()
+            }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, value, _ in value = true })
-        .buttonStyle(.plain).focusEffectDisabled().onHover { hovered = $0 }
-        .accessibilityLabel(state.stage == .listening ? "结束聆听" : "开始聆听").controlID("agent-hero")
+        .allowsHitTesting(false)
+        Spacer(minLength: 4)
+        ActionButton(prefCount > 0 ? "偏好 · \(prefCount)" : "偏好", icon: "slider.horizontal.3",
+                     tint: coordinator.preferencesOpen ? Theme.ink : nil, height: 26) {
+            coordinator.preferencesOpen.toggle()
+        }
+        .controlID("agent-preferences").help("管理生效的长期偏好与约束")
+        ActionButton(scopeTitle, icon: compactHeader ? "folder" : nil, height: 26) {
+            state.recorder.cancel()
+            if routing.presented { routing.close() } else { routing.presented = true }
+        }
+        .controlID("agent-scope").help("配置 Agent 路由范围")
+        ActionButton(dockTitle, icon: "sidebar.left", kind: dockTitle.isEmpty ? .icon : .ghost, height: 26) {
+            coordinator.dockOpen.toggle()
+        }
+        .controlID("agent-dock-toggle")
+        .accessibilityLabel(coordinator.dockOpen ? "收起左侧交付栏" : "展开左侧交付栏")
+        .help(coordinator.dockOpen ? "收起左侧交付栏 ⌘⇧D" : "展开左侧交付栏 ⌘⇧D")
+        SuperadminHeaderActions(model: model, compactHeader: compactHeader)
+    }
+}
+
+private struct SuperadminHeaderActions: View {
+    private enum HeaderAction: Equatable { case none, capture, newChat, fullBoard, captureKey, wakeKey }
+    let model: Workspace
+    let compactHeader: Bool
+
+    var body: some View {
+        let coordinator = model.coordinator
+        let recorder = model.agent.recorder
+        if compactHeader {
+            let options: [SelectOption<HeaderAction>] = [
+                SelectOption(.newChat, "新建对话"),
+                SelectOption(.capture, "截取窗口", detail: recorder.captureBinding.label),
+                SelectOption(.fullBoard, "完整交付看板"),
+                SelectOption(.captureKey, recorder.recordingCapture ? "按下截图组合键" : "修改截图快捷键", detail: recorder.captureBinding.label),
+                SelectOption(.wakeKey, recorder.recordingWake ? "按下唤醒新键" : "修改唤醒快捷键", detail: recorder.binding.label)
+            ]
+            SelectMenu(value: HeaderAction.none, options: options, prompt: "更多操作", actions: true) { action in
+                switch action {
+                case .none: break
+                case .newChat: coordinator.startNewConversation()
+                case .capture: coordinator.captureWindow()
+                case .fullBoard: model.navigate(.pipeline)
+                case .captureKey: recorder.begin(.capture)
+                case .wakeKey: recorder.begin(.wake)
+                }
+            }
+            .controlID("agent-more")
+        } else {
+            let captureTint: Color? = recorder.recordingCapture ? Theme.merged : recorder.savedCapture ? Theme.done : nil
+            let wakeTint: Color? = recorder.recordingWake ? Theme.merged : recorder.saved ? Theme.done : nil
+            HStack(spacing: 6) {
+                ActionButton("", icon: "square.and.pencil", kind: .icon, height: 26) {
+                    coordinator.startNewConversation()
+                }
+                .controlID("agent-new-chat").accessibilityLabel("新建对话").help("新建对话")
+                ActionButton(recorder.recordingCapture ? "按下组合键" : "截图 \(recorder.captureBinding.label)",
+                             tint: captureTint, height: 26) { recorder.begin(.capture) }
+                    .accessibilityLabel("修改截取窗口快捷键").help("点击修改截取窗口快捷键").controlID("agent-capture-key")
+                ActionButton(recorder.recordingWake ? "按下新键" : recorder.binding.label,
+                             tint: wakeTint, height: 26) { recorder.begin(.wake) }
+                    .accessibilityLabel("修改全局唤醒快捷键").help("点击修改唤醒快捷键").controlID("agent-key")
+            }
+        }
     }
 }

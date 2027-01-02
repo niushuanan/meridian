@@ -15,9 +15,8 @@ struct WorkspaceView: View {
         let preview = model.delivery.preview
         let request = model.board.production
         let image = model.board.preview
-        let attachment = model.agent.floating ? nil : model.agent.previewAttachment
         let covered = model.tourActive || finish != nil || accountPrompt != nil || relaySwitch != nil || removal != nil
-            || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil || attachment != nil
+            || memoryQuit != nil || model.commands.visible || preview != nil || request != nil || image != nil
         ZStack {
             WorkbenchCanvas(model: model)
                 .allowsHitTesting(!covered)
@@ -37,8 +36,6 @@ struct WorkspaceView: View {
                     .onAppear { NSApp.keyWindow?.makeFirstResponder(nil) }
             } else if let image {
                 BoardImageViewer(file: image, visible: model.board.visible) { model.board.preview = nil }
-            } else if let attachment {
-                attachmentViewer(attachment)
             } else if let finish { FinishConfirmation(state: model.delivery, item: finish) }
             else if let accountPrompt { AccountPromptDialog(state: model.accounts, card: accountPrompt) }
             else if let relaySwitch { RelaySwitchDialog(state: model.accounts, relay: relaySwitch) }
@@ -56,14 +53,6 @@ struct WorkspaceView: View {
         .ignoresSafeArea()
         .environment(model)
         .workbenchStyle()
-    }
-
-    private func attachmentViewer(_ file: RouterAttachment) -> BoardImageViewer {
-        let agent = model.agent
-        let media = WorkMedia(path: file.url.path, caption: agent.previewCaption(file))
-        let step: ((Int) -> Void)? = agent.imageAttachments.count > 1 ? { agent.stepAttachmentPreview($0) } : nil
-        return BoardImageViewer(file: media, visible: true, fullID: "agent-image-full",
-                                closeID: "agent-image-close", step: step) { agent.closeAttachmentPreview() }
     }
 }
 

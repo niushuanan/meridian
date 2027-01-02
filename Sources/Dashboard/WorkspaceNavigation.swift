@@ -30,13 +30,15 @@ extension Workspace {
         if target != .token && token.filtersOpen { token.filtersOpen = false }
         if target != .accounts { accounts.dismissPrompt() }
         if target != .memory { memory.cancelConfirmation() }
-        if target != .pipeline {
+        if target != .pipeline && target != .agent {
             if delivery.launch != nil { delivery.launch = nil }
             if delivery.preview != nil { delivery.dismissPreview() }
         }
         activatePage(target)
         switch target {
-        case .agent, .token: break
+        case .agent:
+            if delivery.tab == .digest { delivery.tab = .factory }
+        case .token: break
         case .accounts:
             if !id.isEmpty, let card = accounts.cards.first(where: { $0.id == id }), accounts.pending.isEmpty {
                 accounts.choose(card)
@@ -83,16 +85,12 @@ extension Workspace {
 
     private var hasModal: Bool {
         accounts.prompting || delivery.finishPrompt != nil || memory.quitting != nil ||
-            board.production != nil || board.preview != nil || (!agent.floating && agent.previewAttachment != nil)
+            board.production != nil || board.preview != nil
     }
 
     func showCommands() {
         if hasModal || tourActive { return }
         agent.panel?.pause()
-        if !agent.floating {
-            agent.expanded = false
-            agent.highlighted = nil
-        }
         if commands.visible { return }
         commands.open()
         commands.connect(to: config.value.runtime.provider(for: .interactive))
@@ -115,7 +113,7 @@ extension Workspace {
         case .voicePrepare, .voiceToggle, .voiceStart, .voiceStop, .voiceCancel:
             // Let the user finish an existing recording, but never start one behind the guide.
             guard !tourActive || agent.stage == .listening else { return }
-            agent.handle(message.action, onPage: agentPageVisible)
+            agent.handle(message.action, onPage: agentPageVisible && NSApp.isActive)
         case .keyEnabled, .keyDisabled:
             agent.recorder.available = message.action == .keyEnabled
         case .assistant: showCommands()
@@ -181,22 +179,32 @@ extension Workspace {
             }
             if !event.modifierFlags.contains(.command) { return false }
         }
-        if page == .agent, !agent.floating, agent.previewAttachment != nil {
-            if event.keyCode == 53 || event.keyCode == 49 { agent.closeAttachmentPreview(); return true }
-            if event.keyCode == 123 { agent.stepAttachmentPreview(-1); return true }
-            if event.keyCode == 124 { agent.stepAttachmentPreview(1); return true }
-            return event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "k"
+        if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented, !commands.visible {
+            if delivery.preview != nil, delivery.shortcut(event) { return true }
+            if coordinator.shortcut(event) { return true }
+            if agent.stage == .listening {
+                if event.keyCode == 53 { agent.interrupt(); return true }
+                if event.keyCode == 49 || event.keyCode == 36 || event.keyCode == 76 { agent.stopListening(); return true }
+                if let text = event.characters, !text.isEmpty, text.rangeOfCharacter(from: .controlCharacters) == nil,
+                   !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.function) {
+                    agent.interrupt()
+                    coordinator.draft += text
+                    coordinator.focusEditor()
+                    return true
+                }
+            }
+            if event.keyCode == 53, delivery.launch != nil || delivery.selected != nil, delivery.shortcut(event) {
+                return true
+            }
         }
-        if page == .agent, agentNameDraft == nil, !agent.floating, !agent.routing.presented,
-           !commands.visible, agent.shortcut(event) { return true }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
             let key = event.charactersIgnoringModifiers ?? ""
             if key == "\\" { sidebarCollapsed.toggle(); return true }
             if key == "k" { showCommands(); return true }
             if key == "," { navigate(.settings); return true }
-            if let number = Int(key), visiblePrimaryPages.indices.contains(number - 1) {
-                navigate(visiblePrimaryPages[number - 1])
+            if let number = Int(key), sidebarPages.indices.contains(number - 1) {
+                navigate(sidebarPages[number - 1])
                 return true
             }
         }

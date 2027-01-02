@@ -24,6 +24,7 @@ import WorkbenchCore
     let phone: RemoteApprovalServer
     let commands: CommandState
     let agent: AgentState
+    let coordinator: CoordinatorState
     private(set) var page = Page.token
     private let preferences: UserDefaults?
     private static let sidebarKey = "sidebarCollapsed"
@@ -42,9 +43,10 @@ import WorkbenchCore
     private(set) var agentPageVisible = false
     var tourActive: Bool { tour.active }
     var visiblePrimaryPages: [Page] { config.value.sidebar.compactMap(Page.fromConfigID) }
+    var sidebarPages: [Page] { visiblePrimaryPages.filter { $0 != .pipeline } }
     var homePage: Page {
         if config.value.home == "settings" { return .settings }
-        let visible = visiblePrimaryPages
+        let visible = sidebarPages
         return visible.first { $0.configID == config.value.home } ?? visible.first ?? .settings
     }
 
@@ -69,6 +71,7 @@ import WorkbenchCore
         phone = RemoteApprovalServer(approvals, profile: root == nil ? nil : profile)
         commands = CommandState(center: approvals)
         agent = AgentState(profile: profile, root: root, client: commands.client, preferences: self.preferences)
+        coordinator = CoordinatorState(profile: profile, root: root, bridge: commands.client, preferences: self.preferences)
         board = BoardState(root: root, profile: profile, now: now)
         delivery = DeliveryState(root: root, profile: profile, now: now,
                                  actions: actions ?? (profile == nil ? Scenes.inertConversations : .init()))
@@ -77,6 +80,8 @@ import WorkbenchCore
         agent.flight.refresh = { [weak delivery] in delivery?.invalidate() }
         board.workspace = self
         agent.workspace = self
+        coordinator.workspace = self
+        coordinator.configure(config.value)
         tour.workspace = self
         commands.connect(to: config.value.runtime.provider(for: .interactive))
         if autoOnboarding || config.store != nil { page = homePage }
@@ -91,12 +96,13 @@ import WorkbenchCore
         delivery.configure(next)
         board.configure(next)
         agent.configure(next)
+        coordinator.configure(next)
         commands.connect(to: next.runtime.provider(for: .interactive))
     }
 
     private func applyVisibility() {
-        guard !tourActive, page != .settings, !visiblePrimaryPages.contains(page) else { return }
-        navigate(visiblePrimaryPages.first ?? .settings)
+        guard !tourActive, page != .settings, page != .pipeline, !sidebarPages.contains(page) else { return }
+        navigate(sidebarPages.first ?? .settings)
     }
 
     func restoreAfterTour() {
@@ -110,6 +116,7 @@ import WorkbenchCore
         config.start()
         approvals.start()
         delivery.start()
+        coordinator.start()
         if !delivery.windowVisible { accounts.pending = await accounts.coordinator?.pending ?? "" }
         accounts.reservationChanged = { [weak self] in self?.scheduleClock() }
         updateActivity()
@@ -136,6 +143,7 @@ import WorkbenchCore
         if visible {
             readAccounts()
         } else {
+            coordinator.scheduleMaintenance()
             DispatchQueue.global(qos: .utility).async { _ = malloc_zone_pressure_relief(nil, 0) }
         }
     }
@@ -144,8 +152,9 @@ import WorkbenchCore
         let shown = delivery.windowVisible
         let showAgent = shown && page == .agent
         if agentPageVisible != showAgent { agentPageVisible = showAgent }
-        let pipeline = shown && page == .pipeline
-        if delivery.visible != pipeline { delivery.visible = pipeline }
+        let showDelivery = shown && (page == .pipeline || page == .agent)
+        if delivery.visible != showDelivery { delivery.visible = showDelivery }
+        coordinator.setVisible(showAgent)
         board.setVisible(shown && page == .board && !tourActive)
         config.setActive(shown && (page == .settings || tourActive))
         guard running else { return }
@@ -156,9 +165,9 @@ import WorkbenchCore
         if memory.active {
             if Date().timeIntervalSince(memory.snapshot?.system.generatedAt ?? .distantPast) >= 3 { memory.sample() }
         } else if shown { memory.readBadge() }
-        delivery.display(shown ? (pipeline ? .page : .sidebar) : .hidden)
+        delivery.display(shown ? (showDelivery ? .page : .sidebar) : .hidden)
         if shown { board.refreshBadgeIfNeeded() }
-        if pipeline { delivery.now = Date(); lastPipelineTick = delivery.now }
+        if showDelivery { delivery.now = Date(); lastPipelineTick = delivery.now }
         if shown && page == .accounts { accounts.now = Date() }
         scheduleClock()
     }
@@ -187,7 +196,7 @@ import WorkbenchCore
             return
         }
         let now = Date()
-        if page == .pipeline && now.timeIntervalSince(lastPipelineTick) >= 30 {
+        if (page == .pipeline || page == .agent) && now.timeIntervalSince(lastPipelineTick) >= 30 {
             lastPipelineTick = now
             delivery.now = now
         }
@@ -219,12 +228,14 @@ import WorkbenchCore
         delivery.stop()
         accounts.cancelLogin()
         accounts.stopRefreshing()
+        coordinator.stop()
         agent.stop()
         commands.close()
     }
 
     func finish() async {
         await commands.client?.shutdown()
+        await coordinator.finish()
         await clock?.value
         await accountRead?.value
         await accounts.finish()

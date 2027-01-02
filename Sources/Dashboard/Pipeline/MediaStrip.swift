@@ -12,6 +12,7 @@ struct MediaTile: View {
     var caption = false
     var selected = false
     var previewOnHover = false
+    var borderless = false
     let open: () -> Void
     @Environment(Workspace.self) private var workspace
     @Environment(\.factoryAnimating) private var animating
@@ -40,10 +41,13 @@ struct MediaTile: View {
                             .insetWell(radius: 4, color: Theme.ink.opacity(0.64)).padding(5)
                     }
                     .overlay {
-                        let edge = selected ? Theme.graphite : hovered ? Theme.muted : Theme.line
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(edge, lineWidth: Theme.pixel)
+                        if !borderless {
+                            let edge = selected ? Theme.graphite : hovered ? Theme.muted : Theme.line
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(edge, lineWidth: Theme.pixel)
+                        }
                     }
+                    .opacity(borderless && hovered ? 0.88 : 1)
                 if caption {
                     Text(file.caption).ui(11.5, selected ? .medium : .regular, selected ? Theme.ink : Theme.control)
                         .lineLimit(1).frame(width: width)
@@ -64,13 +68,14 @@ struct MediaStrip: View {
     let state: DeliveryState
     let item: WorkItem
     var compact = false
+    var borderless = false
     var body: some View {
         let count = compact ? 2 : 3
         let key = (compact ? "stage-media-" : "queue-media-") + item.id
         HStack(spacing: compact ? 6 : 8) {
             ForEach(item.media.indices.prefix(count), id: \.self) { index in
                 let file = item.media[index]
-                MediaTile(file: file, width: compact ? 73 : 98, height: compact ? 48 : 60) {
+                MediaTile(file: file, width: compact ? 73 : 98, height: compact ? 48 : 60, borderless: borderless) {
                     state.present(item, file: file)
                 }.id(file.path).controlID(key + "-" + String(index))
             }

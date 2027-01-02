@@ -46,8 +46,40 @@ extension AgentState {
 
     func captureWindow(_ target: WindowTarget?, onPage: Bool,
                        image: @escaping @Sendable (WindowTarget) async throws -> Data = SnapShotCapture.image) {
-        guard !locked, !fading, windowCapture == nil, let store else { return }
+        let toCoordinator = !floating && onPage ? workspace?.coordinator : nil
+        guard !locked, !fading, windowCapture == nil, let store else {
+            toCoordinator?.awaitingCapture = false
+            return
+        }
         routing.close()
+        if let toCoordinator {
+            guard let target else {
+                toCoordinator.awaitingCapture = false
+                toCoordinator.issue = "找不到可截取的窗口，请选中目标窗口后按 \(recorder.captureBinding.label)。"
+                return
+            }
+            toCoordinator.issue = ""
+            toCoordinator.awaitingCapture = true
+            windowCapture = Task {
+                defer {
+                    windowCapture = nil
+                    toCoordinator.awaitingCapture = false
+                }
+                do {
+                    let data = try await image(target)
+                    try Task.checkCancellation()
+                    let file = try await Task.detached(priority: .userInitiated) {
+                        try store.save(data, name: "窗口截图.png")
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    toCoordinator.appendAttachments([file])
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    toCoordinator.issue = error.localizedDescription
+                }
+            }
+            return
+        }
         let present = !onPage && !floating
         if present { floating = true }
         if stage == .idle { manual(focus: false) }

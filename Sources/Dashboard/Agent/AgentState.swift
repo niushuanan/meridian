@@ -51,6 +51,7 @@ import WorkbenchCore
     @ObservationIgnored var presetPinned = false
     @ObservationIgnored var title = ""
     @ObservationIgnored var mode = "execute"
+    @ObservationIgnored var previewAttachmentID: String?
 
     var stage = Stage.idle
     var floating = false
@@ -61,7 +62,6 @@ import WorkbenchCore
     var recordingSeconds = 0.0
     var prompt = ""
     var attachments = [RouterAttachment]()
-    var previewAttachmentID: String?
     var candidates = [RouterCandidate]()
     var presets = [RouterPreset]()
     var selectedPresetID: String?
@@ -135,7 +135,7 @@ import WorkbenchCore
                 if command == .voiceToggle { stopListening() }
                 return
             }
-            let showPanel = !floating && (stage == .idle || !onPage)
+            let showPanel = !floating && !onPage
             if showPanel { floating = true }
             held = command == .voiceStart
             listen()
@@ -162,9 +162,6 @@ import WorkbenchCore
 
     func detachWindow() {
         recorder.cancel()
-        guard !floating, sending || pending != nil else { return }
-        floating = true
-        showHud(paused: true)
     }
 
     func manual(focus: Bool = true, preferred: RouterCandidate? = nil) {

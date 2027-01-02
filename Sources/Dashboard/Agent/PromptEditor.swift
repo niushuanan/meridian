@@ -4,10 +4,9 @@ import MenuPanel
 final class PromptText: NSTextView {
     weak var state: AgentState?
     var setting: PromptEditor.Setting?
+    var draft: PromptEditor.Draft?
     private var cancelling = false
-    var streaming = false {
-        didSet { if streaming != oldValue { needsDisplay = true } }
-    }
+    var streaming = false { didSet { if streaming != oldValue { needsDisplay = true } } }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -15,16 +14,20 @@ final class PromptText: NSTextView {
         let end = NSRange(location: (string as NSString).length, length: 0)
         let caret = convert(window.convertFromScreen(firstRect(forCharacterRange: end, actualRange: nil)), from: nil)
         let mark = NSRect(x: min(caret.minX + 1, bounds.maxX - 2), y: caret.midY - 7, width: 1.6, height: 14)
-        let color = NSColor(HudPalette.soft)
-        NSGradient(starting: color.withAlphaComponent(0.45), ending: .clear)?
-            .draw(in: mark.insetBy(dx: -7, dy: -4), relativeCenterPosition: .zero)
+        let color = draft != nil ? Daylight.ink : NSColor(HudPalette.soft)
+        if draft == nil {
+            NSGradient(starting: color.withAlphaComponent(0.45), ending: .clear)?
+                .draw(in: mark.insetBy(dx: -7, dy: -4), relativeCenterPosition: .zero)
+        }
         color.setFill()
         NSBezierPath(roundedRect: mark, xRadius: 0.8, yRadius: 0.8).fill()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, state?.focusRequested == true { requestInput() }
+        guard window != nil else { return }
+        if state?.focusRequested == true { requestInput() }
+        if draft?.focusRequested == true { requestDraftFocus() }
     }
 
     func requestInput() {
@@ -36,54 +39,56 @@ final class PromptText: NSTextView {
             state.focusRequested = false
             let events = state.inputKeys
             state.inputKeys.removeAll()
-            // Let the active input method compose from the original key, including the first syllable.
             for event in events { keyDown(with: event) }
         }
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        state?.presetMenuOpen = false
-        window?.makeKey()
-        super.mouseDown(with: event)
+    func requestDraftFocus() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window, let draft, draft.focusRequested, !draft.locked else { return }
+            window.makeKey()
+            guard window.makeFirstResponder(self), window.firstResponder === self else { return }
+            draft.clearFocusRequest()
+        }
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { state?.presetMenuOpen = false; window?.makeKey(); super.mouseDown(with: event) }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        state?.editing = true
-        return true
+        state?.editing = true; draft?.focusChange(true); return true
     }
 
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
-        state?.editing = false
-        setting?.finish(cancelling ? nil : string)
-        cancelling = false
-        return true
+        state?.editing = false; draft?.focusChange(false)
+        setting?.finish(cancelling ? nil : string); cancelling = false; return true
     }
 
     override func didChangeText() {
         super.didChangeText()
-        if !hasMarkedText() {
-            state?.edited(string)
-            setting?.change(string)
-        }
+        if !hasMarkedText() { state?.edited(string); setting?.change(string); draft?.change(string) }
     }
 
     override func paste(_ sender: Any?) {
+        if let draft { if !draft.paste(.general) { super.pasteAsPlainText(sender) }; return }
         if state?.attach(.general) != true { super.pasteAsPlainText(sender) }
     }
 
     override func keyDown(with event: NSEvent) {
         if setting != nil, !hasMarkedText(), event.keyCode == 53 {
-            cancelling = true
-            window?.makeFirstResponder(nil)
-            return
+            cancelling = true; window?.makeFirstResponder(nil); return
         }
-        if let state, !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
-            if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) }
-            else { state.send() }
-            return
+        if !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
+            if let draft {
+                if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) } else { draft.send() }
+                return
+            }
+            if let state {
+                if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) } else { state.send() }
+                return
+            }
         }
         super.keyDown(with: event)
     }
@@ -93,25 +98,30 @@ struct PromptEditor: NSViewRepresentable {
     static let pageTextHeight: CGFloat = 42
 
     struct Setting {
-        let title: String
-        let value: String
+        let title, value: String
         let heights: ClosedRange<CGFloat>
         let change: (String) -> Void
         let finish: (String?) -> Void
     }
 
+    struct Draft {
+        let text: String
+        let locked, streaming, focusRequested: Bool
+        let change: (String) -> Void
+        let send: () -> Void
+        let paste: (NSPasteboard) -> Bool
+        let focusChange: (Bool) -> Void
+        let clearFocusRequest: () -> Void
+        let attachEditor: (PromptText) -> Void
+    }
+
     let state: AgentState?
     let setting: Setting?
+    let draft: Draft?
 
-    init(state: AgentState) {
-        self.state = state
-        setting = nil
-    }
-
-    init(setting: Setting) {
-        state = nil
-        self.setting = setting
-    }
+    init(state: AgentState) { self.state = state; setting = nil; draft = nil }
+    init(setting: Setting) { state = nil; self.setting = setting; draft = nil }
+    init(draft: Draft) { state = nil; setting = nil; self.draft = draft }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -121,56 +131,57 @@ struct PromptEditor: NSViewRepresentable {
         scroll.hasHorizontalScroller = false
         scroll.contentView.drawsBackground = false
         let editor = PromptText(frame: .zero)
-        editor.state = state
-        editor.focusRingType = .none
-        editor.drawsBackground = false
-        editor.isRichText = false
-        editor.allowsUndo = true
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.font = .systemFont(ofSize: 13.5)
+        editor.state = state; editor.draft = draft; editor.focusRingType = .none; editor.drawsBackground = false
+        editor.isRichText = false; editor.allowsUndo = true
+        editor.isAutomaticQuoteSubstitutionEnabled = false; editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false; editor.font = .systemFont(ofSize: 13.5)
         if let setting {
-            editor.setting = setting
-            editor.textColor = Daylight.ink
-            editor.insertionPointColor = Daylight.ink
+            editor.setting = setting; editor.textColor = Daylight.ink; editor.insertionPointColor = Daylight.ink
+        } else if draft != nil {
+            editor.textColor = Daylight.ink; editor.insertionPointColor = Daylight.ink
+            editor.selectedTextAttributes = [.backgroundColor: Daylight.selection]
         } else {
-            editor.textColor = NSColor(HudPalette.primary)
-            editor.insertionPointColor = NSColor(HudPalette.soft)
+            editor.textColor = NSColor(HudPalette.primary); editor.insertionPointColor = NSColor(HudPalette.soft)
             editor.selectedTextAttributes = [.backgroundColor: NSColor(HudPalette.accent.opacity(0.55))]
         }
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3.5
+        style.lineSpacing = draft != nil ? 4 : 3.5
         editor.defaultParagraphStyle = style
-        editor.textContainer?.lineFragmentPadding = 0
-        editor.textContainerInset = .zero
+        editor.textContainer?.lineFragmentPadding = 0; editor.textContainerInset = .zero
         editor.textContainer?.widthTracksTextView = true
-        editor.isHorizontallyResizable = false
-        editor.isVerticallyResizable = true
-        editor.autoresizingMask = [.width]
-        editor.minSize = .zero
+        editor.isHorizontallyResizable = false; editor.isVerticallyResizable = true
+        editor.autoresizingMask = [.width]; editor.minSize = .zero
         editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.setAccessibilityLabel(setting?.title ?? "提示词")
+        editor.setAccessibilityLabel(setting?.title ?? (draft != nil ? "给总控台发消息" : "提示词"))
         scroll.documentView = editor
         editor.unregisterDraggedTypes()
         state?.editor = editor
+        draft?.attachEditor(editor)
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? PromptText else { return }
         if let setting {
-            editor.setting = setting
-            editor.isEditable = context.environment.isEnabled
+            editor.setting = setting; editor.isEditable = context.environment.isEnabled
             if editor.string != setting.value && !editor.hasMarkedText() {
-                editor.string = setting.value
-                editor.scrollToBeginningOfDocument(nil)
+                editor.string = setting.value; editor.scrollToBeginningOfDocument(nil)
             }
             return
         }
+        if let draft {
+            editor.draft = draft; editor.isEditable = !draft.locked; editor.streaming = draft.streaming
+            if editor.string != draft.text, !editor.hasMarkedText() {
+                editor.string = draft.text
+                let end = NSRange(location: (draft.text as NSString).length, length: 0)
+                editor.setSelectedRange(end)
+                if draft.streaming { editor.scrollRangeToVisible(end) }
+            }
+            if draft.focusRequested { editor.requestDraftFocus() }
+            return
+        }
         guard let state else { return }
-        editor.isEditable = !state.locked
-        editor.streaming = state.streaming
+        editor.isEditable = !state.locked; editor.streaming = state.streaming
         if editor.string != state.prompt, !editor.hasMarkedText() {
             editor.string = state.prompt
             let end = NSRange(location: (state.prompt as NSString).length, length: 0)
@@ -192,6 +203,10 @@ struct PromptEditor: NSViewRepresentable {
             let height = min(limits.upperBound, max(limits.lowerBound, ceil(textHeight + 1)))
             if abs(editor.minSize.height - height) > 0.5 { editor.minSize = NSSize(width: 0, height: height) }
             return CGSize(width: width, height: height)
+        }
+        if draft != nil {
+            let available = min(196, proposal.height ?? 196)
+            return .init(width: width, height: max(26, min(available, ceil(textHeight + 1))))
         }
         let cap: CGFloat = state?.attachments.isEmpty == true ? 160 : 133
         let available = min(cap, proposal.height ?? cap)

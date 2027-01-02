@@ -49,6 +49,7 @@ struct MatchingArc: View {
 struct VoiceBars: View {
     let state: AgentState
     let listening: Bool
+    var light = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -56,7 +57,7 @@ struct VoiceBars: View {
             let time = state.poster ?? (reduced ? 0 : tick.date.timeIntervalSinceReferenceDate)
             let energy = listening ? state.rms : 0.56
             Canvas { ctx, size in
-                let gradient = Gradient(colors: [HudPalette.soft, HudPalette.accent])
+                let gradient = Gradient(colors: light ? [Theme.ink, Theme.merged] : [HudPalette.soft, HudPalette.accent])
                 let paint = GraphicsContext.Shading.linearGradient(gradient, startPoint: .zero,
                                                                   endPoint: CGPoint(x: 0, y: size.height))
                 for i in 0..<5 {

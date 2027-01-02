@@ -144,8 +144,8 @@ struct SettingsWorkspaceSection: View {
     }
 
     private var sidebar: some View {
-        let shown = model.visiblePrimaryPages
-        let pages = shown + Page.primaryCases.filter { !shown.contains($0) }
+        let shown = model.sidebarPages
+        let pages = shown + Page.primaryCases.filter { $0 != .pipeline && !shown.contains($0) }
         return VStack(alignment: .leading, spacing: 4) {
             Text("侧栏导航").ui(15, .semibold).padding(.bottom, 4)
             ForEach(pages, id: \.rawValue) { page in
@@ -153,9 +153,10 @@ struct SettingsWorkspaceSection: View {
                     NavIcon(page: page, selected: shown.contains(page)).frame(width: 16, height: 16)
                     ToggleSwitch(title: model.title(for: page), value: Binding(get: { shown.contains(page) }, set: { enabled in
                         config.save { draft in
-                            if enabled { draft.sidebar.append(page.configID) }
+                            draft.sidebar.removeAll { $0 == Page.pipeline.configID }
+                            if enabled { if !draft.sidebar.contains(page.configID) { draft.sidebar.append(page.configID) } }
                             else { draft.sidebar.removeAll { $0 == page.configID } }
-                            if draft.home != "settings" && !draft.sidebar.contains(draft.home) {
+                            if draft.home == Page.pipeline.configID || (draft.home != "settings" && !draft.sidebar.contains(draft.home)) {
                                 draft.home = draft.sidebar.first ?? "settings"
                             }
                         }
@@ -163,6 +164,7 @@ struct SettingsWorkspaceSection: View {
                     if let index = shown.firstIndex(of: page) {
                         SettingsOrder(index: index, count: shown.count) { offset in
                             config.save { draft in
+                                draft.sidebar.removeAll { $0 == Page.pipeline.configID }
                                 guard let i = draft.sidebar.firstIndex(of: page.configID),
                                       draft.sidebar.indices.contains(i + offset) else { return }
                                 draft.sidebar.swapAt(i, i + offset)

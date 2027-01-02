@@ -6,6 +6,7 @@ import MenuPanel
 struct DecisionDrawer: View {
     let state: DeliveryState
     let item: WorkItem
+    var embedded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -18,7 +19,7 @@ struct DecisionDrawer: View {
                 ActionButton("", icon: "xmark") { state.selected = nil }
                     .controlLabel("关闭任务详情")
             }.padding(.horizontal, 18).frame(height: Theme.headerHeight)
-                .background { WindowHandle() }.ruled()
+                .background { if !embedded { WindowHandle() } }.ruled()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(item.title).ui(17, .semibold).fixedSize(horizontal: false, vertical: true)
@@ -29,10 +30,12 @@ struct DecisionDrawer: View {
                             .padding(.vertical, 4)
                     }
                     if !item.media.isEmpty {
-                        VStack(alignment: .leading, spacing: 9) {
+                        let mediaBox = VStack(alignment: .leading, spacing: 9) {
                             FactoryHeading(title: "验收实拍 · \(item.media.count)")
                             MediaGallery(state: state, item: item)
-                        }.padding(10).surfaceCard(radius: 10)
+                        }.padding(10)
+                        if embedded { mediaBox.insetWell(radius: 10, color: Theme.inset) }
+                        else { mediaBox.surfaceCard(radius: 10) }
                     }
                     FactoryHeading(title: state.tab == .digest ? "时段内播报" : "AI 实时播报")
                     ForEach(item.events.suffix(3).reversed()) { event in
@@ -69,7 +72,7 @@ struct DecisionDrawer: View {
             }.padding(.horizontal, 16).frame(height: 60)
         }
         .frame(maxHeight: .infinity).background(Theme.canvas)
-        .background(alignment: .leading) { Hairline(axis: .vertical, color: Theme.line).offset(x: -0.5) }
+        .background(alignment: .leading) { if !embedded { Hairline(axis: .vertical, color: Theme.line).offset(x: -0.5) } }
         .controlID("decision-drawer")
     }
 
